@@ -1,0 +1,806 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowRight,
+  Briefcase,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  LogOut,
+  ShieldCheck,
+  UserCheck,
+} from 'lucide-react';
+import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { useAuth } from '../../context/AuthContext';
+import { POLICIES, findPolicyBySlug, type PolicyDocument } from '../../data/policies';
+import { auth } from '../../lib/firebase';
+import { registerPublicAccount } from '../../services/firestoreService';
+import type { PlatformSetting } from '../../types/admin';
+import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
+import { PublicFooter } from '../public/PublicFooter';
+import { PublicHeader } from '../public/PublicHeader';
+
+interface PublicRegisterViewProps {
+  initialRole?: 'client' | 'worker';
+  onNavigate: (path: string) => void;
+  onRegistered: (redirectTo: string) => void;
+}
+
+const COUNTRY_OPTIONS = [
+  { code: 'KE', label: 'Kenya (+254)', name: 'Kenya' },
+  { code: 'UG', label: 'Uganda (+256)', name: 'Uganda' },
+  { code: 'TZ', label: 'Tanzania (+255)', name: 'Tanzania' },
+  { code: 'RW', label: 'Rwanda (+250)', name: 'Rwanda' },
+  { code: 'NG', label: 'Nigeria (+234)', name: 'Nigeria' },
+  { code: 'GH', label: 'Ghana (+233)', name: 'Ghana' },
+  { code: 'ZA', label: 'South Africa (+27)', name: 'South Africa' },
+  { code: 'GB', label: 'United Kingdom (+44)', name: 'United Kingdom' },
+  { code: 'US', label: 'United States (+1)', name: 'United States' },
+  { code: 'OTHER', label: 'Other International (+)', name: 'International' },
+];
+
+function splitFullName(raw: string): { firstName: string; lastName: string } {
+  const cleaned = raw.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return { firstName: '', lastName: '' };
+  const parts = cleaned.split(' ');
+  const firstName = parts[0] || '';
+  const lastName = parts.length > 1 ? parts.slice(1).join(' ') : firstName;
+  return { firstName, lastName };
+}
+
+export function PublicRegisterView({
+  initialRole = 'worker',
+  onNavigate,
+  onRegistered,
+}: PublicRegisterViewProps) {
+  const {
+    firebaseUser,
+    resolvedRole,
+    registerFirebaseEmail,
+    refreshProfile,
+    logout,
+  } = useAuth();
+
+  const [accountType, setAccountType] = useState<'client' | 'worker'>(initialRole);
+  const [settings, setSettings] = useState<Partial<PlatformSetting>>({});
+
+  // Identity & Contact
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [countryCode, setCountryCode] = useState('KE');
+  const [region, setRegion] = useState('');
+  const [town, setTown] = useState('');
+
+  // Security
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  // Client fields
+  const [businessName, setBusinessName] = useState('');
+  const [accountTier, setAccountTier] = useState<'individual' | 'business' | 'enterprise'>(
+    'individual'
+  );
+  const [businessDescription, setBusinessDescription] = useState('');
+
+  // Worker fields
+  const [professionalTitle, setProfessionalTitle] = useState('');
+  const [specialization, setSpecialization] = useState('');
+  const [skillsInput, setSkillsInput] = useState('');
+  const [experience, setExperience] = useState('');
+  const [portfolioUrl, setPortfolioUrl] = useState('');
+
+  // Mandatory Legal Checkboxes (exact policy preservation)
+  const [acceptLegalConduct, setAcceptLegalConduct] = useState(false);
+  const [acceptEarningsWithdrawal, setAcceptEarningsWithdrawal] = useState(false);
+  const [policyModalDoc, setPolicyModalDoc] = useState<PolicyDocument | null>(null);
+
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const isPreAuthenticatedUnregistered = Boolean(firebaseUser && resolvedRole === 'unregistered');
+
+  useEffect(() => {
+    setAccountType(initialRole);
+  }, [initialRole]);
+
+  useEffect(() => {
+    fetch('/api/v1/config/public')
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((data: { settings?: Partial<PlatformSetting> }) => {
+        if (data.settings) setSettings(data.settings);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (isPreAuthenticatedUnregistered && firebaseUser) {
+      if (firebaseUser.email && !email) setEmail(firebaseUser.email);
+      if (firebaseUser.displayName && !fullName) {
+        setFullName(firebaseUser.displayName);
+      }
+    }
+  }, [isPreAuthenticatedUnregistered, firebaseUser, email, fullName]);
+
+  const registrationDisabled =
+    Boolean(settings.maintenanceMode) ||
+    (accountType === 'client' && settings.allowClientRegistration === false) ||
+    (accountType === 'worker' && settings.allowWorkerRegistration === false);
+
+  const openPolicySlug = (slug: string) => {
+    const found = findPolicyBySlug(POLICIES, slug);
+    if (found) setPolicyModalDoc(found);
+  };
+
+  const buildPayload = () => {
+    const { firstName, lastName } = splitFullName(fullName);
+    const countryObj = COUNTRY_OPTIONS.find((c) => c.code === countryCode);
+    const skills = skillsInput
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    return {
+      accountType,
+      firstName,
+      lastName,
+      phone: phone.trim(),
+      country: countryObj?.name || 'Kenya',
+      region: region.trim(),
+      town: town.trim(),
+      acceptedTerms: true as const,
+      ...(accountType === 'client'
+        ? {
+            businessName: businessName.trim() || undefined,
+            accountTier,
+            businessDescription: businessDescription.trim() || undefined,
+          }
+        : {
+            professionalTitle: professionalTitle.trim() || 'Independent Marketplace Specialist',
+            skills,
+            experience: experience.trim(),
+            specialization: specialization.trim(),
+            portfolioUrl: portfolioUrl.trim() || undefined,
+          }),
+    };
+  };
+
+  const validateForm = (): string | null => {
+    if (settings.maintenanceMode) {
+      return 'New public registrations are currently paused during platform maintenance.';
+    }
+    if (accountType === 'client' && settings.allowClientRegistration === false) {
+      return 'Client registrations are currently paused. Choose Worker if available.';
+    }
+    if (accountType === 'worker' && settings.allowWorkerRegistration === false) {
+      return 'Worker registrations are currently paused. Choose Client if available.';
+    }
+    const { firstName, lastName } = splitFullName(fullName);
+    if (!firstName || !lastName) {
+      return 'Please enter your full name.';
+    }
+    if (phone.trim().length < 5) {
+      return 'Please enter a valid phone number including country code.';
+    }
+    if (!region.trim() || !town.trim()) {
+      return 'Please enter both your county/region and town/city.';
+    }
+    if (!acceptLegalConduct || !acceptEarningsWithdrawal) {
+      return 'Please read and actively accept both the SWAS TASKS Legal & Conduct Policies and the Earnings & Withdrawals Policies before creating an account.';
+    }
+    return null;
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccessMsg(null);
+
+    const commonErr = validateForm();
+    if (commonErr) {
+      setError(commonErr);
+      return;
+    }
+
+    if (!isPreAuthenticatedUnregistered) {
+      if (!email.trim()) {
+        setError('Please enter your email address.');
+        return;
+      }
+      if (password.length < 8) {
+        setError('Password must be at least 8 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match. Please confirm your password.');
+        return;
+      }
+    }
+
+    setBusy(true);
+    try {
+      if (!isPreAuthenticatedUnregistered) {
+        await registerFirebaseEmail(email, password);
+      }
+      const res = await registerPublicAccount(buildPayload());
+      await refreshProfile();
+      setSuccessMsg('Account created successfully. Redirecting to your workspace...');
+      onRegistered(res.redirectTo);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to complete registration.';
+      setError(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGoogleRegister = async () => {
+    setError(null);
+    setSuccessMsg(null);
+
+    const commonErr = validateForm();
+    if (commonErr) {
+      setError(commonErr);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      if (!firebaseUser) {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
+        await signInWithPopup(auth, provider);
+      }
+      const res = await registerPublicAccount(buildPayload());
+      await refreshProfile();
+      setSuccessMsg('Account created successfully. Redirecting to your workspace...');
+      onRegistered(res.redirectTo);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to register with Google.';
+      setError(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f3f6fa] text-[#172b46] flex flex-col">
+      <PublicHeader
+        currentRoute="auth"
+        isAuthenticated={Boolean(firebaseUser)}
+        onNavigate={onNavigate}
+      />
+
+      <main className="flex-1 py-10 px-5">
+        <div className="max-w-xl mx-auto">
+          <div className="swas-card rounded-[14px] p-7 md:p-8">
+            <div className="flex items-center gap-2 text-[12px] font-medium text-[#1265c8] mb-1.5">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>SWAS TASKS Registration</span>
+            </div>
+            <h1 className="swas-heading-page">Create Your SWAS TASKS Account</h1>
+            <p className="mt-1.5 swas-desc">
+              Set up your SWAS TASKS client or worker workspace account.
+            </p>
+
+            {isPreAuthenticatedUnregistered && firebaseUser ? (
+              <div className="mt-5 rounded-[10px] bg-[#e9f2ff] border border-[#b7cff0] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-[13px] text-[#172b46]">
+                  <p className="font-semibold text-[#1265c8]">
+                    Authenticated as {firebaseUser.email}
+                  </p>
+                  <p className="mt-0.5 text-[#42556f]">
+                    Complete your Client or Worker details below to activate your workspace.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void logout()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] bg-white border border-[#dce5f0] text-[12px] font-semibold text-[#42556f] hover:text-[#172b46] shrink-0 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Switch Account</span>
+                </button>
+              </div>
+            ) : null}
+
+            {/* Role Selection Cards */}
+            <div className="mt-6 grid sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => setAccountType('worker')}
+                className={`text-left rounded-[12px] p-4 border transition cursor-pointer ${
+                  accountType === 'worker'
+                    ? 'bg-[#e9f2ff] border-[#1265c8] shadow-[0_2px_10px_rgba(18,101,200,0.1)]'
+                    : 'bg-[#f9fbfe] border-[#dce5f0] hover:border-[#b7cff0]'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1.5">
+                  <UserCheck
+                    className={`w-5 h-5 ${
+                      accountType === 'worker' ? 'text-[#1265c8]' : 'text-[#5b6d85]'
+                    }`}
+                  />
+                  {accountType === 'worker' ? (
+                    <CheckCircle2 className="w-4 h-4 text-[#1265c8]" />
+                  ) : null}
+                </div>
+                <p className="font-display text-[15px] font-bold text-[#102b50]">Worker Account</p>
+                <p className="text-[12px] text-[#42556f] mt-1 leading-relaxed">
+                  Browse open briefs, place KES proposals, submit deliverables, and request withdrawals.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAccountType('client')}
+                className={`text-left rounded-[12px] p-4 border transition cursor-pointer ${
+                  accountType === 'client'
+                    ? 'bg-[#e9f2ff] border-[#1265c8] shadow-[0_2px_10px_rgba(18,101,200,0.1)]'
+                    : 'bg-[#f9fbfe] border-[#dce5f0] hover:border-[#b7cff0]'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1.5">
+                  <Briefcase
+                    className={`w-5 h-5 ${
+                      accountType === 'client' ? 'text-[#1265c8]' : 'text-[#5b6d85]'
+                    }`}
+                  />
+                  {accountType === 'client' ? (
+                    <CheckCircle2 className="w-4 h-4 text-[#1265c8]" />
+                  ) : null}
+                </div>
+                <p className="font-display text-[15px] font-bold text-[#102b50]">Client Account</p>
+                <p className="text-[12px] text-[#42556f] mt-1 leading-relaxed">
+                  Publish structured briefs, evaluate worker bids, and approve final deliverables.
+                </p>
+              </button>
+            </div>
+
+            {registrationDisabled ? (
+              <div className="mt-6 rounded-[12px] bg-[#fff8e6] border border-[#f0d590] p-6 text-center">
+                <AlertCircle className="w-6 h-6 text-[#d99527] mx-auto mb-2" />
+                <p className="text-[15px] font-bold text-[#102b50]">
+                  {settings.maintenanceMode
+                    ? 'Platform Maintenance Mode Active'
+                    : `${accountType === 'client' ? 'Client' : 'Worker'} Registration Temporarily Paused`}
+                </p>
+                <p className="text-[13px] text-[#5c430d] mt-1">
+                  Existing members can still sign in via the Login portal.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+                {error ? (
+                  <div className="p-3.5 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552] leading-relaxed flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{error}</span>
+                  </div>
+                ) : null}
+
+                {successMsg ? (
+                  <div className="p-3.5 rounded-[9px] bg-[#eaf8f2] border border-[#bce8d4] text-[13px] text-[#15966b] flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{successMsg}</span>
+                  </div>
+                ) : null}
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div className="sm:col-span-2">
+                    <label htmlFor="reg-fullname" className="block swas-label mb-1.5">
+                      Full Name *
+                    </label>
+                    <input
+                      id="reg-fullname"
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="e.g. Amina Wanjiku"
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="reg-email" className="block swas-label mb-1.5">
+                      Email Address *
+                    </label>
+                    <input
+                      id="reg-email"
+                      type="email"
+                      required
+                      disabled={isPreAuthenticatedUnregistered}
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] disabled:opacity-65 focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="reg-phone" className="block swas-label mb-1.5">
+                      Phone Number *
+                    </label>
+                    <input
+                      id="reg-phone"
+                      type="tel"
+                      required
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                      placeholder="+254712345678"
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="reg-country" className="block swas-label mb-1.5">
+                      Country *
+                    </label>
+                    <select
+                      id="reg-country"
+                      value={countryCode}
+                      onChange={(e) => setCountryCode(e.target.value)}
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    >
+                      {COUNTRY_OPTIONS.map((c) => (
+                        <option key={c.code} value={c.code}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="reg-region" className="block swas-label mb-1.5">
+                      County / Region *
+                    </label>
+                    <input
+                      id="reg-region"
+                      type="text"
+                      required
+                      value={region}
+                      onChange={(e) => setRegion(e.target.value)}
+                      placeholder="e.g. Nairobi"
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label htmlFor="reg-town" className="block swas-label mb-1.5">
+                      Town / City *
+                    </label>
+                    <input
+                      id="reg-town"
+                      type="text"
+                      required
+                      value={town}
+                      onChange={(e) => setTown(e.target.value)}
+                      placeholder="e.g. Westlands, Nairobi"
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    />
+                  </div>
+                </div>
+
+                {accountType === 'client' ? (
+                  <div className="pt-2 border-t border-[#e1e8f2] grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="reg-business" className="block swas-label mb-1.5">
+                        Business / Organization Name
+                      </label>
+                      <input
+                        id="reg-business"
+                        type="text"
+                        value={businessName}
+                        onChange={(e) => setBusinessName(e.target.value)}
+                        placeholder="Optional for individuals"
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="reg-tier" className="block swas-label mb-1.5">
+                        Account Tier
+                      </label>
+                      <select
+                        id="reg-tier"
+                        value={accountTier}
+                        onChange={(e) =>
+                          setAccountTier(
+                            e.target.value as 'individual' | 'business' | 'enterprise'
+                          )
+                        }
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      >
+                        <option value="individual">Individual</option>
+                        <option value="business">Business</option>
+                        <option value="enterprise">Enterprise</option>
+                      </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="reg-bdesc" className="block swas-label mb-1.5">
+                        Hiring Overview (Optional)
+                      </label>
+                      <textarea
+                        id="reg-bdesc"
+                        rows={2}
+                        value={businessDescription}
+                        onChange={(e) => setBusinessDescription(e.target.value)}
+                        placeholder="Briefly describe the types of tasks you plan to publish..."
+                        className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="pt-2 border-t border-[#e1e8f2] grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="reg-title" className="block swas-label mb-1.5">
+                        Professional Title *
+                      </label>
+                      <input
+                        id="reg-title"
+                        type="text"
+                        required
+                        value={professionalTitle}
+                        onChange={(e) => setProfessionalTitle(e.target.value)}
+                        placeholder="e.g. Data Analyst, Content Writer"
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="reg-spec" className="block swas-label mb-1.5">
+                        Primary Specialization
+                      </label>
+                      <input
+                        id="reg-spec"
+                        type="text"
+                        value={specialization}
+                        onChange={(e) => setSpecialization(e.target.value)}
+                        placeholder="e.g. Data & Research"
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="reg-skills" className="block swas-label mb-1.5">
+                        Skills (comma-separated)
+                      </label>
+                      <input
+                        id="reg-skills"
+                        type="text"
+                        value={skillsInput}
+                        onChange={(e) => setSkillsInput(e.target.value)}
+                        placeholder="Excel, Research, Copywriting"
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="reg-exp" className="block swas-label mb-1.5">
+                        Experience Summary
+                      </label>
+                      <input
+                        id="reg-exp"
+                        type="text"
+                        value={experience}
+                        onChange={(e) => setExperience(e.target.value)}
+                        placeholder="e.g. 3 years"
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="reg-portfolio" className="block swas-label mb-1.5">
+                        Portfolio URL (Optional)
+                      </label>
+                      <input
+                        id="reg-portfolio"
+                        type="url"
+                        value={portfolioUrl}
+                        onChange={(e) => setPortfolioUrl(e.target.value)}
+                        placeholder="https://..."
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {!isPreAuthenticatedUnregistered ? (
+                  <div className="pt-2 border-t border-[#e1e8f2] grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="reg-password" className="block swas-label mb-1.5">
+                        Password *
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="reg-password"
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Minimum 8 characters"
+                          className="w-full px-3.5 py-2.5 pr-10 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute inset-y-0 right-0 px-3 flex items-center text-[#5b6d85] hover:text-[#172b46] cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <label htmlFor="reg-confirm" className="block swas-label mb-1.5">
+                        Confirm Password *
+                      </label>
+                      <input
+                        id="reg-confirm"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder="Re-enter password"
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Mandatory Governance & Financial Policy Checkboxes */}
+                <div className="pt-3 border-t border-[#e1e8f2] space-y-3">
+                  <label className="flex items-start gap-2.5 text-[13px] text-[#42556f] leading-relaxed cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={acceptLegalConduct}
+                      onChange={(e) => setAcceptLegalConduct(e.target.checked)}
+                      className="mt-1 rounded border-[#d7e2ef] text-[#1265c8] focus:ring-[#1265c8]"
+                    />
+                    <span>
+                      I have read and agree to the SWAS TASKS{' '}
+                      <button
+                        type="button"
+                        onClick={() => openPolicySlug('terms-and-conditions')}
+                        className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                      >
+                        Terms & Conditions
+                      </button>
+                      ,{' '}
+                      <button
+                        type="button"
+                        onClick={() => openPolicySlug('privacy')}
+                        className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                      >
+                        Privacy Policy
+                      </button>
+                      , and{' '}
+                      <button
+                        type="button"
+                        onClick={() => openPolicySlug('user-conduct')}
+                        className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                      >
+                        User Conduct Policy
+                      </button>
+                      .
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 text-[13px] text-[#42556f] leading-relaxed cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={acceptEarningsWithdrawal}
+                      onChange={(e) => setAcceptEarningsWithdrawal(e.target.checked)}
+                      className="mt-1 rounded border-[#d7e2ef] text-[#1265c8] focus:ring-[#1265c8]"
+                    />
+                    <span>
+                      I agree to the{' '}
+                      <button
+                        type="button"
+                        onClick={() => openPolicySlug('earnings')}
+                        className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                      >
+                        Earnings Policy
+                      </button>{' '}
+                      and{' '}
+                      <button
+                        type="button"
+                        onClick={() => openPolicySlug('withdrawal-governance')}
+                        className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                      >
+                        Withdrawal Governance Rules
+                      </button>{' '}
+                      (all amounts are tracked in KES; payouts settle upon verified provider confirmation).
+                    </span>
+                  </label>
+                </div>
+
+                <div className="pt-2 space-y-3">
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full py-2.5 px-4 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                  >
+                    <span>
+                      {busy
+                        ? 'Creating Account...'
+                        : isPreAuthenticatedUnregistered
+                        ? `Complete ${accountType === 'client' ? 'Client' : 'Worker'} Registration`
+                        : `Create ${accountType === 'client' ? 'Client' : 'Worker'} Account`}
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+
+                  {!isPreAuthenticatedUnregistered ? (
+                    <>
+                      <div className="flex items-center gap-3">
+                        <div className="h-px flex-1 bg-[#e1e8f2]" />
+                        <span className="text-[12px] text-[#75869d] font-medium">or</span>
+                        <div className="h-px flex-1 bg-[#e1e8f2]" />
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleGoogleRegister()}
+                        className="w-full py-2.5 px-4 bg-white hover:bg-[#f9fbfe] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2.5 disabled:opacity-60 cursor-pointer"
+                      >
+                        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                          <path
+                            fill="#4285F4"
+                            d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"
+                          />
+                          <path
+                            fill="#34A853"
+                            d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24Z"
+                          />
+                          <path
+                            fill="#FBBC05"
+                            d="M5.28 14.29A7.18 7.18 0 0 1 4.91 12c0-.79.14-1.56.37-2.29V6.61H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l4-3.1Z"
+                          />
+                          <path
+                            fill="#EA4335"
+                            d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1C6.23 6.88 8.88 4.77 12 4.77Z"
+                          />
+                        </svg>
+                        <span>Continue with Google</span>
+                      </button>
+                    </>
+                  ) : null}
+                </div>
+
+                <div className="pt-4 border-t border-[#e1e8f2] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px] text-[#5b6d85]">
+                  <span>Already have an account?</span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/login')}
+                    className="text-[#1265c8] hover:underline font-semibold text-left sm:text-right cursor-pointer"
+                  >
+                    Sign in &rarr;
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      </main>
+
+      <PublicFooter
+        onNavigate={onNavigate}
+        onOpenPolicy={(slug) => {
+          if (!slug) {
+            onNavigate('/policies');
+          } else {
+            openPolicySlug(slug);
+          }
+        }}
+      />
+
+      <QuickPolicyModal
+        policy={policyModalDoc}
+        onClose={() => setPolicyModalDoc(null)}
+        onViewFullCentre={(slug) => {
+          setPolicyModalDoc(null);
+          onNavigate(`/policies/${slug}`);
+        }}
+      />
+    </div>
+  );
+}

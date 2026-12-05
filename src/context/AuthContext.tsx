@@ -1,0 +1,576 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import {
+  browserLocalPersistence,
+  browserSessionPersistence,
+  createUserWithEmailAndPassword,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  setPersistence,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db } from '../lib/firebase';
+import {
+  apiFetch,
+  resolveAccountBackend,
+} from '../services/firestoreService';
+import {
+  clearDriveConnection,
+  disconnectGoogleDriveAccount,
+} from '../services/driveOAuth';
+import {
+  clearGmailConnection,
+  disconnectOfficialGmailAccount,
+} from '../services/gmailOAuth';
+import type {
+  AccountResolutionResponse,
+  AdminAction,
+  AdminUser,
+  ClientAccount,
+  DepartmentId,
+  EightDepartmentId,
+  EmailPermission,
+  UnifiedRole,
+  UserAccount,
+} from '../types/admin';
+
+export interface AccountStatusInfo {
+  role?: UnifiedRole;
+  status: string;
+  verificationStatus?: string;
+  accessStatus?: string;
+  rejectionReason?: string;
+  department?: string;
+  adminRole?: string;
+  emailVerified?: boolean;
+}
+
+interface AuthContextValue {
+  firebaseUser: User | null;
+  resolvedRole: UnifiedRole | null;
+  resolvedRedirect: string | null;
+  adminProfile: AdminUser | null;
+  userProfile: UserAccount | null;
+  clientProfile: ClientAccount | null;
+  accountStatusInfo: AccountStatusInfo | null;
+  isSuperAdmin: boolean;
+  canManageStaff: boolean;
+  primaryDepartment: EightDepartmentId | null;
+  loading: boolean;
+  authError: string | null;
+  sessionExpired: boolean;
+  signInWithGoogle: (rememberMe?: boolean) => Promise<AccountResolutionResponse | null>;
+  signInWithEmail: (
+    email: string,
+    password: string,
+    rememberMe?: boolean
+  ) => Promise<AccountResolutionResponse | null>;
+  registerFirebaseEmail: (email: string, password: string) => Promise<User>;
+  sendResetEmail: (email: string) => Promise<void>;
+  refreshProfile: () => Promise<AccountResolutionResponse | null>;
+  logout: () => Promise<void>;
+  clearAuthError: () => void;
+  hasDepartment: (dept: DepartmentId) => boolean;
+  hasAction: (action: AdminAction) => boolean;
+  hasEmailPermission: (perm: EmailPermission) => boolean;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+const SESSION_IDLE_MS = 60 * 60 * 1000;
+
+function isProfileAccessActive(profile: AdminUser | null): boolean {
+  if (!profile) return false;
+  if (profile.status !== 'active') return false;
+  if (profile.accessStatus === 'inactive' || profile.accessStatus === 'blocked') return false;
+  return true;
+}
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [resolvedRole, setResolvedRole] = useState<UnifiedRole | null>(null);
+  const [resolvedRedirect, setResolvedRedirect] = useState<string | null>(null);
+  const [adminProfile, setAdminProfile] = useState<AdminUser | null>(null);
+  const [userProfile, setUserProfile] = useState<UserAccount | null>(null);
+  const [clientProfile, setClientProfile] = useState<ClientAccount | null>(null);
+  const [accountStatusInfo, setAccountStatusInfo] = useState<AccountStatusInfo | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  const verifyUnifiedAccount = useCallback(
+    async (user: User): Promise<AccountResolutionResponse | null> => {
+      try {
+        const resolved = await resolveAccountBackend();
+        setResolvedRole(resolved.role);
+        setResolvedRedirect(resolved.redirectTo || null);
+
+        if (resolved.success && (resolved.role === 'super_admin' || resolved.role === 'staff')) {
+          const profile = resolved.profile as AdminUser;
+          if (!isProfileAccessActive(profile)) {
+            setAdminProfile(null);
+            setUserProfile(null);
+            setClientProfile(null);
+            setAccountStatusInfo({
+              role: resolved.role,
+              status: profile.status,
+              verificationStatus: profile.verificationStatus,
+              accessStatus: profile.accessStatus,
+              rejectionReason: profile.rejectionReason,
+              department: profile.primaryDepartment,
+              adminRole: profile.role,
+            });
+            setAuthError('Your account is awaiting administrator verification or activation.');
+            return resolved;
+          }
+          setAdminProfile(profile);
+          setUserProfile(null);
+          setClientProfile(null);
+          setAccountStatusInfo(null);
+          setAuthError(null);
+          return resolved;
+        }
+
+        if (resolved.success && (resolved.role === 'client' || resolved.role === 'worker')) {
+          setAdminProfile(null);
+          setUserProfile((resolved.profile as UserAccount) || null);
+          setClientProfile(resolved.clientProfile || null);
+          setAccountStatusInfo(null);
+          setAuthError(null);
+          return resolved;
+        }
+
+        // Non-active or unregistered account states
+        setAdminProfile(null);
+        setUserProfile(null);
+        setClientProfile(null);
+        const profObj = (resolved.profile || {}) as Record<string, unknown>;
+        setAccountStatusInfo({
+          role: resolved.role,
+          status: resolved.accountStatus || String(profObj.status || 'unregistered'),
+          verificationStatus: resolved.verificationStatus,
+          accessStatus: resolved.accessStatus,
+          rejectionReason: resolved.rejectionReason,
+          department:
+            resolved.department ||
+            (typeof profObj.primaryDepartment === 'string'
+              ? profObj.primaryDepartment
+              : undefined),
+          adminRole: typeof profObj.role === 'string' ? profObj.role : undefined,
+          emailVerified: resolved.emailVerified,
+        });
+        setAuthError(resolved.error || null);
+        return resolved;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+
+        // Direct Firestore fallback if API is momentarily restarting
+        try {
+          const adminSnap = await getDoc(doc(db, 'admin_users', user.uid));
+          if (adminSnap.exists()) {
+            const docData = adminSnap.data() as AdminUser;
+            const role: UnifiedRole = docData.role === 'SUPER_ADMIN' ? 'super_admin' : 'staff';
+            setResolvedRole(role);
+            if (isProfileAccessActive(docData)) {
+              setAdminProfile(docData);
+              setUserProfile(null);
+              setClientProfile(null);
+              setAccountStatusInfo(null);
+              setAuthError(null);
+              setResolvedRedirect(
+                role === 'super_admin'
+                  ? '/control-centre'
+                  : `/staff/${docData.primaryDepartment || 'user_management'}`
+              );
+              return null;
+            }
+            setAdminProfile(null);
+            setAccountStatusInfo({
+              role,
+              status: docData.status,
+              verificationStatus: docData.verificationStatus,
+              accessStatus: docData.accessStatus,
+              rejectionReason: docData.rejectionReason,
+              department: docData.primaryDepartment,
+              adminRole: docData.role,
+            });
+            setAuthError(msg || 'Your staff account is not active.');
+            return null;
+          }
+
+          const userSnap = await getDoc(doc(db, 'users', user.uid));
+          if (userSnap.exists()) {
+            const userData = userSnap.data() as UserAccount;
+            const role: UnifiedRole = userData.accountType === 'client' ? 'client' : 'worker';
+            setResolvedRole(role);
+            if (userData.status === 'active') {
+              setAdminProfile(null);
+              setUserProfile(userData);
+              if (role === 'client') {
+                const clientSnap = await getDoc(doc(db, 'clients', user.uid)).catch(() => null);
+                setClientProfile(clientSnap?.exists() ? (clientSnap.data() as ClientAccount) : null);
+              }
+              setAccountStatusInfo(null);
+              setAuthError(null);
+              setResolvedRedirect(role === 'client' ? '/client/dashboard' : '/worker/dashboard');
+              return null;
+            }
+            setAccountStatusInfo({ role, status: userData.status });
+            setAuthError(`Account status is '${userData.status}'.`);
+            return null;
+          }
+        } catch {
+          // ignore fallback error
+        }
+
+        setResolvedRole(null);
+        setResolvedRedirect(null);
+        setAdminProfile(null);
+        setUserProfile(null);
+        setClientProfile(null);
+        setAccountStatusInfo(null);
+        setAuthError(msg || 'Unable to verify account authorization.');
+        return null;
+      }
+    },
+    []
+  );
+
+  const refreshProfile = useCallback(async (): Promise<AccountResolutionResponse | null> => {
+    if (auth.currentUser) {
+      return verifyUnifiedAccount(auth.currentUser);
+    }
+    return null;
+  }, [verifyUnifiedAccount]);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (user) => {
+      setLoading(true);
+      setFirebaseUser(user);
+      if (user) {
+        setSessionExpired(false);
+        await verifyUnifiedAccount(user);
+      } else {
+        setResolvedRole(null);
+        setResolvedRedirect(null);
+        setAdminProfile(null);
+        setUserProfile(null);
+        setClientProfile(null);
+        setAccountStatusInfo(null);
+        clearGmailConnection();
+        clearDriveConnection();
+      }
+      setLoading(false);
+    });
+    return () => unsub();
+  }, [verifyUnifiedAccount]);
+
+  // Idle session expiration monitor
+  useEffect(() => {
+    if (!firebaseUser) return;
+    let timer = window.setTimeout(() => {
+      setSessionExpired(true);
+      void signOut(auth);
+    }, SESSION_IDLE_MS);
+
+    const resetTimer = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setSessionExpired(true);
+        void signOut(auth);
+      }, SESSION_IDLE_MS);
+    };
+
+    const events: (keyof WindowEventMap)[] = ['mousemove', 'keydown', 'click', 'scroll'];
+    for (const evt of events) {
+      window.addEventListener(evt, resetTimer, { passive: true });
+    }
+    return () => {
+      window.clearTimeout(timer);
+      for (const evt of events) {
+        window.removeEventListener(evt, resetTimer);
+      }
+    };
+  }, [firebaseUser]);
+
+  const signInWithGoogle = useCallback(
+    async (rememberMe = true): Promise<AccountResolutionResponse | null> => {
+      setAuthError(null);
+      setSessionExpired(false);
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      ).catch(() => undefined);
+
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      try {
+        const cred = await signInWithPopup(auth, provider);
+        return await verifyUnifiedAccount(cred.user);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+        setAuthError(msg);
+        throw err;
+      }
+    },
+    [verifyUnifiedAccount]
+  );
+
+  const signInWithEmail = useCallback(
+    async (
+      email: string,
+      password: string,
+      rememberMe = true
+    ): Promise<AccountResolutionResponse | null> => {
+      setAuthError(null);
+      setSessionExpired(false);
+
+      const lockCheck = await apiFetch<{ locked: boolean; lockedUntil?: string }>(
+        '/api/v1/auth/log-attempt',
+        {
+          method: 'POST',
+          body: JSON.stringify({ email, outcome: 'check' }),
+        }
+      ).catch(() => ({ locked: false, lockedUntil: undefined }));
+
+      if (lockCheck.locked) {
+        const msg = `Account verification temporarily locked due to repeated failed attempts until ${
+          lockCheck.lockedUntil || 'later'
+        }.`;
+        setAuthError(msg);
+        throw new Error(msg);
+      }
+
+      try {
+        await setPersistence(
+          auth,
+          rememberMe ? browserLocalPersistence : browserSessionPersistence
+        ).catch(() => undefined);
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        return await verifyUnifiedAccount(cred.user);
+      } catch (err) {
+        await apiFetch('/api/v1/auth/log-attempt', {
+          method: 'POST',
+          body: JSON.stringify({ email, outcome: 'failed' }),
+        }).catch(() => undefined);
+
+        const raw = err instanceof Error ? err.message : String(err);
+        if (raw.includes('auth/operation-not-allowed')) {
+          const guidance =
+            'Email/Password sign-in is not yet enabled in the Firebase Console (Authentication → Sign-in method). Enable Email/Password in Firebase Console or use Google Sign-In.';
+          setAuthError(guidance);
+          throw new Error(guidance);
+        }
+        if (raw.includes('auth/invalid-credential') || raw.includes('auth/wrong-password')) {
+          const friendly = 'Invalid email address or password. Please verify your credentials.';
+          setAuthError(friendly);
+          throw new Error(friendly);
+        }
+        setAuthError(raw);
+        throw err;
+      }
+    },
+    [verifyUnifiedAccount]
+  );
+
+  const registerFirebaseEmail = useCallback(async (email: string, password: string): Promise<User> => {
+    setAuthError(null);
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      await sendEmailVerification(cred.user).catch(() => undefined);
+      return cred.user;
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      if (raw.includes('auth/operation-not-allowed')) {
+        const guidance =
+          'Email/Password sign-up is not yet enabled in the Firebase Console (Authentication → Sign-in method). Enable Email/Password in Firebase Console or register with Google.';
+        setAuthError(guidance);
+        throw new Error(guidance);
+      }
+      if (raw.includes('auth/email-already-in-use')) {
+        const friendly =
+          'This email address is already registered. Please sign in on the Login portal.';
+        setAuthError(friendly);
+        throw new Error(friendly);
+      }
+      setAuthError(raw);
+      throw err;
+    }
+  }, []);
+
+  const sendResetEmail = useCallback(async (email: string) => {
+    setAuthError(null);
+    await sendPasswordResetEmail(auth, email.trim());
+  }, []);
+
+  const logout = useCallback(async () => {
+    setAuthError(null);
+    setResolvedRole(null);
+    setResolvedRedirect(null);
+    setAdminProfile(null);
+    setUserProfile(null);
+    setClientProfile(null);
+    setAccountStatusInfo(null);
+    await disconnectOfficialGmailAccount();
+    await disconnectGoogleDriveAccount();
+    await signOut(auth);
+  }, []);
+
+  const clearAuthError = useCallback(() => setAuthError(null), []);
+
+  const profileActive = isProfileAccessActive(adminProfile);
+
+  const isSuperAdmin = Boolean(
+    profileActive && adminProfile && adminProfile.role === 'SUPER_ADMIN'
+  );
+
+  const primaryDepartment: EightDepartmentId | null =
+    profileActive &&
+    adminProfile &&
+    adminProfile.primaryDepartment &&
+    adminProfile.primaryDepartment !== 'all'
+      ? adminProfile.primaryDepartment
+      : profileActive &&
+        adminProfile &&
+        adminProfile.role !== 'SUPER_ADMIN' &&
+        adminProfile.departments[0] &&
+        adminProfile.departments[0] !== 'overview' &&
+        adminProfile.departments[0] !== 'staff_management' &&
+        adminProfile.departments[0] !== 'system_health' &&
+        adminProfile.departments[0] !== 'support_announcements'
+      ? (adminProfile.departments[0] as EightDepartmentId)
+      : null;
+
+  const hasEmailPermission = useCallback(
+    (perm: EmailPermission) => {
+      if (!adminProfile || !isProfileAccessActive(adminProfile)) return false;
+      if (adminProfile.role === 'SUPER_ADMIN') return true;
+      const acts = adminProfile.actions || [];
+      const hasExplicitEmailKeys = acts.some((a) => String(a).startsWith('email.'));
+      if (hasExplicitEmailKeys) {
+        return acts.includes(perm);
+      }
+      if (perm === 'email.view' || perm === 'email.view_reports') {
+        return acts.includes('view') || acts.includes('read') || acts.includes('manage');
+      }
+      if (perm === 'email.compose' || perm === 'email.send') {
+        return (
+          acts.includes('create') ||
+          acts.includes('edit') ||
+          acts.includes('update') ||
+          acts.includes('manage')
+        );
+      }
+      if (perm === 'email.retry_failed') {
+        return acts.includes('edit') || acts.includes('update') || acts.includes('manage');
+      }
+      if (perm === 'email.schedule') {
+        return acts.includes('manage');
+      }
+      if (perm === 'email.manage_templates' || perm === 'email.manage_settings') {
+        return (
+          primaryDepartment === 'platform_settings' &&
+          (acts.includes('edit') || acts.includes('update') || acts.includes('manage'))
+        );
+      }
+      return false;
+    },
+    [adminProfile, primaryDepartment]
+  );
+
+  const hasDepartment = useCallback(
+    (dept: DepartmentId) => {
+      if (!adminProfile || !isProfileAccessActive(adminProfile)) return false;
+      if (adminProfile.role === 'SUPER_ADMIN') return true;
+      if (dept === 'email_centre') {
+        return hasEmailPermission('email.view');
+      }
+      if (
+        dept === 'overview' ||
+        dept === 'staff_management' ||
+        dept === 'system_health' ||
+        dept === 'support_announcements'
+      ) {
+        return false;
+      }
+      if (primaryDepartment) {
+        return dept === primaryDepartment;
+      }
+      return adminProfile.departments.includes(dept);
+    },
+    [adminProfile, primaryDepartment, hasEmailPermission]
+  );
+
+  const hasAction = useCallback(
+    (action: AdminAction) => {
+      if (!adminProfile || !isProfileAccessActive(adminProfile)) return false;
+      if (adminProfile.role === 'SUPER_ADMIN') return true;
+      if (String(action).startsWith('email.')) {
+        return hasEmailPermission(action as EmailPermission);
+      }
+      const acts = adminProfile.actions || [];
+      if (acts.includes('manage')) return true;
+      if (action === 'view' || action === 'read') {
+        return acts.includes('view') || acts.includes('read');
+      }
+      if (action === 'edit' || action === 'update') {
+        return acts.includes('edit') || acts.includes('update');
+      }
+      return acts.includes(action);
+    },
+    [adminProfile, hasEmailPermission]
+  );
+
+  const canManageStaff = Boolean(
+    isSuperAdmin ||
+      (profileActive &&
+        adminProfile &&
+        primaryDepartment === 'user_management' &&
+        adminProfile.actions?.includes('manage'))
+  );
+
+  return (
+    <AuthContext.Provider
+      value={{
+        firebaseUser,
+        resolvedRole,
+        resolvedRedirect,
+        adminProfile,
+        userProfile,
+        clientProfile,
+        accountStatusInfo,
+        isSuperAdmin,
+        canManageStaff,
+        primaryDepartment,
+        loading,
+        authError,
+        sessionExpired,
+        signInWithGoogle,
+        signInWithEmail,
+        registerFirebaseEmail,
+        sendResetEmail,
+        refreshProfile,
+        logout,
+        clearAuthError,
+        hasDepartment,
+        hasAction,
+        hasEmailPermission,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error('useAuth must be used inside AuthProvider');
+  }
+  return ctx;
+}

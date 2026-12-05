@@ -1,0 +1,411 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-heading: "Poppins", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Poppins", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  :root {
+    --swas-navy: #102B50;
+    --swas-royal: #1265C8;
+    --swas-light-blue: #E9F2FF;
+    --swas-bg: #F3F6FA;
+    --swas-surface: #FFFFFF;
+    --swas-text: #172B46;
+    --swas-muted: #75869D;
+    --swas-success: #15966B;
+    --swas-warning: #E6A23C;
+    --swas-danger: #D34552;
+
+    --swas-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --swas-font-heading: "Poppins", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --swas-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  html,
+  body {
+    font-family: var(--swas-font-sans);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.5;
+    background-color: var(--swas-bg);
+    color: var(--swas-text);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-heading,
+  .font-display {
+    font-family: var(--swas-font-heading);
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+
+  label {
+    font-family: var(--swas-font-sans);
+  }
+
+  input,
+  select,
+  textarea {
+    font-family: var(--swas-font-sans);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.45;
+  }
+
+  button {
+    font-family: var(--swas-font-sans);
+  }
+
+  table {
+    font-family: var(--swas-font-sans);
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.45;
+  }
+
+  th {
+    font-weight: 500;
+  }
+
+  code,
+  pre,
+  .font-mono,
+  .font-code {
+    font-family: var(--swas-font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer components {
+  .typo-dashboard-heading {
+    font-family: var(--swas-font-heading);
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+  }
+
+  @media (min-width: 640px) {
+    .typo-dashboard-heading {
+      font-size: 28px;
+    }
+  }
+
+  .typo-page-heading {
+    font-family: var(--swas-font-heading);
+    font-size: 21px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+  }
+
+  @media (min-width: 640px) {
+    .typo-page-heading {
+      font-size: 24px;
+    }
+  }
+
+  .typo-section-heading {
+    font-family: var(--swas-font-heading);
+    font-size: 18px;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+  }
+
+  .typo-card-heading {
+    font-family: var(--swas-font-heading);
+    font-size: 16px;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+  }
+
+  .typo-nav {
+    font-family: var(--swas-font-sans);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+
+  .typo-body {
+    font-family: var(--swas-font-sans);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.55;
+  }
+
+  .typo-table {
+    font-family: var(--swas-font-sans);
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.45;
+  }
+
+  .typo-label {
+    font-family: var(--swas-font-sans);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+
+  .typo-input {
+    font-family: var(--swas-font-sans);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.45;
+  }
+
+  .typo-button {
+    font-family: var(--swas-font-sans);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  .typo-meta {
+    font-family: var(--swas-font-sans);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.45;
+  }
+
+  .typo-small {
+    font-family: var(--swas-font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.35;
+  }
+
+  .typo-tech {
+    font-family: var(--swas-font-mono);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* SWAS TASKS Reference Public & Workspace Design Tokens */
+  .swas-heading-main {
+    font-family: var(--font-display);
+    color: #172b46;
+    font-size: 23px;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  @media (min-width: 768px) {
+    .swas-heading-main {
+      font-size: 28px;
+    }
+  }
+
+  .swas-heading-page {
+    font-family: var(--font-display);
+    color: #172b46;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.3;
+  }
+
+  @media (min-width: 768px) {
+    .swas-heading-page {
+      font-size: 24px;
+    }
+  }
+
+  .swas-heading-section {
+    font-family: var(--font-display);
+    color: #203b5c;
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  @media (min-width: 768px) {
+    .swas-heading-section {
+      font-size: 18px;
+    }
+  }
+
+  .swas-heading-card {
+    font-family: var(--font-sans);
+    color: #52647a;
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  @media (min-width: 768px) {
+    .swas-heading-card {
+      font-size: 16px;
+    }
+  }
+
+  .swas-stat {
+    font-family: var(--font-display);
+    font-variant-numeric: tabular-nums;
+    font-size: 23px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+
+  @media (min-width: 768px) {
+    .swas-stat {
+      font-size: 27px;
+    }
+  }
+
+  .swas-body {
+    font-family: var(--font-sans);
+    color: #42556f;
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 1.6;
+  }
+
+  .swas-desc {
+    font-family: var(--font-sans);
+    color: #75869d;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 1.5;
+  }
+
+  .swas-meta {
+    font-family: var(--font-sans);
+    color: #93a1b3;
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.4;
+  }
+
+  .swas-label {
+    font-family: var(--font-sans);
+    color: #172b46;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
+  }
+
+  .swas-input {
+    font-family: var(--font-sans);
+    color: #42556f;
+    font-size: 14px;
+    font-weight: 400;
+  }
+
+  .swas-btn-text {
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  @media (min-width: 768px) {
+    .swas-btn-text {
+      font-size: 14px;
+    }
+  }
+
+  .swas-table {
+    font-family: var(--font-sans);
+    color: #42556f;
+    font-size: 12px;
+  }
+
+  @media (min-width: 768px) {
+    .swas-table {
+      font-size: 13px;
+    }
+  }
+
+  .swas-link {
+    color: #1265c8;
+    transition: color 0.15s;
+  }
+
+  .swas-link:hover {
+    color: #0d4fa5;
+  }
+
+  .swas-btn-primary {
+    color: #fff;
+    background: linear-gradient(135deg, #176ed1, #1265c8);
+    font-weight: 600;
+    transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.16s, filter 0.16s;
+    box-shadow: 0 4px 12px rgba(18, 101, 200, 0.18);
+  }
+
+  .swas-btn-primary:hover:not(:disabled) {
+    filter: brightness(0.96);
+    box-shadow: 0 6px 16px rgba(18, 101, 200, 0.24);
+  }
+
+  .swas-hero {
+    background: radial-gradient(circle at 85% 15%, rgba(85, 158, 255, 0.32), transparent 32%),
+      linear-gradient(125deg, #0c2342, #102b50 55%, #1265c8);
+    box-shadow: 0 16px 36px rgba(16, 43, 80, 0.16);
+  }
+
+  .swas-sidebar {
+    background: linear-gradient(#102b50 0%, #0b203d 100%);
+    box-shadow: 4px 0 24px rgba(16, 43, 80, 0.08);
+  }
+
+  .swas-card {
+    background: #fff;
+    border: 1px solid #e1e8f2;
+    box-shadow: 0 4px 18px rgba(16, 43, 80, 0.04);
+  }
+
+  .swas-card-hover {
+    background: #fff;
+    border: 1px solid #e1e8f2;
+    transition: border-color 0.18s, box-shadow 0.18s, transform 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+    box-shadow: 0 4px 18px rgba(16, 43, 80, 0.04);
+  }
+
+  .swas-card-hover:hover {
+    border-color: #b7cff0;
+    box-shadow: 0 10px 26px rgba(16, 43, 80, 0.08);
+  }
+
+  .swas-footer {
+    background: linear-gradient(120deg, #0b203d, #102b50);
+  }
+
+  .swas-sidebar-scroll::-webkit-scrollbar {
+    width: 5px;
+  }
+
+  .swas-sidebar-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .swas-sidebar-scroll::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+    border-radius: 9999px;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+  }
+}

@@ -1,0 +1,2732 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  Award,
+  Bell,
+  Briefcase,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardCheck,
+  CreditCard,
+  ExternalLink,
+  FileCheck2,
+  FilePlus2,
+  FileText,
+  FolderKanban,
+  Gavel,
+  HelpCircle,
+  History,
+  Home,
+  LayoutDashboard,
+  Lock,
+  LogOut,
+  Megaphone,
+  Menu,
+  MessageSquare,
+  Printer,
+  Receipt,
+  RotateCcw,
+  Search,
+  Send,
+  Settings,
+  ShieldCheck,
+  UserCheck,
+  Wallet,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
+import { useAuth } from '../../context/AuthContext';
+import { POLICIES, findPolicyBySlug, type PolicyDocument } from '../../data/policies';
+import {
+  createClientTask,
+  markNotificationRead,
+  openMarketplaceDispute,
+  respondToBid,
+  reviewClientSubmission,
+  sendMarketplaceMessage,
+  submitMarketplaceTicket,
+  subscribeFilteredCollection,
+  updatePublicProfile,
+} from '../../services/firestoreService';
+import type {
+  AdminNotification,
+  Announcement,
+  AssignmentRecord,
+  BidRecord,
+  DisputeRecord,
+  MarketplaceMessage,
+  SupportTicket,
+  TaskCategory,
+  TaskRecord,
+  TransactionRecord,
+  WalletRecord,
+  WorkSubmission,
+} from '../../types/admin';
+import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
+
+export type ClientTab =
+  | 'overview'
+  | 'activate'
+  | 'jobs'
+  | 'post_task'
+  | 'my_tasks'
+  | 'bids'
+  | 'assignments'
+  | 'completed'
+  | 'task_center'
+  | 'deliverables'
+  | 'wallet'
+  | 'payments'
+  | 'audit'
+  | 'messages'
+  | 'notifications'
+  | 'support'
+  | 'profile';
+
+interface ClientDashboardProps {
+  initialTab?: ClientTab;
+  onNavigate: (path: string) => void;
+}
+
+interface GatewayStatusData {
+  messaging?: { emailProvider?: string; smsConfigured?: boolean };
+  paymentGateway?: {
+    mpesaConfigured?: boolean;
+    mpesaEnvironment?: string;
+    mpesaProvider?: string;
+    currency?: string;
+  };
+}
+
+interface PublicConfigSummary {
+  settings?: {
+    platformFeePercent?: number;
+    minWithdrawalKes?: number;
+    maintenanceMode?: boolean;
+  };
+}
+
+const CORE_CATEGORIES = [
+  'Data & Research',
+  'Content & Copywriting',
+  'Design & Media',
+  'QA & Testing',
+  'Field & Errands',
+  'Web & Technical',
+];
+
+const CLIENT_SIDEBAR_GROUPS: Array<{
+  heading: string;
+  items: Array<{
+    id: ClientTab;
+    label: string;
+    path: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }>;
+}> = [
+  {
+    heading: 'DASHBOARD',
+    items: [
+      { id: 'overview', label: 'Overview', path: '/client/dashboard', icon: LayoutDashboard },
+      { id: 'activate', label: 'Activate Account', path: '/client/activate', icon: ShieldCheck },
+    ],
+  },
+  {
+    heading: 'WORKSPACE',
+    items: [
+      { id: 'post_task', label: 'Post a Task', path: '/client/post-task', icon: FilePlus2 },
+      { id: 'my_tasks', label: 'Manage Tasks', path: '/client/tasks', icon: FolderKanban },
+      { id: 'jobs', label: 'Jobs & Openings', path: '/client/jobs', icon: Briefcase },
+      { id: 'task_center', label: 'Task Center', path: '/client/task-center', icon: Award },
+      { id: 'bids', label: 'Received Bids', path: '/client/bids', icon: UserCheck },
+      { id: 'assignments', label: 'Active Projects', path: '/client/assignments', icon: ClipboardCheck },
+      { id: 'deliverables', label: 'Deliverables & Docs', path: '/client/deliverables', icon: FileText },
+      { id: 'completed', label: 'Completed Projects', path: '/client/completed', icon: FileCheck2 },
+    ],
+  },
+  {
+    heading: 'FINANCE',
+    items: [
+      { id: 'wallet', label: 'Finance & Wallet', path: '/client/wallet', icon: Wallet },
+      { id: 'payments', label: 'Payments & Receipts', path: '/client/payments', icon: Receipt },
+    ],
+  },
+  {
+    heading: 'COMMUNICATION',
+    items: [
+      { id: 'messages', label: 'Messages', path: '/client/messages', icon: MessageSquare },
+      { id: 'notifications', label: 'Notifications', path: '/client/notifications', icon: Bell },
+      { id: 'support', label: 'Help & Support', path: '/client/support', icon: HelpCircle },
+    ],
+  },
+  {
+    heading: 'ACCOUNT & GOVERNANCE',
+    items: [
+      { id: 'audit', label: 'Audit Activity', path: '/client/audit', icon: History },
+      { id: 'profile', label: 'Profile & Security', path: '/client/profile', icon: Settings },
+    ],
+  },
+];
+
+const TAB_META: Record<ClientTab, { section: string; title: string }> = {
+  overview: { section: 'Dashboard', title: 'Client Overview' },
+  activate: { section: 'Dashboard', title: 'Activate Account' },
+  post_task: { section: 'Workspace', title: 'Post a Task' },
+  my_tasks: { section: 'Workspace', title: 'Manage Tasks' },
+  jobs: { section: 'Workspace', title: 'Jobs & Openings' },
+  task_center: { section: 'Workspace', title: 'Task Center' },
+  bids: { section: 'Workspace', title: 'Received Bids' },
+  assignments: { section: 'Workspace', title: 'Active Projects' },
+  deliverables: { section: 'Workspace', title: 'Deliverables & Docs' },
+  completed: { section: 'Workspace', title: 'Completed Projects' },
+  wallet: { section: 'Finance', title: 'Finance & Wallet' },
+  payments: { section: 'Finance', title: 'Payments & Receipts' },
+  messages: { section: 'Communication', title: 'Messages' },
+  notifications: { section: 'Communication', title: 'Notifications' },
+  support: { section: 'Communication', title: 'Help & Support' },
+  audit: { section: 'Governance', title: 'Audit Activity' },
+  profile: { section: 'Account', title: 'Profile & Security' },
+};
+
+function formatKes(amount: number | undefined | null): string {
+  return `KES ${Number(amount || 0).toLocaleString('en-KE')}`;
+}
+
+function formatDate(val?: string): string {
+  if (!val) return '—';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return val;
+  return d.toLocaleDateString('en-KE', { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+function formatDateTime(val?: string): string {
+  if (!val) return '—';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return val;
+  return d.toLocaleString('en-KE', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function statusPillClass(status: string): string {
+  const s = status.toLowerCase();
+  if (['published', 'active', 'approved', 'completed', 'verified', 'settled', 'accepted', 'resolved'].includes(s)) {
+    return 'text-[#15966b] bg-[#eaf8f2] border-[#bce8d4]';
+  }
+  if (['pending', 'submitted', 'in_progress', 'under_review', 'revision_requested'].includes(s)) {
+    return 'text-[#9a6700] bg-[#fff8e6] border-[#f0d590]';
+  }
+  if (['rejected', 'disputed', 'suspended', 'banned', 'failed', 'cancelled', 'withdrawn'].includes(s)) {
+    return 'text-[#d34552] bg-[#fff0f0] border-[#f1c7c7]';
+  }
+  return 'text-[#42556f] bg-[#f3f6fa] border-[#dce5f0]';
+}
+
+export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientDashboardProps) {
+  const { firebaseUser, userProfile, clientProfile, refreshProfile, sendResetEmail, logout } = useAuth();
+  const uid = firebaseUser?.uid || '';
+
+  const [activeTab, setActiveTab] = useState<ClientTab>(initialTab);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [headerSearch, setHeaderSearch] = useState('');
+
+  // Real-time Firestore state
+  const [tasks, setTasks] = useState<TaskRecord[]>([]);
+  const [publishedOpenTasks, setPublishedOpenTasks] = useState<TaskRecord[]>([]);
+  const [categories, setCategories] = useState<TaskCategory[]>([]);
+  const [bids, setBids] = useState<BidRecord[]>([]);
+  const [assignments, setAssignments] = useState<AssignmentRecord[]>([]);
+  const [submissions, setSubmissions] = useState<WorkSubmission[]>([]);
+  const [wallets, setWallets] = useState<WalletRecord[]>([]);
+  const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
+  const [disputesOpened, setDisputesOpened] = useState<DisputeRecord[]>([]);
+  const [disputesAgainst, setDisputesAgainst] = useState<DisputeRecord[]>([]);
+  const [sentMsgs, setSentMsgs] = useState<MarketplaceMessage[]>([]);
+  const [recvMsgs, setRecvMsgs] = useState<MarketplaceMessage[]>([]);
+  const [notifications, setNotifications] = useState<AdminNotification[]>([]);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+
+  // Gateway & Public Config
+  const [gatewayStatus, setGatewayStatus] = useState<GatewayStatusData | null>(null);
+  const [publicConfig, setPublicConfig] = useState<PublicConfigSummary | null>(null);
+
+  // Policy Modal
+  const [policyModalDoc, setPolicyModalDoc] = useState<PolicyDocument | null>(null);
+
+  // Feedback banner
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
+
+  // Jobs & Openings sub-tab
+  const [jobsSubTab, setJobsSubTab] = useState<'find_jobs' | 'applications' | 'assigned' | 'completed'>('find_jobs');
+
+  // Post a task form
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskCategory, setTaskCategory] = useState('');
+  const [taskBudget, setTaskBudget] = useState('');
+  const [taskDeadline, setTaskDeadline] = useState('');
+  const [taskSkills, setTaskSkills] = useState('');
+  const [taskDesc, setTaskDesc] = useState('');
+
+  // Filters
+  const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | 'published' | 'pending' | 'active' | 'completed'>('all');
+
+  // Review / Dispute modals
+  const [reviewTarget, setReviewTarget] = useState<{
+    submission: WorkSubmission;
+    decision: 'approved' | 'revision_requested' | 'rejected';
+  } | null>(null);
+  const [reviewNote, setReviewNote] = useState('');
+
+  const [disputeAssignment, setDisputeAssignment] = useState<AssignmentRecord | null>(null);
+  const [disputeReason, setDisputeReason] = useState('');
+  const [disputeEvidenceUrl, setDisputeEvidenceUrl] = useState('');
+
+  // Messaging
+  const [selectedAssignmentId, setSelectedAssignmentId] = useState('');
+  const [messageBody, setMessageBody] = useState('');
+
+  // Transaction receipt detail
+  const [receiptTx, setReceiptTx] = useState<TransactionRecord | null>(null);
+
+  // Support ticket form
+  const [ticketSubject, setTicketSubject] = useState('');
+  const [ticketPriority, setTicketPriority] = useState<'low' | 'medium' | 'high' | 'urgent'>('medium');
+  const [ticketDesc, setTicketDesc] = useState('');
+
+  // Profile & security form
+  const [profPhone, setProfPhone] = useState(userProfile?.phone || '');
+  const [profCountry, setProfCountry] = useState(userProfile?.country || '');
+  const [profRegion, setProfRegion] = useState(userProfile?.region || '');
+  const [profTown, setProfTown] = useState(userProfile?.town || '');
+  const [profBusinessName, setProfBusinessName] = useState(
+    clientProfile?.companyName || userProfile?.businessName || ''
+  );
+  const [profBusinessDesc, setProfBusinessDesc] = useState(clientProfile?.businessDescription || '');
+  const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    setProfPhone(userProfile?.phone || '');
+    setProfCountry(userProfile?.country || '');
+    setProfRegion(userProfile?.region || '');
+    setProfTown(userProfile?.town || '');
+    setProfBusinessName(clientProfile?.companyName || userProfile?.businessName || '');
+    setProfBusinessDesc(clientProfile?.businessDescription || '');
+  }, [userProfile, clientProfile]);
+
+  useEffect(() => {
+    fetch('/api/v1/system/gateway-status')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: GatewayStatusData | null) => {
+        if (d) setGatewayStatus(d);
+      })
+      .catch(() => undefined);
+
+    fetch('/api/v1/config/public')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: PublicConfigSummary | null) => {
+        if (d) setPublicConfig(d);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!uid) return;
+    const warn = (col: string) => (err: Error) => console.warn(`Client listener [${col}]:`, err.message);
+    const unsubs = [
+      subscribeFilteredCollection<TaskRecord>('tasks', [{ field: 'clientId', op: '==', value: uid }], setTasks, warn('tasks')),
+      subscribeFilteredCollection<TaskRecord>('tasks', [{ field: 'status', op: '==', value: 'published' }], setPublishedOpenTasks, warn('tasks_published')),
+      subscribeFilteredCollection<TaskCategory>('task_categories', [{ field: 'active', op: '==', value: true }], setCategories, warn('task_categories')),
+      subscribeFilteredCollection<BidRecord>('bids', [{ field: 'clientId', op: '==', value: uid }], setBids, warn('bids')),
+      subscribeFilteredCollection<AssignmentRecord>('assignments', [{ field: 'clientId', op: '==', value: uid }], setAssignments, warn('assignments')),
+      subscribeFilteredCollection<WorkSubmission>('work_submissions', [{ field: 'clientId', op: '==', value: uid }], setSubmissions, warn('work_submissions')),
+      subscribeFilteredCollection<WalletRecord>('wallets', [{ field: 'ownerUid', op: '==', value: uid }], setWallets, warn('wallets')),
+      subscribeFilteredCollection<TransactionRecord>('transactions', [{ field: 'userId', op: '==', value: uid }], setTransactions, warn('transactions')),
+      subscribeFilteredCollection<DisputeRecord>('disputes', [{ field: 'openedByUid', op: '==', value: uid }], setDisputesOpened, warn('disputes_opened')),
+      subscribeFilteredCollection<DisputeRecord>('disputes', [{ field: 'againstUid', op: '==', value: uid }], setDisputesAgainst, warn('disputes_against')),
+      subscribeFilteredCollection<MarketplaceMessage>('messages', [{ field: 'senderUid', op: '==', value: uid }], setSentMsgs, warn('messages_sent')),
+      subscribeFilteredCollection<MarketplaceMessage>('messages', [{ field: 'recipientUid', op: '==', value: uid }], setRecvMsgs, warn('messages_recv')),
+      subscribeFilteredCollection<AdminNotification>('notifications', [{ field: 'recipientUid', op: '==', value: uid }], setNotifications, warn('notifications')),
+      subscribeFilteredCollection<SupportTicket>('support_tickets', [{ field: 'requesterUid', op: '==', value: uid }], setTickets, warn('support_tickets')),
+      subscribeFilteredCollection<Announcement>('announcements', [{ field: 'active', op: '==', value: true }], setAnnouncements, warn('announcements')),
+    ];
+    return () => {
+      for (const u of unsubs) u();
+    };
+  }, [uid]);
+
+  const availableCategories = useMemo(() => {
+    const dynamic = categories.map((c) => c.name).filter(Boolean);
+    const merged = Array.from(new Set([...dynamic, ...CORE_CATEGORIES]));
+    return merged;
+  }, [categories]);
+
+  useEffect(() => {
+    if (!taskCategory && availableCategories.length > 0) {
+      setTaskCategory(availableCategories[0]);
+    }
+  }, [availableCategories, taskCategory]);
+
+  useEffect(() => {
+    if (!selectedAssignmentId && assignments.length > 0) {
+      setSelectedAssignmentId(assignments[0].assignmentId);
+    }
+  }, [assignments, selectedAssignmentId]);
+
+  const messages = useMemo(() => {
+    const map = new Map<string, MarketplaceMessage>();
+    for (const m of [...sentMsgs, ...recvMsgs]) {
+      map.set(m.messageId, m);
+    }
+    return Array.from(map.values()).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }, [sentMsgs, recvMsgs]);
+
+  const unreadMessageCount = useMemo(
+    () => messages.filter((m) => m.recipientUid === uid && !m.read).length,
+    [messages, uid]
+  );
+
+  const disputes = useMemo(() => {
+    const map = new Map<string, DisputeRecord>();
+    for (const d of [...disputesOpened, ...disputesAgainst]) {
+      map.set(d.disputeId, d);
+    }
+    return Array.from(map.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [disputesOpened, disputesAgainst]);
+
+  const clientAnnouncements = useMemo(
+    () => announcements.filter((a) => a.audience === 'all' || a.audience === 'clients'),
+    [announcements]
+  );
+
+  const sortedNotifications = useMemo(
+    () => [...notifications].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [notifications]
+  );
+
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const wallet = wallets[0] || null;
+  const searchLower = headerSearch.trim().toLowerCase();
+
+  const filteredTasks = useMemo(() => {
+    const sorted = [...tasks].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return sorted.filter((t) => {
+      if (taskStatusFilter !== 'all' && t.status !== taskStatusFilter) return false;
+      if (!searchLower) return true;
+      return (
+        t.title.toLowerCase().includes(searchLower) ||
+        t.category.toLowerCase().includes(searchLower) ||
+        (t.description || '').toLowerCase().includes(searchLower)
+      );
+    });
+  }, [tasks, taskStatusFilter, searchLower]);
+
+  const sortedBids = useMemo(() => {
+    return [...bids]
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .filter((b) => {
+        if (!searchLower) return true;
+        return (
+          (b.taskTitle || '').toLowerCase().includes(searchLower) ||
+          (b.workerName || '').toLowerCase().includes(searchLower) ||
+          (b.proposal || '').toLowerCase().includes(searchLower)
+        );
+      });
+  }, [bids, searchLower]);
+
+  const sortedAssignments = useMemo(
+    () => [...assignments].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [assignments]
+  );
+
+  const activeAssignments = useMemo(
+    () => sortedAssignments.filter((a) => a.status !== 'completed'),
+    [sortedAssignments]
+  );
+
+  const completedAssignments = useMemo(
+    () => sortedAssignments.filter((a) => a.status === 'completed'),
+    [sortedAssignments]
+  );
+
+  const sortedSubmissions = useMemo(
+    () => [...submissions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [submissions]
+  );
+
+  const sortedTransactions = useMemo(
+    () => [...transactions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [transactions]
+  );
+
+  const auditTimeline = useMemo(() => {
+    const events: Array<{ id: string; when: string; category: string; title: string; detail: string; status: string }> = [];
+    for (const t of tasks) {
+      events.push({
+        id: `task_${t.taskId}`,
+        when: t.updatedAt || t.createdAt,
+        category: 'Task Brief',
+        title: t.title,
+        detail: `${t.category} · Budget ${formatKes(t.budgetKes)}`,
+        status: t.status,
+      });
+    }
+    for (const b of bids) {
+      events.push({
+        id: `bid_${b.bidId}`,
+        when: b.updatedAt || b.createdAt,
+        category: 'Bid Proposal',
+        title: `Bid from ${b.workerName} on "${b.taskTitle}"`,
+        detail: `Proposed ${formatKes(b.amountKes)}`,
+        status: b.status,
+      });
+    }
+    for (const a of assignments) {
+      events.push({
+        id: `asg_${a.assignmentId}`,
+        when: a.updatedAt || a.createdAt,
+        category: 'Assignment',
+        title: a.taskTitle || 'Assignment',
+        detail: `Assigned to ${a.workerName || 'Worker'} (${formatKes(a.agreedAmountKes)})`,
+        status: a.status,
+      });
+    }
+    for (const s of submissions) {
+      events.push({
+        id: `sub_${s.submissionId}`,
+        when: s.updatedAt || s.createdAt,
+        category: 'Deliverable',
+        title: `Submission from ${s.workerName || 'Worker'} (${s.taskTitle || 'Task'})`,
+        detail: (s.summary || '').slice(0, 100),
+        status: s.status,
+      });
+    }
+    for (const tx of transactions) {
+      events.push({
+        id: `tx_${tx.transactionId}`,
+        when: tx.createdAt,
+        category: 'KES Ledger',
+        title: `${tx.type.replace(/_/g, ' ')}`,
+        detail: formatKes(tx.amountKes),
+        status: tx.status,
+      });
+    }
+    for (const d of disputes) {
+      events.push({
+        id: `dsp_${d.disputeId}`,
+        when: d.updatedAt || d.createdAt,
+        category: 'Dispute',
+        title: `Dispute on ${d.taskTitle}`,
+        detail: d.reason.slice(0, 100),
+        status: d.status,
+      });
+    }
+    return events.sort((a, b) => b.when.localeCompare(a.when));
+  }, [tasks, bids, assignments, submissions, transactions, disputes]);
+
+  const switchTab = (tab: ClientTab) => {
+    setActiveTab(tab);
+    setMobileMenuOpen(false);
+    setProfileMenuOpen(false);
+    const navMatch = CLIENT_SIDEBAR_GROUPS.flatMap((g) => g.items).find((i) => i.id === tab);
+    if (navMatch) {
+      window.history.pushState({}, '', navMatch.path);
+    }
+  };
+
+  const openPolicySlug = (slug: string | null) => {
+    if (!slug) {
+      onNavigate('/policies');
+      return;
+    }
+    const found = findPolicyBySlug(POLICIES, slug);
+    if (found) setPolicyModalDoc(found);
+  };
+
+  const handleSignOut = async () => {
+    await logout();
+    onNavigate('/');
+  };
+
+  const handlePostTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    const budgetKes = Number(taskBudget);
+    if (!taskTitle.trim() || !taskDesc.trim() || !Number.isFinite(budgetKes) || budgetKes < 50) {
+      setFeedback({ type: 'err', text: 'Enter a valid title, description, and minimum budget of KES 50.' });
+      return;
+    }
+    setBusyAction(true);
+    try {
+      const skills = taskSkills
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      await createClientTask({
+        title: taskTitle.trim(),
+        description: taskDesc.trim(),
+        category: taskCategory || availableCategories[0] || 'Data & Research',
+        skills,
+        budgetKes,
+        deadline: taskDeadline || undefined,
+      });
+      setTaskTitle('');
+      setTaskBudget('');
+      setTaskDeadline('');
+      setTaskSkills('');
+      setTaskDesc('');
+      setFeedback({ type: 'ok', text: 'Task brief submitted successfully to SWAS TASKS moderation.' });
+      switchTab('my_tasks');
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to post task.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleBidDecision = async (bidId: string, action: 'accept' | 'reject') => {
+    setFeedback(null);
+    setBusyAction(true);
+    try {
+      await respondToBid(bidId, action);
+      setFeedback({
+        type: 'ok',
+        text:
+          action === 'accept'
+            ? 'Bid accepted and assignment created. Other pending bids on the task were closed.'
+            : 'Bid proposal declined.',
+      });
+      if (action === 'accept') {
+        switchTab('assignments');
+      }
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to update bid.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleReviewSubmission = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewTarget) return;
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await reviewClientSubmission(reviewTarget.submission.submissionId, reviewTarget.decision, reviewNote);
+      setFeedback({
+        type: 'ok',
+        text:
+          reviewTarget.decision === 'approved'
+            ? 'Deliverable approved and completion record logged.'
+            : `Submission updated to ${reviewTarget.decision.replace(/_/g, ' ')}.`,
+      });
+      setReviewTarget(null);
+      setReviewNote('');
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to review submission.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleOpenDispute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!disputeAssignment || disputeReason.trim().length < 5) return;
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await openMarketplaceDispute({
+        assignmentId: disputeAssignment.assignmentId,
+        reason: disputeReason.trim(),
+        evidenceUrl: disputeEvidenceUrl.trim() || undefined,
+      });
+      setFeedback({ type: 'ok', text: 'Dispute opened for Control Centre review.' });
+      setDisputeAssignment(null);
+      setDisputeReason('');
+      setDisputeEvidenceUrl('');
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to open dispute.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleSendMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedAssignmentId || !messageBody.trim()) return;
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await sendMarketplaceMessage(selectedAssignmentId, messageBody.trim());
+      setMessageBody('');
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to send message.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleSubmitTicket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ticketSubject.trim() || !ticketDesc.trim()) return;
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await submitMarketplaceTicket({
+        subject: ticketSubject.trim(),
+        description: ticketDesc.trim(),
+        priority: ticketPriority,
+      });
+      setTicketSubject('');
+      setTicketDesc('');
+      setFeedback({ type: 'ok', text: 'Support ticket submitted to the SWAS TASKS team.' });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to submit ticket.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await updatePublicProfile({
+        phone: profPhone.trim(),
+        country: profCountry.trim(),
+        region: profRegion.trim(),
+        town: profTown.trim(),
+        businessName: profBusinessName.trim(),
+        businessDescription: profBusinessDesc.trim(),
+      });
+      await refreshProfile();
+      setFeedback({ type: 'ok', text: 'Client profile settings updated.' });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to save profile.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleSendPasswordReset = async () => {
+    if (!userProfile?.email) return;
+    setResetSentMsg(null);
+    try {
+      await sendResetEmail(userProfile.email);
+      setResetSentMsg(`Password reset email sent to ${userProfile.email}.`);
+    } catch (err) {
+      setResetSentMsg(err instanceof Error ? err.message : 'Unable to send password reset email.');
+    }
+  };
+
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (headerSearch.trim() && activeTab !== 'my_tasks' && activeTab !== 'bids') {
+      switchTab('my_tasks');
+    }
+  };
+
+  const pendingBids = sortedBids.filter((b) => b.status === 'pending');
+  const readySubmissions = sortedSubmissions.filter((s) => s.status === 'submitted');
+  const displayName = userProfile?.fullName || clientProfile?.name || 'Client';
+  const avatarInitial = displayName.charAt(0).toUpperCase();
+  const tabMeta = TAB_META[activeTab] || TAB_META.overview;
+
+  const totalSettledKes = sortedTransactions
+    .filter((tx) => tx.status === 'verified' && tx.amountKes > 0)
+    .reduce((sum, tx) => sum + tx.amountKes, 0);
+  const pendingTxKes = sortedTransactions
+    .filter((tx) => tx.status === 'pending' && tx.amountKes > 0)
+    .reduce((sum, tx) => sum + tx.amountKes, 0);
+
+  const MOBILE_BOTTOM_NAV: Array<{
+    id: ClientTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'overview', label: 'Home', icon: Home },
+    { id: 'post_task', label: 'Post Task', icon: FilePlus2 },
+    { id: 'assignments', label: 'Projects', icon: ClipboardCheck },
+    { id: 'bids', label: 'Bids', icon: UserCheck },
+    { id: 'profile', label: 'Profile', icon: Settings },
+  ];
+
+  const getBadgeCount = (id: ClientTab): number => {
+    if (id === 'messages') return unreadMessageCount;
+    if (id === 'notifications') return unreadNotificationCount;
+    if (id === 'bids') return pendingBids.length;
+    if (id === 'deliverables') return readySubmissions.length;
+    return 0;
+  };
+
+  const renderSidebarNav = (collapsed: boolean) => (
+    <nav className="flex-1 overflow-y-auto swas-sidebar-scroll py-4 px-3 space-y-5">
+      {CLIENT_SIDEBAR_GROUPS.map((group) => (
+        <div key={group.heading}>
+          {!collapsed ? (
+            <p className="px-3 mb-1.5 text-[11px] font-semibold tracking-[0.08em] text-[#8faac9] uppercase">
+              {group.heading}
+            </p>
+          ) : null}
+          <div className="space-y-1">
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              const badge = getBadgeCount(item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={collapsed ? item.label : undefined}
+                  onClick={() => switchTab(item.id)}
+                  className={`group relative w-full flex items-center rounded-[10px] text-[13px] lg:text-[14px] font-medium transition-colors cursor-pointer ${
+                    collapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2.5'
+                  } ${
+                    isActive
+                      ? 'bg-[#1265c8] text-white shadow-[0_4px_14px_rgba(18,101,200,0.35)]'
+                      : 'text-[#dce7f5] hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Icon
+                      className={`w-[19px] h-[19px] shrink-0 ${
+                        isActive ? 'text-white' : 'text-[#d5e4f5] group-hover:text-white'
+                      }`}
+                    />
+                    {!collapsed ? <span className="truncate">{item.label}</span> : null}
+                  </span>
+                  {!collapsed && badge > 0 ? (
+                    <span
+                      className={`ml-2 px-1.5 py-0.5 text-[11px] font-medium rounded-md tabular-nums ${
+                        isActive ? 'bg-white/20 text-white' : 'bg-white/12 text-[#dce7f5]'
+                      }`}
+                    >
+                      {badge}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+
+      <div className="pt-2 border-t border-white/10 space-y-1">
+        <button
+          type="button"
+          title={collapsed ? 'Public Homepage' : undefined}
+          onClick={() => onNavigate('/')}
+          className={`group w-full flex items-center rounded-[10px] text-[13px] lg:text-[14px] font-medium text-[#dce7f5] hover:bg-white/10 hover:text-white transition-colors cursor-pointer ${
+            collapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'
+          }`}
+        >
+          <Home className="w-[19px] h-[19px] text-[#d5e4f5] shrink-0" />
+          {!collapsed ? <span>Public Homepage</span> : null}
+        </button>
+
+        <button
+          type="button"
+          title={collapsed ? 'Policy Centre' : undefined}
+          onClick={() => onNavigate('/policies')}
+          className={`group w-full flex items-center rounded-[10px] text-[13px] lg:text-[14px] font-medium text-[#dce7f5] hover:bg-white/10 hover:text-white transition-colors cursor-pointer ${
+            collapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'
+          }`}
+        >
+          <ShieldCheck className="w-[19px] h-[19px] text-[#d5e4f5] shrink-0" />
+          {!collapsed ? <span>Policy Centre ({POLICIES.length})</span> : null}
+        </button>
+
+        <button
+          type="button"
+          title={collapsed ? 'Sign Out' : undefined}
+          onClick={() => void handleSignOut()}
+          className={`group w-full flex items-center rounded-[10px] text-[13px] lg:text-[14px] font-medium text-[#dce7f5] hover:bg-[#d34552]/20 hover:text-white transition-colors cursor-pointer ${
+            collapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'
+          }`}
+        >
+          <LogOut className="w-[19px] h-[19px] text-[#d5e4f5] shrink-0" />
+          {!collapsed ? <span>Sign Out</span> : null}
+        </button>
+      </div>
+    </nav>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#f3f6fa] text-[#172b46] flex">
+      {/* Desktop Sidebar */}
+      <aside
+        className={`hidden lg:flex flex-col fixed inset-y-0 left-0 z-30 swas-sidebar text-[#dce7f5] transition-[width] duration-200 ease-out ${
+          sidebarCollapsed ? 'w-[76px]' : 'w-64'
+        }`}
+        aria-label="Client Workspace Navigation"
+      >
+        <div
+          className={`h-[68px] flex items-center border-b border-white/10 shrink-0 ${
+            sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-5'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => onNavigate('/')}
+            title="SWAS TASKS Home"
+            className="font-display text-[18px] font-bold tracking-tight text-white whitespace-nowrap cursor-pointer"
+          >
+            {sidebarCollapsed ? 'ST' : 'SWAS TASKS'}
+          </button>
+          {!sidebarCollapsed ? (
+            <span className="text-[11px] font-medium uppercase tracking-wider text-[#a9bcd3]">
+              client
+            </span>
+          ) : null}
+        </div>
+        {renderSidebarNav(sidebarCollapsed)}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileMenuOpen ? (
+        <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-[#0b203d]/55"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-72 max-w-[85vw] swas-sidebar text-[#dce7f5] flex flex-col z-10 h-full">
+            <div className="h-[68px] flex items-center justify-between px-5 border-b border-white/10 shrink-0">
+              <span className="font-display text-[18px] font-bold text-white">SWAS TASKS</span>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation"
+                className="p-1.5 rounded-[8px] text-[#dce7f5] hover:bg-white/10 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            {renderSidebarNav(false)}
+          </aside>
+        </div>
+      ) : null}
+
+      {/* Main Column */}
+      <div
+        className={`flex-1 flex flex-col min-w-0 pb-20 lg:pb-0 transition-[padding-left] duration-200 ease-out ${
+          sidebarCollapsed ? 'lg:pl-[76px]' : 'lg:pl-64'
+        }`}
+      >
+        {/* Top Header */}
+        <header className="sticky top-0 z-20 h-[68px] bg-white border-b border-[#dce5f0] px-4 md:px-6 flex items-center justify-between gap-4 shadow-[0_2px_12px_rgba(16,43,80,0.04)]">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((c) => !c)}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              className="hidden lg:inline-flex items-center justify-center w-9 h-9 rounded-[9px] border border-[#dce5f0] text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8] cursor-pointer"
+            >
+              {sidebarCollapsed ? (
+                <ChevronRight className="w-[18px] h-[18px]" />
+              ) : (
+                <ChevronLeft className="w-[18px] h-[18px]" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open workspace menu"
+              className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-[9px] border border-[#dce5f0] text-[#172b46] bg-white cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+
+            <div className="min-w-0">
+              <div className="hidden sm:flex items-center gap-1.5 swas-meta">
+                <span>SWAS TASKS</span>
+                <span>/</span>
+                <span>{tabMeta.section}</span>
+                <span>/</span>
+                <span className="text-[#1265c8] font-medium">{tabMeta.title}</span>
+              </div>
+              <h1 className="swas-heading-page truncate">{tabMeta.title}</h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 md:gap-3 shrink-0">
+            <form onSubmit={handleSearchSubmit} className="hidden md:block relative w-56 lg:w-64">
+              <Search className="w-4 h-4 text-[#75869d] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="search"
+                value={headerSearch}
+                onChange={(e) => setHeaderSearch(e.target.value)}
+                placeholder="Search tasks or bids..."
+                className="w-full pl-9 pr-3 py-1.5 swas-input bg-[#f3f6fa] border border-[#dce5f0] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+              />
+            </form>
+
+            <button
+              type="button"
+              onClick={() => switchTab('notifications')}
+              aria-label="Notifications"
+              className="relative inline-flex items-center justify-center w-9 h-9 rounded-[9px] border border-[#dce5f0] text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8] cursor-pointer"
+            >
+              <Bell className="w-[18px] h-[18px]" />
+              {unreadNotificationCount > 0 ? (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#d34552] text-white text-[11px] font-semibold flex items-center justify-center tabular-nums">
+                  {unreadNotificationCount}
+                </span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => switchTab('messages')}
+              aria-label="Messages"
+              className="relative inline-flex items-center justify-center w-9 h-9 rounded-[9px] border border-[#dce5f0] text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8] cursor-pointer"
+            >
+              <MessageSquare className="w-[18px] h-[18px]" />
+              {unreadMessageCount > 0 ? (
+                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1265c8] text-white text-[11px] font-semibold flex items-center justify-center tabular-nums">
+                  {unreadMessageCount}
+                </span>
+              ) : null}
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setProfileMenuOpen((o) => !o)}
+                className="flex items-center gap-2 pl-1.5 pr-2.5 py-1 rounded-[10px] border border-[#dce5f0] hover:bg-[#f3f6fa] cursor-pointer"
+              >
+                <span className="w-7 h-7 rounded-full bg-[#102b50] text-white text-[12px] font-semibold flex items-center justify-center">
+                  {avatarInitial}
+                </span>
+                <span className="hidden sm:inline text-[13px] font-medium text-[#172b46] max-w-[120px] truncate">
+                  {displayName}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-[#75869d]" />
+              </button>
+
+              {profileMenuOpen ? (
+                <div className="absolute right-0 mt-2 w-56 bg-white border border-[#dce5f0] rounded-[12px] shadow-[0_14px_32px_rgba(16,43,80,0.14)] py-1.5 z-40">
+                  <div className="px-3.5 py-2 border-b border-[#e1e8f2]">
+                    <p className="text-[13px] font-semibold text-[#172b46] truncate">{displayName}</p>
+                    <p className="swas-meta">Client Account</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('profile')}
+                    className="w-full text-left px-3.5 py-2 text-[13px] font-medium text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8] cursor-pointer"
+                  >
+                    Profile & Security
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('activate')}
+                    className="w-full text-left px-3.5 py-2 text-[13px] font-medium text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8] cursor-pointer"
+                  >
+                    Activate Account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/policies')}
+                    className="w-full text-left px-3.5 py-2 text-[13px] font-medium text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8] cursor-pointer"
+                  >
+                    Policy Centre
+                  </button>
+                  <div className="my-1 border-t border-[#e1e8f2]" />
+                  <button
+                    type="button"
+                    onClick={() => void handleSignOut()}
+                    className="w-full text-left px-3.5 py-2 text-[13px] font-medium text-[#d34552] hover:bg-[#fff0f0] cursor-pointer"
+                  >
+                    Sign Out
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </header>
+
+        {/* Main Workspace Body */}
+        <main className="flex-1 p-4 md:p-6 max-w-7xl w-full mx-auto space-y-6">
+          {feedback ? (
+            <div
+              className={`rounded-[10px] p-3.5 text-[13px] border flex items-center justify-between gap-3 ${
+                feedback.type === 'ok'
+                  ? 'bg-[#eaf8f2] border-[#bce8d4] text-[#15966b]'
+                  : 'bg-[#fff0f0] border-[#f1c7c7] text-[#d34552]'
+              }`}
+            >
+              <span className="flex items-center gap-2 font-medium">
+                {feedback.type === 'ok' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                )}
+                {feedback.text}
+              </span>
+              <button
+                type="button"
+                onClick={() => setFeedback(null)}
+                className="p-1 opacity-75 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ) : null}
+
+          {/* 1. OVERVIEW */}
+          {activeTab === 'overview' ? (
+            <div className="space-y-6">
+              <div className="swas-card rounded-[14px] p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                  <p className="text-[12px] font-medium text-[#1265c8]">Client Workspace</p>
+                  <h2 className="swas-heading-main mt-0.5">Welcome back, {displayName}</h2>
+                  <p className="swas-body mt-1">
+                    Publish structured task briefs, review worker proposals, and oversee project deliverables.
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-[#5b6d85]">
+                    <span>Governance:</span>
+                    <button
+                      type="button"
+                      onClick={() => openPolicySlug('platform-rules')}
+                      className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                    >
+                      Platform Rules
+                    </button>
+                    <span aria-hidden="true">&middot;</span>
+                    <button
+                      type="button"
+                      onClick={() => openPolicySlug('refund')}
+                      className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                    >
+                      Refund Policy
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => switchTab('post_task')}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FilePlus2 className="w-4 h-4" />
+                    <span>Post a Task</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('bids')}
+                    className="px-4 py-2.5 bg-[#e9f2ff] text-[#1265c8] hover:text-[#0d4fa5] swas-btn-text rounded-[9px] hover:bg-[#dcebff] whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Received Bids ({pendingBids.length})
+                  </button>
+                </div>
+              </div>
+
+              {/* 6 KPI Summary Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                {[
+                  {
+                    label: 'Published Tasks',
+                    value: String(tasks.length),
+                    sub: `${tasks.filter((t) => t.status === 'published').length} currently published`,
+                    icon: FolderKanban,
+                    tone: 'text-[#172b46]',
+                    tab: 'my_tasks' as ClientTab,
+                  },
+                  {
+                    label: 'Received Bids',
+                    value: String(bids.length),
+                    sub: `${pendingBids.length} awaiting decision`,
+                    icon: Gavel,
+                    tone: 'text-[#172b46]',
+                    tab: 'bids' as ClientTab,
+                  },
+                  {
+                    label: 'Active Projects',
+                    value: String(activeAssignments.length),
+                    sub: `${readySubmissions.length} deliverables ready for review`,
+                    icon: ClipboardCheck,
+                    tone: 'text-[#2877d5]',
+                    tab: 'assignments' as ClientTab,
+                  },
+                  {
+                    label: 'Completed Projects',
+                    value: String(completedAssignments.length),
+                    sub: 'Approved & verified',
+                    icon: CheckCircle2,
+                    tone: 'text-[#15966b]',
+                    tab: 'completed' as ClientTab,
+                  },
+                  {
+                    label: 'Wallet Available',
+                    value: formatKes(wallet?.availableBalanceKes),
+                    sub: `Pending escrow ${formatKes(wallet?.pendingEscrowKes)}`,
+                    icon: Wallet,
+                    tone: 'text-[#172b46]',
+                    tab: 'wallet' as ClientTab,
+                  },
+                  {
+                    label: 'Settled Spend',
+                    value: formatKes(totalSettledKes),
+                    sub: `${formatKes(pendingTxKes)} pending confirmation`,
+                    icon: Receipt,
+                    tone: 'text-[#d99527]',
+                    tab: 'payments' as ClientTab,
+                  },
+                ].map((kpi) => {
+                  const Icon = kpi.icon;
+                  return (
+                    <button
+                      key={kpi.label}
+                      type="button"
+                      onClick={() => switchTab(kpi.tab)}
+                      className="text-left swas-card-hover rounded-[13px] p-5 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="swas-heading-card">{kpi.label}</span>
+                        <Icon className="w-[18px] h-[18px] text-[#2877d5]" />
+                      </div>
+                      <div className={`mt-2 swas-stat ${kpi.tone}`}>{kpi.value}</div>
+                      <div className="mt-1 swas-meta">{kpi.sub}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Announcements */}
+              {clientAnnouncements.length > 0 ? (
+                <div className="swas-card rounded-[13px] p-5 space-y-3">
+                  <div className="flex items-center gap-2">
+                    <Megaphone className="w-4 h-4 text-[#1265c8]" />
+                    <h3 className="swas-heading-card">Platform Announcements</h3>
+                  </div>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {clientAnnouncements.slice(0, 4).map((ann) => (
+                      <div key={ann.announcementId} className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-3.5">
+                        <p className="text-[13px] font-semibold text-[#102b50]">{ann.title}</p>
+                        <p className="mt-1 text-[12px] text-[#42556f]">{ann.body}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {/* Recent Bids & Active Assignments Split */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <div className="swas-card rounded-[13px] p-5">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="swas-heading-section">Pending Worker Proposals</h3>
+                    <button
+                      type="button"
+                      onClick={() => switchTab('bids')}
+                      className="text-[13px] font-semibold text-[#1265c8] hover:underline cursor-pointer"
+                    >
+                      View all
+                    </button>
+                  </div>
+                  {pendingBids.length === 0 ? (
+                    <p className="swas-desc py-6 text-center">No pending worker proposals at this moment.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {pendingBids.slice(0, 4).map((b) => (
+                        <div
+                          key={b.bidId}
+                          className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-3.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[14px] font-semibold text-[#172b46] truncate">{b.taskTitle}</p>
+                            <p className="swas-meta">
+                              {b.workerName} &middot; {formatKes(b.amountKes)}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => switchTab('bids')}
+                            className="px-3 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold hover:bg-[#dcebff] shrink-0 cursor-pointer"
+                          >
+                            Review
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="swas-card rounded-[13px] p-5">
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="swas-heading-section">Deliverables Ready for Review</h3>
+                    <button
+                      type="button"
+                      onClick={() => switchTab('deliverables')}
+                      className="text-[13px] font-semibold text-[#1265c8] hover:underline cursor-pointer"
+                    >
+                      Open review queue
+                    </button>
+                  </div>
+                  {readySubmissions.length === 0 ? (
+                    <p className="swas-desc py-6 text-center">No pending deliverables waiting for review.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {readySubmissions.slice(0, 4).map((sub) => (
+                        <div
+                          key={sub.submissionId}
+                          className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-3.5 flex items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[14px] font-semibold text-[#172b46] truncate">{sub.taskTitle}</p>
+                            <p className="swas-meta">
+                              By {sub.workerName} &middot; {formatDate(sub.createdAt)}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setReviewTarget({ submission: sub, decision: 'approved' })}
+                            className="px-3 py-1.5 rounded-[8px] swas-btn-primary text-[12px] font-semibold shrink-0 cursor-pointer"
+                          >
+                            Review
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* 2. ACTIVATE ACCOUNT */}
+          {activeTab === 'activate' ? (
+            <div className="space-y-6">
+              <div className="swas-card rounded-[14px] p-6">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <h2 className="swas-heading-section">Client Account Activation & Verification</h2>
+                    <p className="swas-desc mt-1">
+                      Live verification, tier status, and payment gateway availability retrieved directly from SWAS TASKS Control Centre.
+                    </p>
+                  </div>
+                  <span
+                    className={`px-3 py-1 rounded-md border text-[12px] font-semibold capitalize ${statusPillClass(
+                      clientProfile?.verificationStatus || userProfile?.verificationStatus || 'pending'
+                    )}`}
+                  >
+                    Verification: {clientProfile?.verificationStatus || userProfile?.verificationStatus || 'unverified'}
+                  </span>
+                </div>
+
+                <div className="mt-6 grid sm:grid-cols-3 gap-4">
+                  <div className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-4">
+                    <p className="swas-meta">Account Status</p>
+                    <p className="mt-1 text-[16px] font-bold text-[#102b50] capitalize">
+                      {clientProfile?.status || userProfile?.status || 'active'}
+                    </p>
+                  </div>
+                  <div className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-4">
+                    <p className="swas-meta">Account Tier</p>
+                    <p className="mt-1 text-[16px] font-bold text-[#102b50] capitalize">
+                      {clientProfile?.accountTier || 'individual'}
+                    </p>
+                  </div>
+                  <div className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-4">
+                    <p className="swas-meta">M-Pesa Gateway Status</p>
+                    <p className="mt-1 text-[16px] font-bold text-[#102b50]">
+                      {gatewayStatus?.paymentGateway?.mpesaConfigured
+                        ? `Configured (${gatewayStatus.paymentGateway.mpesaEnvironment || 'live'})`
+                        : 'Pending Admin Credentials'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-6 p-4 rounded-[10px] bg-[#f7faff] border border-[#dce5f0] text-[13px] text-[#42556f] leading-relaxed">
+                  {gatewayStatus?.paymentGateway?.mpesaConfigured ? (
+                    <p>
+                      The M-Pesa payment gateway ({gatewayStatus.paymentGateway.mpesaProvider || 'Daraja'}) is active in{' '}
+                      <strong>{gatewayStatus.paymentGateway.mpesaEnvironment}</strong> mode for{' '}
+                      {gatewayStatus.paymentGateway.currency || 'KES'} settlement.
+                    </p>
+                  ) : (
+                    <p>
+                      Automated M-Pesa STK Push activation is currently disabled until Daraja API credentials are provisioned on the backend server. Your client workspace and task publishing remain governed by Compliance &amp; Client Management verification. Contact{' '}
+                      <a href={`mailto:${OFFICIAL_PLATFORM_EMAIL}`} className="text-[#1265c8] font-medium hover:underline">
+                        {OFFICIAL_PLATFORM_EMAIL}
+                      </a>{' '}
+                      or open a support ticket if your organization requires expedited verification.
+                    </p>
+                  )}
+                </div>
+
+                <div className="mt-5 flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={() => switchTab('support')}
+                    className="px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+                  >
+                    Request Verification Review
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('post_task')}
+                    className="px-4 py-2.5 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#f3f6fa] cursor-pointer"
+                  >
+                    Continue to Post a Task
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* 3. POST A TASK */}
+          {activeTab === 'post_task' ? (
+            <div className="max-w-3xl swas-card rounded-[14px] p-6 md:p-8">
+              <h2 className="swas-heading-section">Publish a New Task Brief</h2>
+              <p className="swas-desc mt-1">
+                Submitted briefs undergo moderation before appearing publicly to verified SWAS TASKS workers.
+              </p>
+
+              <form onSubmit={handlePostTask} className="mt-6 space-y-5">
+                <div>
+                  <label htmlFor="task-title" className="block swas-label mb-1.5">
+                    Task Title *
+                  </label>
+                  <input
+                    id="task-title"
+                    type="text"
+                    required
+                    value={taskTitle}
+                    onChange={(e) => setTaskTitle(e.target.value)}
+                    placeholder="e.g. Clean and enrich 500 Nairobi B2B leads in Google Sheets"
+                    className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                  />
+                </div>
+
+                <div className="grid sm:grid-cols-3 gap-4">
+                  <div>
+                    <label htmlFor="task-category" className="block swas-label mb-1.5">
+                      Category *
+                    </label>
+                    <select
+                      id="task-category"
+                      value={taskCategory}
+                      onChange={(e) => setTaskCategory(e.target.value)}
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    >
+                      {availableCategories.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="task-budget" className="block swas-label mb-1.5">
+                      Budget (KES) *
+                    </label>
+                    <input
+                      id="task-budget"
+                      type="number"
+                      min={50}
+                      required
+                      value={taskBudget}
+                      onChange={(e) => setTaskBudget(e.target.value)}
+                      placeholder="3500"
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="task-deadline" className="block swas-label mb-1.5">
+                      Target Deadline
+                    </label>
+                    <input
+                      id="task-deadline"
+                      type="date"
+                      value={taskDeadline}
+                      onChange={(e) => setTaskDeadline(e.target.value)}
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="task-skills" className="block swas-label mb-1.5">
+                    Required Skills (comma-separated)
+                  </label>
+                  <input
+                    id="task-skills"
+                    type="text"
+                    value={taskSkills}
+                    onChange={(e) => setTaskSkills(e.target.value)}
+                    placeholder="Spreadsheets, Data Verification, Research"
+                    className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="task-desc" className="block swas-label mb-1.5">
+                    Detailed Scope & Deliverable Expectations *
+                  </label>
+                  <textarea
+                    id="task-desc"
+                    required
+                    rows={5}
+                    value={taskDesc}
+                    onChange={(e) => setTaskDesc(e.target.value)}
+                    placeholder="Specify clear acceptance criteria, file format, milestones, and timelines..."
+                    className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                  />
+                </div>
+
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-[12px] text-[#5b6d85]">
+                    Governed by{' '}
+                    <button
+                      type="button"
+                      onClick={() => openPolicySlug('task-posting')}
+                      className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                    >
+                      Task Posting Rules
+                    </button>
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={busyAction}
+                    className="px-6 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-2 disabled:opacity-60 cursor-pointer"
+                  >
+                    <FilePlus2 className="w-4 h-4" />
+                    <span>{busyAction ? 'Submitting...' : 'Submit Task Brief'}</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          ) : null}
+
+          {/* 4. MANAGE TASKS */}
+          {activeTab === 'my_tasks' ? (
+            <div className="space-y-4">
+              <div className="swas-card rounded-[13px] p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-2">
+                  {(['all', 'published', 'pending', 'active', 'completed'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setTaskStatusFilter(st)}
+                      className={`px-3 py-1.5 rounded-[8px] text-[12px] font-semibold capitalize cursor-pointer ${
+                        taskStatusFilter === st
+                          ? 'bg-[#1265c8] text-white'
+                          : 'bg-[#f3f6fa] text-[#42556f] hover:bg-[#e9f2ff]'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => switchTab('post_task')}
+                  className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FilePlus2 className="w-4 h-4" />
+                  <span>New Task</span>
+                </button>
+              </div>
+
+              {filteredTasks.length === 0 ? (
+                <div className="swas-card rounded-[13px] p-10 text-center">
+                  <p className="swas-heading-card">No matching tasks found</p>
+                  <p className="swas-desc mt-1">Post a new task brief to start receiving qualified worker proposals.</p>
+                </div>
+              ) : (
+                <div className="grid gap-4">
+                  {filteredTasks.map((t) => {
+                    const taskBidCount = bids.filter((b) => b.taskId === t.taskId).length;
+                    return (
+                      <div key={t.taskId} className="swas-card rounded-[13px] p-5">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-[12px] font-semibold text-[#1265c8]">{t.category}</span>
+                              <span
+                                className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                  t.status
+                                )}`}
+                              >
+                                {t.status}
+                              </span>
+                            </div>
+                            <h3 className="swas-heading-section mt-1">{t.title}</h3>
+                          </div>
+                          <div className="text-right">
+                            <p className="font-mono text-[16px] font-bold text-[#102b50]">{formatKes(t.budgetKes)}</p>
+                            <p className="swas-meta">{taskBidCount} bids received</p>
+                          </div>
+                        </div>
+                        <p className="mt-2.5 swas-body line-clamp-2">{t.description}</p>
+                        <div className="mt-4 pt-3 border-t border-[#e1e8f2] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#5b6d85]">
+                          <span>Posted {formatDate(t.createdAt)}{t.deadline ? ` · Due ${formatDate(t.deadline)}` : ''}</span>
+                          <button
+                            type="button"
+                            onClick={() => switchTab('bids')}
+                            className="text-[#1265c8] font-semibold hover:underline cursor-pointer"
+                          >
+                            View Proposals &rarr;
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {/* 5. JOBS & OPENINGS (4-TAB CONSOLIDATED VIEW) */}
+          {activeTab === 'jobs' ? (
+            <div className="space-y-5">
+              <div className="swas-card rounded-[13px] p-2 flex flex-wrap gap-2">
+                {[
+                  { id: 'find_jobs' as const, label: `Published Openings (${publishedOpenTasks.length})` },
+                  { id: 'applications' as const, label: `Proposals Received (${bids.length})` },
+                  { id: 'assigned' as const, label: `Assigned Work (${activeAssignments.length})` },
+                  { id: 'completed' as const, label: `Completed Work (${completedAssignments.length})` },
+                ].map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setJobsSubTab(t.id)}
+                    className={`px-4 py-2 rounded-[9px] text-[13px] font-semibold cursor-pointer ${
+                      jobsSubTab === t.id
+                        ? 'bg-[#1265c8] text-white'
+                        : 'text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8]'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+
+              {jobsSubTab === 'find_jobs' ? (
+                <div className="grid md:grid-cols-2 gap-4">
+                  {publishedOpenTasks.slice(0, 20).map((t) => (
+                    <div key={t.taskId} className="swas-card rounded-[13px] p-5 flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[12px] font-semibold text-[#1265c8]">{t.category}</span>
+                          <span className="font-mono text-[14px] font-bold text-[#102b50]">{formatKes(t.budgetKes)}</span>
+                        </div>
+                        <h3 className="swas-heading-card mt-1.5">{t.title}</h3>
+                        <p className="swas-desc mt-2 line-clamp-2">{t.description}</p>
+                      </div>
+                      <p className="mt-4 pt-3 border-t border-[#e1e8f2] swas-meta">
+                        Client: {t.clientName || 'Verified Client'} &middot; {formatDate(t.createdAt)}
+                      </p>
+                    </div>
+                  ))}
+                  {publishedOpenTasks.length === 0 ? (
+                    <div className="md:col-span-2 swas-card rounded-[13px] p-10 text-center swas-desc">
+                      No published marketplace tasks currently open.
+                    </div>
+                  ) : null}
+                </div>
+              ) : jobsSubTab === 'applications' ? (
+                <div className="space-y-3">
+                  {sortedBids.map((b) => (
+                    <div key={b.bidId} className="swas-card rounded-[13px] p-5 flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <p className="text-[14px] font-semibold text-[#172b46]">{b.taskTitle}</p>
+                        <p className="swas-meta">
+                          {b.workerName} &middot; {formatKes(b.amountKes)} &middot; {b.status}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => switchTab('bids')}
+                        className="px-3.5 py-2 rounded-[9px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold cursor-pointer"
+                      >
+                        Manage in Bids
+                      </button>
+                    </div>
+                  ))}
+                  {sortedBids.length === 0 ? (
+                    <div className="swas-card rounded-[13px] p-10 text-center swas-desc">No bids received yet.</div>
+                  ) : null}
+                </div>
+              ) : jobsSubTab === 'assigned' ? (
+                <div className="space-y-3">
+                  {activeAssignments.map((a) => (
+                    <div key={a.assignmentId} className="swas-card rounded-[13px] p-5 flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <p className="text-[14px] font-semibold text-[#172b46]">{a.taskTitle}</p>
+                        <p className="swas-meta">
+                          Worker: {a.workerName} &middot; {formatKes(a.agreedAmountKes)} &middot; {a.status}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => switchTab('assignments')}
+                        className="px-3.5 py-2 rounded-[9px] swas-btn-primary text-[12px] font-semibold cursor-pointer"
+                      >
+                        Open Project
+                      </button>
+                    </div>
+                  ))}
+                  {activeAssignments.length === 0 ? (
+                    <div className="swas-card rounded-[13px] p-10 text-center swas-desc">No active assignments.</div>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {completedAssignments.map((a) => (
+                    <div key={a.assignmentId} className="swas-card rounded-[13px] p-5 flex flex-wrap items-center justify-between gap-4">
+                      <div>
+                        <p className="text-[14px] font-semibold text-[#172b46]">{a.taskTitle}</p>
+                        <p className="swas-meta">
+                          Completed by {a.workerName} &middot; {formatKes(a.agreedAmountKes)}
+                        </p>
+                      </div>
+                      <span className="px-2.5 py-1 rounded border text-[11px] font-semibold text-[#15966b] bg-[#eaf8f2] border-[#bce8d4]">
+                        Completed
+                      </span>
+                    </div>
+                  ))}
+                  {completedAssignments.length === 0 ? (
+                    <div className="swas-card rounded-[13px] p-10 text-center swas-desc">No completed projects yet.</div>
+                  ) : null}
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {/* 6. TASK CENTER */}
+          {activeTab === 'task_center' ? (
+            <div className="grid lg:grid-cols-3 gap-5">
+              <div className="swas-card rounded-[13px] p-5 space-y-3">
+                <h3 className="swas-heading-card">1. Open &amp; Moderated Briefs</h3>
+                {tasks.filter((t) => t.status === 'published' || t.status === 'pending').length === 0 ? (
+                  <p className="swas-desc">No open briefs awaiting bids.</p>
+                ) : (
+                  tasks
+                    .filter((t) => t.status === 'published' || t.status === 'pending')
+                    .map((t) => (
+                      <div key={t.taskId} className="p-3 rounded-[9px] bg-[#f9fbfe] border border-[#dce5f0]">
+                        <p className="text-[13px] font-semibold text-[#172b46]">{t.title}</p>
+                        <p className="swas-meta mt-0.5">
+                          {t.status} &middot; {formatKes(t.budgetKes)}
+                        </p>
+                      </div>
+                    ))
+                )}
+              </div>
+
+              <div className="swas-card rounded-[13px] p-5 space-y-3">
+                <h3 className="swas-heading-card">2. Pending Bid Decisions</h3>
+                {pendingBids.length === 0 ? (
+                  <p className="swas-desc">All bids reviewed.</p>
+                ) : (
+                  pendingBids.map((b) => (
+                    <div key={b.bidId} className="p-3 rounded-[9px] bg-[#f9fbfe] border border-[#dce5f0]">
+                      <p className="text-[13px] font-semibold text-[#172b46]">{b.taskTitle}</p>
+                      <p className="swas-meta mt-0.5">
+                        {b.workerName} &middot; {formatKes(b.amountKes)}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => switchTab('bids')}
+                        className="mt-2 text-[12px] font-semibold text-[#1265c8] hover:underline cursor-pointer"
+                      >
+                        Decide Proposal &rarr;
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="swas-card rounded-[13px] p-5 space-y-3">
+                <h3 className="swas-heading-card">3. Deliverables in Review</h3>
+                {readySubmissions.length === 0 ? (
+                  <p className="swas-desc">No deliverables awaiting sign-off.</p>
+                ) : (
+                  readySubmissions.map((s) => (
+                    <div key={s.submissionId} className="p-3 rounded-[9px] bg-[#f9fbfe] border border-[#dce5f0]">
+                      <p className="text-[13px] font-semibold text-[#172b46]">{s.taskTitle}</p>
+                      <p className="swas-meta mt-0.5">From {s.workerName}</p>
+                      <button
+                        type="button"
+                        onClick={() => setReviewTarget({ submission: s, decision: 'approved' })}
+                        className="mt-2 text-[12px] font-semibold text-[#15966b] hover:underline cursor-pointer"
+                      >
+                        Approve / Request Revision &rarr;
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {/* 7. RECEIVED BIDS */}
+          {activeTab === 'bids' ? (
+            <div className="space-y-4">
+              {sortedBids.length === 0 ? (
+                <div className="swas-card rounded-[13px] p-10 text-center">
+                  <p className="swas-heading-card">No bids received yet</p>
+                  <p className="swas-desc mt-1">Once your tasks are published, worker bids will appear here.</p>
+                </div>
+              ) : (
+                sortedBids.map((bid) => (
+                  <div key={bid.bidId} className="swas-card rounded-[13px] p-5 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="swas-heading-section">{bid.taskTitle}</h3>
+                          <span
+                            className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                              bid.status
+                            )}`}
+                          >
+                            {bid.status}
+                          </span>
+                        </div>
+                        <p className="swas-meta mt-1">
+                          Submitted by <strong className="text-[#172b46]">{bid.workerName}</strong> on{' '}
+                          {formatDate(bid.createdAt)}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-mono text-[17px] font-bold text-[#1265c8]">{formatKes(bid.amountKes)}</p>
+                      </div>
+                    </div>
+
+                    <p className="text-[14px] text-[#42556f] bg-[#f9fbfe] border border-[#e1e8f2] rounded-[9px] p-3.5 whitespace-pre-line">
+                      {bid.proposal}
+                    </p>
+
+                    {bid.status === 'pending' ? (
+                      <div className="flex flex-wrap gap-2.5 pt-1">
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => void handleBidDecision(bid.bidId, 'accept')}
+                          className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>Accept Bid &amp; Assign</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyAction}
+                          onClick={() => void handleBidDecision(bid.bidId, 'reject')}
+                          className="px-4 py-2 bg-white border border-[#f1c7c7] text-[#d34552] swas-btn-text rounded-[9px] hover:bg-[#fff0f0] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                        >
+                          <XCircle className="w-4 h-4" />
+                          <span>Decline</span>
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : null}
+
+          {/* 8. ACTIVE & COMPLETED ASSIGNMENTS */}
+          {activeTab === 'assignments' || activeTab === 'completed' ? (
+            <div className="space-y-4">
+              {(activeTab === 'completed' ? completedAssignments : sortedAssignments).length === 0 ? (
+                <div className="swas-card rounded-[13px] p-10 text-center">
+                  <p className="swas-heading-card">
+                    {activeTab === 'completed' ? 'No completed projects yet' : 'No active assignments'}
+                  </p>
+                  <p className="swas-desc mt-1">
+                    Accept a worker bid to begin tracking deliverables and milestones.
+                  </p>
+                </div>
+              ) : (
+                (activeTab === 'completed' ? completedAssignments : sortedAssignments).map((asg) => {
+                  const asgSubs = sortedSubmissions.filter((s) => s.assignmentId === asg.assignmentId);
+                  return (
+                    <div key={asg.assignmentId} className="swas-card rounded-[13px] p-5 space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="swas-heading-section">{asg.taskTitle}</h3>
+                            <span
+                              className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                asg.status
+                              )}`}
+                            >
+                              {asg.status.replace(/_/g, ' ')}
+                            </span>
+                          </div>
+                          <p className="swas-meta mt-1">
+                            Worker: <strong className="text-[#172b46]">{asg.workerName}</strong> &middot; Agreed{' '}
+                            <strong className="font-mono text-[#172b46]">{formatKes(asg.agreedAmountKes)}</strong>
+                            {asg.deadline ? ` · Due ${formatDate(asg.deadline)}` : ''}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAssignmentId(asg.assignmentId);
+                              switchTab('messages');
+                            }}
+                            className="px-3.5 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold hover:bg-[#dcebff] inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>Message Worker</span>
+                          </button>
+                          {asg.status !== 'completed' && asg.status !== 'disputed' ? (
+                            <button
+                              type="button"
+                              onClick={() => setDisputeAssignment(asg)}
+                              className="px-3.5 py-1.5 rounded-[8px] bg-white border border-[#f1c7c7] text-[#d34552] text-[12px] font-semibold hover:bg-[#fff0f0] inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>Open Dispute</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {asgSubs.length > 0 ? (
+                        <div className="space-y-2.5 pt-2 border-t border-[#e1e8f2]">
+                          <p className="text-[12px] font-semibold uppercase tracking-wide text-[#5b6d85]">
+                            Deliverable Submissions ({asgSubs.length})
+                          </p>
+                          {asgSubs.map((sub) => (
+                            <div
+                              key={sub.submissionId}
+                              className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-3.5 flex flex-wrap items-start justify-between gap-3"
+                            >
+                              <div className="space-y-1 max-w-2xl">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                      sub.status
+                                    )}`}
+                                  >
+                                    {sub.status.replace(/_/g, ' ')}
+                                  </span>
+                                  <span className="swas-meta">{formatDateTime(sub.createdAt)}</span>
+                                </div>
+                                <p className="text-[13px] text-[#172b46]">{sub.summary}</p>
+                                {sub.deliverableUrl ? (
+                                  <a
+                                    href={sub.deliverableUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1265c8] hover:underline"
+                                  >
+                                    <span>Open Deliverable Link</span>
+                                    <ExternalLink className="w-3.5 h-3.5" />
+                                  </a>
+                                ) : null}
+                                {sub.reviewerNote ? (
+                                  <p className="text-[12px] text-[#5b6d85]">Reviewer note: {sub.reviewerNote}</p>
+                                ) : null}
+                              </div>
+
+                              {sub.status === 'submitted' ? (
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setReviewTarget({ submission: sub, decision: 'approved' })}
+                                    className="px-3 py-1.5 rounded-[8px] bg-[#15966b] hover:bg-[#117a57] text-white text-[12px] font-semibold cursor-pointer"
+                                  >
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setReviewTarget({ submission: sub, decision: 'revision_requested' })
+                                    }
+                                    className="px-3 py-1.5 rounded-[8px] bg-[#fff8e6] border border-[#f0d590] text-[#9a6700] text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                    <span>Request Revision</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setReviewTarget({ submission: sub, decision: 'rejected' })}
+                                    className="px-3 py-1.5 rounded-[8px] bg-[#fff0f0] border border-[#f1c7c7] text-[#d34552] text-[12px] font-semibold cursor-pointer"
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : null}
+
+          {/* 9. DELIVERABLES & DOCS */}
+          {activeTab === 'deliverables' ? (
+            <div className="space-y-4">
+              {sortedSubmissions.length === 0 ? (
+                <div className="swas-card rounded-[13px] p-10 text-center swas-desc">
+                  No deliverables have been uploaded for your assignments yet.
+                </div>
+              ) : (
+                sortedSubmissions.map((sub) => (
+                  <div key={sub.submissionId} className="swas-card rounded-[13px] p-5 flex flex-wrap items-start justify-between gap-4">
+                    <div className="space-y-1.5 max-w-2xl">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                            sub.status
+                          )}`}
+                        >
+                          {sub.status.replace(/_/g, ' ')}
+                        </span>
+                        <span className="swas-meta">{formatDateTime(sub.createdAt)}</span>
+                      </div>
+                      <h3 className="swas-heading-card">{sub.taskTitle}</h3>
+                      <p className="swas-meta">Worker: {sub.workerName}</p>
+                      <p className="text-[14px] text-[#42556f] pt-1">{sub.summary}</p>
+                      {sub.deliverableUrl ? (
+                        <a
+                          href={sub.deliverableUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1265c8] hover:underline"
+                        >
+                          <span>Inspect Deliverable Document</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      ) : null}
+                    </div>
+                    {sub.status === 'submitted' ? (
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setReviewTarget({ submission: sub, decision: 'approved' })}
+                          className="px-3.5 py-2 rounded-[9px] bg-[#15966b] hover:bg-[#117a57] text-white text-[12px] font-semibold cursor-pointer"
+                        >
+                          Approve Work
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReviewTarget({ submission: sub, decision: 'revision_requested' })
+                          }
+                          className="px-3.5 py-2 rounded-[9px] bg-[#fff8e6] border border-[#f0d590] text-[#9a6700] text-[12px] font-semibold cursor-pointer"
+                        >
+                          Request Revision
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : null}
+
+          {/* 10. FINANCE & WALLET */}
+          {activeTab === 'wallet' ? (
+            <div className="space-y-6">
+              <div className="grid sm:grid-cols-3 gap-4">
+                <div className="swas-card rounded-[13px] p-5">
+                  <p className="swas-meta">Available Wallet Balance</p>
+                  <p className="mt-1.5 swas-stat text-[#15966b]">{formatKes(wallet?.availableBalanceKes)}</p>
+                  <p className="mt-1 swas-meta">Currency: {wallet?.currency || 'KES'}</p>
+                </div>
+                <div className="swas-card rounded-[13px] p-5">
+                  <p className="swas-meta">Pending Escrow</p>
+                  <p className="mt-1.5 swas-stat text-[#d99527]">{formatKes(wallet?.pendingEscrowKes)}</p>
+                  <p className="mt-1 swas-meta">Held pending deliverable approval</p>
+                </div>
+                <div className="swas-card rounded-[13px] p-5">
+                  <p className="swas-meta">Platform Service Fee</p>
+                  <p className="mt-1.5 swas-stat text-[#102b50]">
+                    {publicConfig?.settings?.platformFeePercent ?? 10}%
+                  </p>
+                  <p className="mt-1 swas-meta">Configured via Central Control</p>
+                </div>
+              </div>
+
+              <div className="swas-card rounded-[13px] p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="swas-heading-card flex items-center gap-2">
+                      <CreditCard className="w-4 h-4 text-[#1265c8]" />
+                      <span>Payment Gateway Connection</span>
+                    </h3>
+                    <p className="swas-desc mt-1">
+                      {gatewayStatus?.paymentGateway?.mpesaConfigured
+                        ? `M-Pesa (${gatewayStatus.paymentGateway.mpesaProvider || 'Daraja'}) configured in ${
+                            gatewayStatus.paymentGateway.mpesaEnvironment || 'production'
+                          } environment.`
+                        : 'M-Pesa STK Push gateway credentials are not currently provisioned on the backend server. Escrow and milestone settlements are logged via Finance Control until M-Pesa API keys are enabled.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('payments')}
+                    className="px-4 py-2 bg-[#e9f2ff] text-[#1265c8] rounded-[9px] text-[13px] font-semibold hover:bg-[#dcebff] cursor-pointer"
+                  >
+                    View Payments &amp; Receipts
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          {/* 11. PAYMENTS & RECEIPTS */}
+          {activeTab === 'payments' ? (
+            <div className="swas-card rounded-[13px] overflow-hidden">
+              <div className="p-5 border-b border-[#e1e8f2] flex items-center justify-between">
+                <div>
+                  <h2 className="swas-heading-section">Transaction Ledger &amp; Receipts</h2>
+                  <p className="swas-desc">Live Kenyan Shilling (KES) ledger synchronized from Finance Control.</p>
+                </div>
+              </div>
+              {sortedTransactions.length === 0 ? (
+                <p className="p-10 text-center swas-desc">No transactions recorded on this account yet.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full swas-table text-left">
+                    <thead className="bg-[#f9fbfe] border-b border-[#e1e8f2]">
+                      <tr>
+                        <th className="px-5 py-3">Date</th>
+                        <th className="px-5 py-3">Type</th>
+                        <th className="px-5 py-3">Amount</th>
+                        <th className="px-5 py-3">Status</th>
+                        <th className="px-5 py-3">Reference</th>
+                        <th className="px-5 py-3 text-right">Receipt</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#e1e8f2]">
+                      {sortedTransactions.map((tx) => (
+                        <tr key={tx.transactionId} className="hover:bg-[#f9fbfe]">
+                          <td className="px-5 py-3.5 text-[#42556f]">{formatDate(tx.createdAt)}</td>
+                          <td className="px-5 py-3.5 font-medium text-[#172b46] capitalize">
+                            {tx.type.replace(/_/g, ' ')}
+                          </td>
+                          <td className="px-5 py-3.5 font-mono font-semibold text-[#102b50]">
+                            {formatKes(tx.amountKes)}
+                          </td>
+                          <td className="px-5 py-3.5">
+                            <span
+                              className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                tx.status
+                              )}`}
+                            >
+                              {tx.status}
+                            </span>
+                          </td>
+                          <td className="px-5 py-3.5 font-mono text-[12px] text-[#5b6d85]">
+                            {tx.providerRef || tx.transactionId}
+                          </td>
+                          <td className="px-5 py-3.5 text-right">
+                            <button
+                              type="button"
+                              onClick={() => setReceiptTx(tx)}
+                              className="text-[#1265c8] hover:underline text-[12px] font-semibold cursor-pointer"
+                            >
+                              View Receipt
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {/* 12. AUDIT ACTIVITY */}
+          {activeTab === 'audit' ? (
+            <div className="space-y-4">
+              <div className="swas-card rounded-[13px] p-5">
+                <div className="flex items-start justify-between gap-3 mb-4">
+                  <div>
+                    <h2 className="swas-heading-section flex items-center gap-2">
+                      <Activity className="w-4 h-4 text-[#1265c8]" />
+                      <span>Workspace Activity Timeline</span>
+                    </h2>
+                    <p className="swas-desc mt-1">
+                      Chronological audit trail compiled from your task briefs, proposals, assignments, deliverables, KES ledger entries, and disputes. System-wide security logs remain protected for Control Centre Compliance Administrators.
+                    </p>
+                  </div>
+                </div>
+
+                {auditTimeline.length === 0 ? (
+                  <p className="swas-desc py-8 text-center">No activity events recorded yet.</p>
+                ) : (
+                  <div className="divide-y divide-[#e1e8f2]">
+                    {auditTimeline.slice(0, 50).map((evt) => (
+                      <div key={evt.id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <span className="text-[11px] font-semibold uppercase tracking-wide text-[#1265c8]">
+                            {evt.category}
+                          </span>
+                          <p className="text-[14px] font-semibold text-[#172b46]">{evt.title}</p>
+                          <p className="swas-meta">{evt.detail}</p>
+                        </div>
+                        <div className="text-right">
+                          <span
+                            className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                              evt.status
+                            )}`}
+                          >
+                            {evt.status.replace(/_/g, ' ')}
+                          </span>
+                          <p className="swas-meta mt-1">{formatDateTime(evt.when)}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {/* 13. MESSAGES */}
+          {activeTab === 'messages' ? (
+            <div className="swas-card rounded-[14px] overflow-hidden grid grid-cols-1 lg:grid-cols-12 min-h-[520px]">
+              <div className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-[#e1e8f2] divide-y divide-[#e1e8f2]">
+                <div className="px-4 py-3 bg-[#f9fbfe] text-[12px] font-semibold uppercase tracking-wide text-[#5b6d85]">
+                  Assignment Threads ({assignments.length})
+                </div>
+                {assignments.length === 0 ? (
+                  <p className="p-6 swas-desc">Accept a bid on any task to open direct assignment messaging.</p>
+                ) : (
+                  assignments.map((a) => (
+                    <button
+                      key={a.assignmentId}
+                      type="button"
+                      onClick={() => setSelectedAssignmentId(a.assignmentId)}
+                      className={`w-full text-left p-4 transition cursor-pointer ${
+                        selectedAssignmentId === a.assignmentId ? 'bg-[#e9f2ff]' : 'hover:bg-[#f9fbfe]'
+                      }`}
+                    >
+                      <p className="text-[14px] font-semibold text-[#172b46] truncate">{a.workerName}</p>
+                      <p className="text-[12px] font-medium text-[#1265c8] truncate mt-0.5">{a.taskTitle}</p>
+                    </button>
+                  ))
+                )}
+              </div>
+
+              <div className="lg:col-span-8 flex flex-col justify-between bg-[#f9fbfe]">
+                {selectedAssignmentId ? (
+                  <>
+                    <div className="flex-1 p-5 space-y-3 overflow-y-auto max-h-[380px]">
+                      {messages
+                        .filter((m) => m.assignmentId === selectedAssignmentId)
+                        .map((m) => {
+                          const isOwn = m.senderUid === uid;
+                          return (
+                            <div key={m.messageId} className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}>
+                              <div
+                                className={`max-w-[82%] rounded-[12px] px-4 py-2.5 text-[14px] ${
+                                  isOwn
+                                    ? 'bg-[#1265c8] text-white'
+                                    : 'bg-white border border-[#dce5f0] text-[#42556f]'
+                                }`}
+                              >
+                                <p className="whitespace-pre-line">{m.body}</p>
+                              </div>
+                              <span className="swas-meta mt-1">{formatDateTime(m.createdAt)}</span>
+                            </div>
+                          );
+                        })}
+                      {messages.filter((m) => m.assignmentId === selectedAssignmentId).length === 0 ? (
+                        <p className="text-center py-10 swas-desc">No messages in this assignment thread yet.</p>
+                      ) : null}
+                    </div>
+
+                    <form
+                      onSubmit={handleSendMessage}
+                      className="p-4 bg-white border-t border-[#e1e8f2] flex gap-2.5"
+                    >
+                      <input
+                        type="text"
+                        value={messageBody}
+                        onChange={(e) => setMessageBody(e.target.value)}
+                        placeholder="Write a message to your assigned worker..."
+                        className="flex-1 px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busyAction || !messageBody.trim()}
+                        className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                      >
+                        <Send className="w-4 h-4" />
+                        <span>Send</span>
+                      </button>
+                    </form>
+                  </>
+                ) : (
+                  <div className="flex-1 flex items-center justify-center p-8 swas-desc">
+                    Select an active assignment thread to view or send messages.
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {/* 14. NOTIFICATIONS */}
+          {activeTab === 'notifications' ? (
+            <div className="swas-card rounded-[13px] divide-y divide-[#e1e8f2]">
+              {sortedNotifications.length === 0 ? (
+                <p className="p-10 text-center swas-desc">No notifications yet.</p>
+              ) : (
+                sortedNotifications.map((n) => (
+                  <div key={n.notificationId} className="p-4 flex items-start justify-between gap-4">
+                    <div>
+                      <p className="text-[14px] font-semibold text-[#172b46]">{n.title}</p>
+                      <p className="swas-body mt-0.5">{n.message}</p>
+                      <p className="swas-meta mt-1">{formatDateTime(n.createdAt)}</p>
+                    </div>
+                    {!n.read ? (
+                      <button
+                        type="button"
+                        onClick={() => void markNotificationRead(n.notificationId)}
+                        className="px-3 py-1 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold shrink-0 cursor-pointer"
+                      >
+                        Mark read
+                      </button>
+                    ) : (
+                      <span className="swas-meta shrink-0">Read</span>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          ) : null}
+
+          {/* 15. HELP & SUPPORT */}
+          {activeTab === 'support' ? (
+            <div className="grid lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-5 swas-card rounded-[13px] p-6">
+                <h2 className="swas-heading-section">Open a Support Ticket</h2>
+                <p className="swas-desc mt-1">
+                  Tickets are routed directly to Client Management &amp; Support specialists ({OFFICIAL_PLATFORM_EMAIL}).
+                </p>
+                <form onSubmit={handleSubmitTicket} className="mt-5 space-y-4">
+                  <div>
+                    <label className="block swas-label mb-1">Subject *</label>
+                    <input
+                      type="text"
+                      required
+                      value={ticketSubject}
+                      onChange={(e) => setTicketSubject(e.target.value)}
+                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:border-[#1265c8]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block swas-label mb-1">Priority</label>
+                    <select
+                      value={ticketPriority}
+                      onChange={(e) =>
+                        setTicketPriority(e.target.value as 'low' | 'medium' | 'high' | 'urgent')
+                      }
+                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:border-[#1265c8]"
+                    >
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                      <option value="urgent">Urgent</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block swas-label mb-1">Description *</label>
+                    <textarea
+                      rows={4}
+                      required
+                      value={ticketDesc}
+                      onChange={(e) => setTicketDesc(e.target.value)}
+                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:border-[#1265c8]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busyAction}
+                    className="w-full py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+                  >
+                    Submit Ticket
+                  </button>
+                </form>
+              </div>
+
+              <div className="lg:col-span-7 swas-card rounded-[13px] p-6">
+                <h3 className="swas-heading-section mb-4">Your Support Tickets ({tickets.length})</h3>
+                {tickets.length === 0 ? (
+                  <p className="swas-desc py-8 text-center">No support tickets submitted.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {tickets.map((t) => (
+                      <div key={t.ticketId} className="p-4 rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0]">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[14px] font-semibold text-[#172b46]">{t.subject}</p>
+                          <span
+                            className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                              t.status
+                            )}`}
+                          >
+                            {t.status.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <p className="swas-desc mt-1">{t.description}</p>
+                        <p className="swas-meta mt-2">
+                          Priority: {t.priority} &middot; {formatDate(t.createdAt)}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {/* 16. PROFILE & SECURITY */}
+          {activeTab === 'profile' ? (
+            <div className="grid lg:grid-cols-12 gap-6">
+              <form onSubmit={handleSaveProfile} className="lg:col-span-7 swas-card rounded-[13px] p-6 space-y-4">
+                <h2 className="swas-heading-section">Client Profile &amp; Organization</h2>
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block swas-label mb-1">Business / Organization Name</label>
+                    <input
+                      type="text"
+                      value={profBusinessName}
+                      onChange={(e) => setProfBusinessName(e.target.value)}
+                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block swas-label mb-1">Phone Number</label>
+                    <input
+                      type="tel"
+                      value={profPhone}
+                      onChange={(e) => setProfPhone(e.target.value)}
+                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block swas-label mb-1">Country</label>
+                    <input
+                      type="text"
+                      value={profCountry}
+                      onChange={(e) => setProfCountry(e.target.value)}
+                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block swas-label mb-1">Region / County</label>
+                    <input
+                      type="text"
+                      value={profRegion}
+                      onChange={(e) => setProfRegion(e.target.value)}
+                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block swas-label mb-1">Town / City</label>
+                    <input
+                      type="text"
+                      value={profTown}
+                      onChange={(e) => setProfTown(e.target.value)}
+                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block swas-label mb-1">Organization Description</label>
+                    <textarea
+                      rows={3}
+                      value={profBusinessDesc}
+                      onChange={(e) => setProfBusinessDesc(e.target.value)}
+                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  disabled={busyAction}
+                  className="px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+                >
+                  Save Profile Changes
+                </button>
+              </form>
+
+              <div className="lg:col-span-5 space-y-5">
+                <div className="swas-card rounded-[13px] p-6 space-y-3">
+                  <h3 className="swas-heading-card flex items-center gap-2">
+                    <Lock className="w-4 h-4 text-[#1265c8]" />
+                    <span>Account Security</span>
+                  </h3>
+                  <p className="swas-desc">
+                    Signed in as <strong className="text-[#172b46]">{userProfile?.email}</strong>
+                  </p>
+                  {resetSentMsg ? (
+                    <div className="p-3 rounded-[9px] bg-[#eaf8f2] border border-[#bce8d4] text-[12px] text-[#15966b]">
+                      {resetSentMsg}
+                    </div>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => void handleSendPasswordReset()}
+                    className="px-4 py-2 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#f3f6fa] cursor-pointer"
+                  >
+                    Send Password Reset Email
+                  </button>
+                </div>
+
+                <div className="swas-card rounded-[13px] p-6 space-y-3">
+                  <h3 className="swas-heading-card">Governance &amp; Policies</h3>
+                  <p className="swas-desc">Review applicable SWAS TASKS client policies at any time.</p>
+                  <div className="flex flex-wrap gap-2">
+                    {['terms-and-conditions', 'privacy', 'platform-rules', 'refund'].map((slug) => (
+                      <button
+                        key={slug}
+                        type="button"
+                        onClick={() => openPolicySlug(slug)}
+                        className="px-3 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold hover:bg-[#dcebff] cursor-pointer"
+                      >
+                        {findPolicyBySlug(POLICIES, slug)?.title || slug}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </main>
+      </div>
+
+      {/* Mobile Bottom 5-Button Bar */}
+      <nav
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#dce5f0] grid grid-cols-5 h-16"
+        aria-label="Mobile Client Navigation"
+      >
+        {MOBILE_BOTTOM_NAV.map((item) => {
+          const Icon = item.icon;
+          const active = activeTab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => switchTab(item.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium cursor-pointer ${
+                active ? 'text-[#1265c8]' : 'text-[#5b6d85]'
+              }`}
+            >
+              <Icon className="w-5 h-5" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Submission Review Modal */}
+      {reviewTarget ? (
+        <div className="fixed inset-0 z-50 bg-[#0b203d]/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-white border border-[#dce5f0] rounded-[14px] p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="swas-heading-section capitalize">
+                {reviewTarget.decision.replace(/_/g, ' ')} Deliverable
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReviewTarget(null)}
+                className="p-1.5 text-[#5b6d85] hover:text-[#172b46] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="swas-desc">
+              Task: <strong>{reviewTarget.submission.taskTitle}</strong> by {reviewTarget.submission.workerName}
+            </p>
+            <form onSubmit={handleReviewSubmission} className="space-y-4">
+              <div>
+                <label className="block swas-label mb-1">Reviewer Note</label>
+                <textarea
+                  rows={3}
+                  value={reviewNote}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                  placeholder="Provide feedback or approval confirmation..."
+                  className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                />
+              </div>
+              <div className="flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setReviewTarget(null)}
+                  className="px-4 py-2 bg-white border border-[#dce5f0] text-[#42556f] rounded-[9px] text-[13px] font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyAction}
+                  className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+                >
+                  Confirm Decision
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Dispute Modal */}
+      {disputeAssignment ? (
+        <div className="fixed inset-0 z-50 bg-[#0b203d]/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-white border border-[#dce5f0] rounded-[14px] p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="swas-heading-section">Open Assignment Dispute</h3>
+              <button
+                type="button"
+                onClick={() => setDisputeAssignment(null)}
+                className="p-1.5 text-[#5b6d85] hover:text-[#172b46] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handleOpenDispute} className="space-y-4">
+              <div>
+                <label className="block swas-label mb-1">Dispute Reason *</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={disputeReason}
+                  onChange={(e) => setDisputeReason(e.target.value)}
+                  className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                />
+              </div>
+              <div>
+                <label className="block swas-label mb-1">Evidence URL (Optional)</label>
+                <input
+                  type="url"
+                  value={disputeEvidenceUrl}
+                  onChange={(e) => setDisputeEvidenceUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                />
+              </div>
+              <div className="flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDisputeAssignment(null)}
+                  className="px-4 py-2 bg-white border border-[#dce5f0] text-[#42556f] rounded-[9px] text-[13px] font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyAction}
+                  className="px-4 py-2 bg-[#d34552] hover:bg-[#b83743] text-white rounded-[9px] text-[13px] font-semibold cursor-pointer"
+                >
+                  Submit Dispute
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Printable Transaction Receipt Modal */}
+      {receiptTx ? (
+        <div className="fixed inset-0 z-50 bg-[#0b203d]/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white border border-[#dce5f0] rounded-[14px] p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between border-b border-[#e1e8f2] pb-3">
+              <div>
+                <p className="text-[12px] font-semibold text-[#1265c8]">SWAS TASKS Official Receipt</p>
+                <h3 className="swas-heading-card mt-0.5">{receiptTx.transactionId}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReceiptTx(null)}
+                className="p-1.5 text-[#5b6d85] hover:text-[#172b46] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-[13px]">
+              <div className="flex justify-between">
+                <span className="text-[#5b6d85]">Account Holder</span>
+                <span className="font-semibold text-[#172b46]">{displayName}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#5b6d85]">Transaction Type</span>
+                <span className="font-semibold capitalize">{receiptTx.type.replace(/_/g, ' ')}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#5b6d85]">Amount</span>
+                <span className="font-mono font-bold text-[#102b50]">{formatKes(receiptTx.amountKes)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#5b6d85]">Status</span>
+                <span className="font-semibold capitalize">{receiptTx.status}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#5b6d85]">Reference</span>
+                <span className="font-mono">{receiptTx.providerRef || receiptTx.transactionId}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[#5b6d85]">Recorded At</span>
+                <span>{formatDateTime(receiptTx.createdAt)}</span>
+              </div>
+            </div>
+            <div className="pt-3 border-t border-[#e1e8f2] flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-3.5 py-2 bg-[#e9f2ff] text-[#1265c8] rounded-[9px] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Receipt</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setReceiptTx(null)}
+                className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <QuickPolicyModal
+        policy={policyModalDoc}
+        onClose={() => setPolicyModalDoc(null)}
+        onViewFullCentre={(slug) => {
+          setPolicyModalDoc(null);
+          onNavigate(`/policies/${slug}`);
+        }}
+      />
+    </div>
+  );
+}

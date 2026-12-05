@@ -1,0 +1,531 @@
+import React, { useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  Eye,
+  EyeOff,
+  LogOut,
+  Mail,
+  RefreshCw,
+  ShieldCheck,
+  UserPlus,
+  XCircle,
+} from 'lucide-react';
+import { sendEmailVerification } from 'firebase/auth';
+import { EIGHT_DEPARTMENTS } from '../../config/navigation';
+import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
+import { useAuth } from '../../context/AuthContext';
+import { PublicFooter } from '../public/PublicFooter';
+import { PublicHeader } from '../public/PublicHeader';
+
+interface LoginViewProps {
+  initialMode?: 'login' | 'forgot-password';
+  onNavigate?: (path: string) => void;
+  onAuthResolved?: (redirectTo: string) => void;
+}
+
+export function LoginView({
+  initialMode = 'login',
+  onNavigate,
+  onAuthResolved,
+}: LoginViewProps) {
+  const {
+    firebaseUser,
+    resolvedRole,
+    adminProfile,
+    userProfile,
+    accountStatusInfo,
+    authError,
+    sessionExpired,
+    signInWithGoogle,
+    signInWithEmail,
+    sendResetEmail,
+    refreshProfile,
+    logout,
+    clearAuthError,
+  } = useAuth();
+
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
+  const [verificationSent, setVerificationSent] = useState<string | null>(null);
+  const [mode, setMode] = useState<'login' | 'forgot-password'>(initialMode);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [resetSent, setResetSent] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
+
+  const navigate = (path: string) => {
+    if (onNavigate) {
+      onNavigate(path);
+    } else {
+      window.history.pushState({}, '', path);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }
+  };
+
+  const handleEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!email.trim() || (mode === 'login' && !password)) return;
+    setBusy(true);
+    setResetSent(null);
+    setVerificationSent(null);
+    clearAuthError();
+    try {
+      if (mode === 'login') {
+        const res = await signInWithEmail(email, password, rememberMe);
+        if (res?.success && res.redirectTo && onAuthResolved) {
+          onAuthResolved(res.redirectTo);
+        }
+      } else {
+        await sendResetEmail(email);
+        setResetSent(
+          `If an account with ${email.trim()} exists, password reset instructions have been sent. Check your inbox and spam folder.`
+        );
+      }
+    } catch {
+      // authError populated in AuthContext
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setBusy(true);
+    setResetSent(null);
+    setVerificationSent(null);
+    clearAuthError();
+    try {
+      const res = await signInWithGoogle(rememberMe);
+      if (res?.success && res.redirectTo && onAuthResolved) {
+        onAuthResolved(res.redirectTo);
+      }
+    } catch {
+      // handled by AuthContext
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!firebaseUser) return;
+    setResendingVerification(true);
+    setVerificationSent(null);
+    try {
+      await sendEmailVerification(firebaseUser);
+      setVerificationSent(`Verification email sent to ${firebaseUser.email || 'your email'}.`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to send verification email.';
+      setVerificationSent(msg);
+    } finally {
+      setResendingVerification(false);
+    }
+  };
+
+  const hasBlockedSession = Boolean(
+    firebaseUser &&
+      !adminProfile &&
+      !(userProfile && (resolvedRole === 'client' || resolvedRole === 'worker'))
+  );
+
+  const isEmailProviderDisabled = Boolean(
+    authError && authError.includes('auth/operation-not-allowed')
+  );
+
+  return (
+    <div className="min-h-screen bg-[#f3f6fa] text-[#172b46] flex flex-col">
+      <PublicHeader
+        currentRoute="auth"
+        isAuthenticated={Boolean(firebaseUser)}
+        onNavigate={navigate}
+      />
+
+      <main className="flex-1 py-10 sm:py-14 px-5">
+        <div className="max-w-md mx-auto">
+          <div className="swas-card rounded-[14px] p-7 md:p-8">
+            <div className="flex items-center gap-2 text-[12px] font-medium text-[#1265c8] mb-1.5">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <span>
+                {mode === 'forgot-password' ? 'Reset Password' : 'Workspace Sign In'}
+              </span>
+            </div>
+
+            {hasBlockedSession && firebaseUser ? (
+              accountStatusInfo?.status === 'unregistered' ? (
+                <div>
+                  <div className="flex items-center gap-2.5 text-[#1265c8] mb-2">
+                    <UserPlus className="w-5 h-5 shrink-0" />
+                    <h1 className="swas-heading-page">Complete Your Registration</h1>
+                  </div>
+                  <p className="swas-desc leading-relaxed">
+                    Signed in as <strong className="text-[#172b46]">{firebaseUser.email}</strong>. This account does not yet have a Client or Worker profile on SWAS TASKS.
+                  </p>
+                  <div className="mt-5 space-y-2.5">
+                    <button
+                      type="button"
+                      onClick={() => navigate('/register')}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+                    >
+                      <span>Create Client or Worker Account</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void logout()}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#42556f] swas-btn-text rounded-[9px] cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Sign Out and Switch Account</span>
+                    </button>
+                  </div>
+                </div>
+              ) : accountStatusInfo?.status === 'email_unverified' ? (
+                <div>
+                  <div className="flex items-center gap-2.5 text-[#d99527] mb-2">
+                    <Mail className="w-5 h-5 shrink-0" />
+                    <h1 className="swas-heading-page">Verify Your Email Address</h1>
+                  </div>
+                  <p className="swas-desc leading-relaxed">
+                    Your account (<strong className="text-[#172b46]">{firebaseUser.email}</strong>) requires email verification before workspace access is unlocked.
+                  </p>
+                  {verificationSent ? (
+                    <div className="mt-4 p-3 rounded-[9px] bg-[#eaf8f2] border border-[#bce8d4] text-[13px] text-[#15966b]">
+                      {verificationSent}
+                    </div>
+                  ) : null}
+                  <div className="mt-5 space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={refreshingStatus}
+                      onClick={async () => {
+                        setRefreshingStatus(true);
+                        try {
+                          await firebaseUser.reload().catch(() => undefined);
+                          const res = await refreshProfile();
+                          if (res?.success && res.redirectTo && onAuthResolved) {
+                            onAuthResolved(res.redirectTo);
+                          }
+                        } finally {
+                          setRefreshingStatus(false);
+                        }
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] disabled:opacity-60 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${refreshingStatus ? 'animate-spin' : ''}`} />
+                      <span>{refreshingStatus ? 'Checking Status...' : 'I Have Verified My Email'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={resendingVerification}
+                      onClick={() => void handleResendVerification()}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] disabled:opacity-60 cursor-pointer"
+                    >
+                      <Mail className="w-4 h-4" />
+                      <span>{resendingVerification ? 'Sending...' : 'Resend Verification Email'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void logout()}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#5b6d85] swas-btn-text rounded-[9px] cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                </div>
+              ) : accountStatusInfo?.status === 'pending_verification' ||
+                accountStatusInfo?.status === 'pending' ? (
+                <div>
+                  <div className="flex items-center gap-2.5 text-[#d99527] mb-2">
+                    <Clock className="w-5 h-5 shrink-0" />
+                    <h1 className="swas-heading-page">Account Pending Verification</h1>
+                  </div>
+                  <p className="swas-desc leading-relaxed">
+                    Signed in as <strong className="text-[#172b46]">{firebaseUser.email}</strong>. Your account is currently awaiting verification before full access is enabled.
+                  </p>
+                  {accountStatusInfo.department ? (
+                    <div className="mt-4 p-3.5 rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] space-y-1.5 text-[13px]">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#5b6d85]">Assigned Department</span>
+                        <span className="font-semibold text-[#172b46]">
+                          {EIGHT_DEPARTMENTS.find((d) => d.id === accountStatusInfo.department)?.label ||
+                            accountStatusInfo.department}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#5b6d85]">Status</span>
+                        <span className="font-semibold text-[#d99527]">Pending Approval</span>
+                      </div>
+                    </div>
+                  ) : null}
+                  <div className="mt-5 space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={refreshingStatus}
+                      onClick={async () => {
+                        setRefreshingStatus(true);
+                        try {
+                          const res = await refreshProfile();
+                          if (res?.success && res.redirectTo && onAuthResolved) {
+                            onAuthResolved(res.redirectTo);
+                          }
+                        } finally {
+                          setRefreshingStatus(false);
+                        }
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] disabled:opacity-60 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${refreshingStatus ? 'animate-spin' : ''}`} />
+                      <span>{refreshingStatus ? 'Checking Status...' : 'Refresh Status'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void logout()}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#42556f] swas-btn-text rounded-[9px] cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Sign Out and Switch Account</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <div className="flex items-center gap-2.5 text-[#d34552] mb-2">
+                    {accountStatusInfo?.status === 'rejected' ? (
+                      <XCircle className="w-5 h-5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-5 h-5 shrink-0" />
+                    )}
+                    <h1 className="swas-heading-page">Account Access Restricted</h1>
+                  </div>
+                  <p className="swas-desc leading-relaxed">
+                    Signed in as <strong className="text-[#172b46]">{firebaseUser.email}</strong>.{' '}
+                    {authError || 'This account is currently inactive or restricted.'}
+                  </p>
+                  {accountStatusInfo?.rejectionReason ? (
+                    <div className="mt-4 p-3 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552]">
+                      <p className="font-semibold mb-0.5">Recorded Reason</p>
+                      <p>{accountStatusInfo.rejectionReason}</p>
+                    </div>
+                  ) : null}
+                  <p className="mt-3 swas-meta">
+                    Contact SWAS TASKS support at{' '}
+                    <a
+                      href={`mailto:${OFFICIAL_PLATFORM_EMAIL}`}
+                      className="font-mono text-[#1265c8] hover:underline"
+                    >
+                      {OFFICIAL_PLATFORM_EMAIL}
+                    </a>{' '}
+                    for assistance.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void logout()}
+                    className="mt-5 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Sign Out and Switch Account</span>
+                  </button>
+                </div>
+              )
+            ) : (
+              <div>
+                <h1 className="swas-heading-page">
+                  {mode === 'forgot-password' ? 'Recover your password' : 'Sign in to SWAS TASKS'}
+                </h1>
+                <p className="mt-1.5 swas-desc">
+                  {mode === 'forgot-password'
+                    ? 'Enter your account email and we will send a password reset link.'
+                    : 'Access your SWAS TASKS client or worker dashboard securely.'}
+                </p>
+
+                {sessionExpired ? (
+                  <div className="mt-4 p-3.5 rounded-[9px] bg-[#fff8e6] border border-[#f0d590] text-[13px] text-[#8a5d00]">
+                    Your session expired due to inactivity. Please sign in again.
+                  </div>
+                ) : null}
+
+                {authError ? (
+                  <div className="mt-4 p-3.5 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552] leading-relaxed flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{authError}</span>
+                  </div>
+                ) : null}
+
+                {resetSent ? (
+                  <div className="mt-4 p-3.5 rounded-[9px] bg-[#eaf8f2] border border-[#bce8d4] text-[13px] text-[#15966b] flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{resetSent}</span>
+                  </div>
+                ) : null}
+
+                {mode !== 'forgot-password' ? (
+                  <div className="mt-4 p-3 rounded-[9px] bg-[#f7faff] border border-[#dce5f0] text-[12px] text-[#42556f] leading-relaxed">
+                    {isEmailProviderDisabled
+                      ? 'Firebase Console returned Email/Password provider disabled (auth/operation-not-allowed). Enable Email/Password in Firebase Console → Authentication → Sign-in method, or use Continue with Google below.'
+                      : 'Sign in with your verified credentials or Continue with Google below. Workspace routing is verified automatically after authentication.'}
+                  </div>
+                ) : null}
+
+                <form onSubmit={handleEmailSubmit} className="mt-4 space-y-4">
+                  <div>
+                    <label htmlFor="login-email" className="block swas-label mb-1.5">
+                      Email Address
+                    </label>
+                    <input
+                      id="login-email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    />
+                  </div>
+
+                  {mode === 'login' ? (
+                    <div>
+                      <label htmlFor="login-password" className="block swas-label mb-1.5">
+                        Password
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="login-password"
+                          type={showPassword ? 'text' : 'password'}
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Enter your password"
+                          className="w-full px-3.5 py-2.5 pr-10 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute inset-y-0 right-0 px-3 flex items-center text-[#5b6d85] hover:text-[#172b46] cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {mode === 'login' ? (
+                    <div className="flex items-center justify-between text-[13px]">
+                      <label className="inline-flex items-center gap-2 text-[#42556f] cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={rememberMe}
+                          onChange={(e) => setRememberMe(e.target.checked)}
+                          className="rounded border-[#d7e2ef] text-[#1265c8] focus:ring-[#1265c8]"
+                        />
+                        <span>Remember me</span>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearAuthError();
+                          setResetSent(null);
+                          setMode('forgot-password');
+                        }}
+                        className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                      >
+                        Forgot Password?
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex justify-end text-[13px]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearAuthError();
+                          setResetSent(null);
+                          setMode('login');
+                        }}
+                        className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                      >
+                        Back to Sign In
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full py-2.5 px-4 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                  >
+                    <span>
+                      {busy
+                        ? 'Verifying...'
+                        : mode === 'login'
+                        ? 'Sign In'
+                        : 'Send Password Reset Link'}
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                </form>
+
+                {mode === 'login' ? (
+                  <>
+                    <div className="my-5 flex items-center gap-3">
+                      <div className="h-px flex-1 bg-[#e1e8f2]" />
+                      <span className="text-[12px] text-[#75869d] font-medium">or</span>
+                      <div className="h-px flex-1 bg-[#e1e8f2]" />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleGoogleSignIn()}
+                      disabled={busy}
+                      className="w-full py-2.5 px-4 bg-white hover:bg-[#f9fbfe] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2.5 disabled:opacity-60 cursor-pointer transition-colors"
+                    >
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24Z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.28 14.29A7.18 7.18 0 0 1 4.91 12c0-.79.14-1.56.37-2.29V6.61H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l4-3.1Z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1C6.23 6.88 8.88 4.77 12 4.77Z"
+                        />
+                      </svg>
+                      <span>Continue with Google</span>
+                    </button>
+                  </>
+                ) : null}
+
+                <div className="mt-6 pt-4 border-t border-[#e1e8f2] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px] text-[#5b6d85]">
+                  <span>New to SWAS TASKS?</span>
+                  <button
+                    type="button"
+                    onClick={() => navigate('/register')}
+                    className="text-[#1265c8] hover:underline font-semibold text-left sm:text-right cursor-pointer"
+                  >
+                    Create Client or Worker Account &rarr;
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </main>
+
+      <PublicFooter onNavigate={navigate} />
+    </div>
+  );
+}

@@ -1,0 +1,1223 @@
+# **SWAS TASKS – Central Control Centre**
+
+I inspected your actual GitHub repository:
+
+- [SWAS TASKS Central Control Centre – GitHub](https://github.com/brianwaithakamuiru-create/SWAS-TASKS-Central-Control-Centre?utm_source=chatgpt.com)
+- [Project setup guide](https://github.com/brianwaithakamuiru-create/SWAS-TASKS-Central-Control-Centre/blob/main/SETUP_GUIDE.md?utm_source=chatgpt.com)
+- [Security specification](https://github.com/brianwaithakamuiru-create/SWAS-TASKS-Central-Control-Centre/blob/main/security_spec.md?utm_source=chatgpt.com)
+
+**Important discovery:** Your repository contains considerably more than the eight main departments. It already defines staff management, Email Centre, Google Drive, system health, support and announcements, global search, department-specific workspaces, real-time Firestore records, API integrations and security controls.
+
+Your original architecture is a private administration system, not simply another dashboard.
+
+I also checked the Vercel projects connected to the available account. I could identify the `swas-tasks-org` project, but could not verify a separate live Vercel deployment for the Central Control Centre. Therefore, the feature inventory below is based on the actual repository code and setup documentation, not an unverified live-site inspection.
+
+## **1. Your original navigation and departments**
+
+**SWAS TASKS – SUPER ADMINISTRATOR**
+
+CENTRAL CONTROL CENTRE
+
+&#x20;**Central Control Overview**
+
+&#x20;**Staff Management**
+
+&#x20;**Email Centre**
+
+&#x20;**Google Drive**
+
+**Eight departmental workplaces**
+
+01
+
+**User Management**
+
+Users, workers, verification and security
+
+02
+
+**Client Management**
+
+Client accounts, businesses and support
+
+03
+
+**Task Monitoring**
+
+Tasks, categories, moderation and deadlines
+
+04
+
+**Bids & Assignments**
+
+Bids, assignments, submissions and disputes
+
+05
+
+**Finance Control**
+
+KES wallets, deposits, payments and withdrawals
+
+06
+
+**API Management**
+
+API keys, connected websites and webhooks
+
+07
+
+**Activity Logs**
+
+Audit trails, security events and investigations
+
+08
+
+**Platform Settings**
+
+Global configuration and platform policies
+
+&#x20;**System Health**
+
+&#x20;**Support & Announcements**
+
+&#x20;**Global Search**
+
+## **2. Full feature inventory**
+
+### **A. Central Control Overview**
+
+- Live platform statistics.
+- Total users and worker accounts.
+- Total clients.
+- Task statistics.
+- Bids and assignments.
+- Pending withdrawals.
+- Financial overview.
+- Time filters: All Time, 24h, 7d and 30d.
+- Refresh controls.
+- System and API health.
+- Firestore connection status.
+- Department shortcuts.
+- Email Centre shortcut.
+- Invite Staff shortcut.
+- Printable administrative reports.
+
+### **B. Staff Management**
+
+This is one of the most important parts of your original system.
+
+Its original navigation includes:
+
+1. All Staff.
+2. Staff Verification.
+3. Invite Staff.
+4. Department Assignments.
+5. Pending Invitations.
+6. Active Staff.
+7. Suspended Staff.
+8. Deactivated Staff.
+9. Staff Roles.
+10. Permissions.
+11. Login History.
+12. Staff Activity Logs.
+
+Its capabilities include:
+
+- Generate secure staff invitation links.
+- Invite staff by email and phone.
+- Assign one of eight departments.
+- Assign department-specific roles.
+- Review registration applications.
+- Approve and activate staff.
+- Reject applications.
+- Transfer staff between departments.
+- Suspend and deactivate staff.
+- Revoke access.
+- Review login history.
+- Review verification audits.
+- Configure granular permissions.
+
+Granular permissions include `view`, `create`, `edit`, `approve`, `reject`, `suspend`, `revoke`, `export` and `manage`.
+
+### **C. User Management**
+
+- Dashboard.
+- All Users.
+- Worker Accounts.
+- User Verification.
+- Account Approvals.
+- Suspended Accounts.
+- Banned Accounts.
+- User Roles & Permissions.
+- Login & Security.
+- User Reports.
+- Account Recovery.
+- Activity History.
+- My Profile.
+- Settings.
+
+### **D. Client Management**
+
+- Dashboard.
+- All Clients.
+- Client Profiles.
+- Business Accounts.
+- Client Verification.
+- Client Approvals.
+- Client Activity.
+- Client Projects.
+- Client Complaints.
+- Client Support.
+- Client Restrictions.
+- Client Reports.
+- My Profile.
+- Settings.
+
+### **E. Task Monitoring**
+
+- Dashboard.
+- All Tasks.
+- Published Tasks.
+- Pending Tasks.
+- Active Tasks.
+- Completed Tasks.
+- Rejected Tasks.
+- Reported Tasks.
+- Task Categories.
+- Task Moderation.
+- Task Deadlines.
+- Task Reports.
+- My Profile.
+- Settings.
+
+### **F. Bids & Assignments**
+
+- Dashboard.
+- All Bids.
+- Pending Bids.
+- Accepted Bids.
+- Rejected Bids.
+- Withdrawn Bids.
+- Assignment Management.
+- Active Assignments.
+- Work Submissions.
+- Revision Requests.
+- Assignment Approvals.
+- Dispute Management.
+- Worker Performance.
+- Reports.
+- My Profile.
+- Settings.
+
+### **G. Finance Control**
+
+- Dashboard.
+- Financial Overview.
+- Worker Wallets.
+- Client Payments.
+- Deposits.
+- Transactions.
+- Withdrawal Requests.
+- Pending Withdrawals.
+- Approved Withdrawals.
+- Rejected Withdrawals.
+- Platform Earnings.
+- Payment Gateway.
+- Reconciliation.
+- Financial Reports.
+- My Profile.
+- Settings.
+
+All financial records should use KES as the platform currency.
+
+### **H. API Management**
+
+Your original API architecture supports cryptographic API keys, connected websites, webhooks and request telemetry.
+
+The full workplace should include:
+
+- API Overview.
+- API Keys.
+- Create API Key.
+- Connected Websites.
+- API Permissions and Scopes.
+- Webhook Configuration.
+- Webhook Delivery History.
+- API Request Logs.
+- API Error Monitoring.
+- API Health.
+- Key Revocation and Rotation.
+- Integration Settings.
+
+### **I. Activity Logs**
+
+- Administrative activity history.
+- User activity history.
+- Staff activity.
+- Account changes.
+- Financial activity.
+- API activity.
+- Security events.
+- Login and access events.
+- Suspicious activity investigations.
+- Security event resolution.
+- Compliance reports.
+
+Audit records must be append-only and protected against editing or deletion.
+
+### **J. Platform Settings**
+
+- Platform identity.
+- Platform branding.
+- Logo upload.
+- Background and wallpaper upload.
+- Theme configuration.
+- Registration settings.
+- Worker registration controls.
+- Client registration controls.
+- Platform commission.
+- Minimum withdrawal.
+- Maintenance mode.
+- Terms and Conditions.
+- Privacy Policy.
+- Platform-wide configuration.
+- Notification settings.
+
+### **K. Email Centre**
+
+Your repository defines a separate Email Centre with twelve navigation sections:
+
+1. Email Dashboard.
+2. Compose Email.
+3. Recipients.
+4. Email Templates.
+5. Bulk Campaigns.
+6. Scheduled Emails.
+7. Sent History.
+8. Failed & Retries.
+9. Drafts.
+10. Analytics & Reports.
+11. Email Settings.
+12. Permissions Matrix.
+
+Additional functionality includes:
+
+- Recipient selection from platform records.
+- Single and bulk emails.
+- Scheduled delivery.
+- Draft management.
+- Templates.
+- Campaign management.
+- Failed delivery retries.
+- Delivery reports.
+- Sender configuration.
+- Test emails.
+- Email permissions.
+
+### **L. Departmental Workplaces**
+
+Every department has its own workplace, with additional operational tabs:
+
+- Department Operations.
+- Department Email.
+- Google Drive.
+- Department Invitations.
+- Assigned Tasks & Reviews.
+- Department Notices.
+- Internal Communication.
+- Activity History.
+- My Profile & Settings.
+- Help & Support.
+
+Staff must be locked to their assigned department after authentication, except for explicitly authorized additional permissions.
+
+### **M. Google Drive**
+
+The original application includes a Google Drive workplace. Its integration must be inspected and completed with authorized Google OAuth, file browsing and appropriate access permissions. Do not pretend it is connected if authorization is missing.
+
+### **N. System Health**
+
+- REST API status.
+- Firestore connectivity.
+- API response latency.
+- Service availability.
+- Backend errors.
+- Operational health reporting.
+
+### **O. Support & Announcements**
+
+- Platform announcements.
+- Internal notices.
+- Support tickets.
+- Ticket status.
+- Department notifications.
+- Priority management.
+- Internal communication.
+
+### **P. Global Search**
+
+- Search platform records.
+- Search administrative sections.
+- Navigate directly to matching records.
+- Keyboard shortcut Ctrl + K / Cmd + K.
+
+These features are represented in your existing repository's application components, navigation configuration and data models.
+
+## **3. Complete development and restoration prompt**
+
+This is the prompt I recommend using with Google AI Studio or Claude when connected to your existing repository.
+
+It instructs the AI to preserve your original Central Control Centre, restore every department, complete missing functionality and connect it to the public SWAS TASKS platform.
+
+Main master prompt
+
+# SWAS TASKS CENTRAL CONTROL CENTRE
+
+# COMPLETE RESTORATION, FEATURE IMPLEMENTATION AND PRODUCTION INTEGRATION
+
+You are taking over the development of my existing SWAS TASKS Central Control Centre.
+
+Act as a senior software architect, full-stack engineer, Firebase administrator, cybersecurity engineer, UI/UX designer and DevOps specialist.
+
+This is an existing project. Your job is to preserve, restore, repair, complete and improve the actual system I have already created.
+
+DO NOT replace my project with a generic admin dashboard.\
+DO NOT remove existing departments.\
+DO NOT simplify my navigation.\
+DO NOT remove existing functionality.\
+DO NOT create a disconnected frontend.\
+DO NOT use fake data or demo functionality.
+
+You must inspect the existing repository before making changes.
+
+## 1. EXISTING PROJECT
+
+GitHub repository:
+
+[https://github.com/brianwaithakamuiru-create/SWAS-TASKS-Central-Control-Centre](https://github.com/brianwaithakamuiru-create/SWAS-TASKS-Central-Control-Centre)
+
+Public SWAS TASKS website:
+
+[https://swas-tasks-org.vercel.app/](https://swas-tasks-org.vercel.app/)
+
+Official Firebase project:
+
+swas-tasks-control-centre
+
+Hosting target: Vercel.
+
+Existing architecture:
+
+- React
+- TypeScript
+- Vite
+- Tailwind CSS
+- Express REST API
+- Firebase Authentication
+- Cloud Firestore
+- Firebase Storage
+- Firebase Admin SDK
+- Real-time Firestore listeners
+
+Read the existing:
+
+- SETUP_GUIDE.md
+- security_spec.md
+- firebase-blueprint.json
+- firestore.rules
+- firestore.indexes.json
+- src/App.tsx
+- src/config/navigation.ts
+- src/types/admin.ts
+- src/services/firestoreService.ts
+- server/routes/v1.ts
+- server/middleware/auth.ts
+
+Inspect all existing components and preserve their functionality.
+
+## 2. ORIGINAL SYSTEM STRUCTURE
+
+Restore the complete Super Administrator navigation:
+
+1. Central Control Overview
+2. Staff Management
+3. Email Centre
+4. Google Drive
+5. User Management
+6. Client Management
+7. Task Monitoring
+8. Bids & Assignments
+9. Finance Control
+10. API Management
+11. Activity Logs
+12. Platform Settings
+13. System Health
+14. Support & Announcements
+15. Global Search
+
+The eight original departmental workplaces must remain separate and fully operational.
+
+## 3. CENTRAL CONTROL OVERVIEW
+
+Implement a real-time administrative overview.
+
+Include:
+
+- Total registered users.
+- Total workers.
+- Total clients.
+- Pending user verifications.
+- Pending client verifications.
+- Total tasks.
+- Published tasks.
+- Pending tasks.
+- Active assignments.
+- Completed tasks.
+- Pending bids.
+- Submitted work.
+- Open disputes.
+- Total wallet liabilities.
+- Pending withdrawals.
+- Approved withdrawals.
+- Platform earnings.
+- Payment transactions.
+- API health.
+- Firestore connectivity.
+- Backend availability.
+- Recent administrative activities.
+- Important notifications.
+- Department shortcuts.
+
+Provide date filters:
+
+- All Time.
+- Last 24 Hours.
+- Last 7 Days.
+- Last 30 Days.
+
+Include refresh and printable reports.
+
+All statistics must come from actual database records.
+
+## 4. STAFF MANAGEMENT
+
+Restore every existing staff-management section:
+
+- All Staff.
+- Staff Verification.
+- Invite Staff.
+- Department Assignments.
+- Pending Invitations.
+- Active Staff.
+- Suspended Staff.
+- Deactivated Staff.
+- Staff Roles.
+- Permissions.
+- Login History.
+- Staff Activity Logs.
+
+Implement the complete invitation workflow.
+
+Super Admin must be able to:
+
+- Invite employees.
+- Enter their name, email and phone.
+- Select a department.
+- Assign a role.
+- Select individual permissions.
+- Generate a secure invitation link.
+- Send the invitation by email.
+- Copy the invitation link.
+- Monitor invitation status.
+- Cancel an invitation.
+- Revoke an invitation.
+- Review registration.
+- Verify staff.
+- Approve or reject staff.
+- Activate staff.
+- Suspend staff.
+- Deactivate staff.
+- Reassign departments.
+- Modify permissions.
+- Review staff login history.
+- Review staff activity.
+
+Invitation registration must support secure single-use tokens, expiration and email verification.
+
+New staff must remain pending until Super Admin approval.
+
+After activation, the staff member must enter only their authorized workplace.
+
+Granular permissions:
+
+- view
+- create
+- edit
+- approve
+- reject
+- suspend
+- revoke
+- export
+- manage
+
+Never send plaintext passwords.
+
+## 5. EIGHT DEPARTMENTAL WORKPLACES
+
+Restore the following departments in their original structure.
+
+### DEPARTMENT 01 — USER MANAGEMENT
+
+Implement:
+
+- Dashboard.
+- All Users.
+- Worker Accounts.
+- User Verification.
+- Account Approvals.
+- Suspended Accounts.
+- Banned Accounts.
+- User Roles & Permissions.
+- Login & Security.
+- User Reports.
+- Account Recovery.
+- Activity History.
+- My Profile.
+- Settings.
+
+Include account search, filtering, verification review, suspension, reactivation, account restrictions, security investigations and user history.
+
+### DEPARTMENT 02 — CLIENT MANAGEMENT
+
+Implement:
+
+- Dashboard.
+- All Clients.
+- Client Profiles.
+- Business Accounts.
+- Client Verification.
+- Client Approvals.
+- Client Activity.
+- Client Projects.
+- Client Complaints.
+- Client Support.
+- Client Restrictions.
+- Client Reports.
+- My Profile.
+- Settings.
+
+Include client onboarding, verification, business profile management, complaint investigation, support ticket handling and account restrictions.
+
+### DEPARTMENT 03 — TASK MONITORING
+
+Implement:
+
+- Dashboard.
+- All Tasks.
+- Published Tasks.
+- Pending Tasks.
+- Active Tasks.
+- Completed Tasks.
+- Rejected Tasks.
+- Reported Tasks.
+- Task Categories.
+- Task Moderation.
+- Task Deadlines.
+- Task Reports.
+- My Profile.
+- Settings.
+
+Allow authorized staff to review task descriptions, budgets, attachments, categories, deadlines, reports and moderation status.
+
+Support approval, rejection, suspension, reopening and investigation where permitted.
+
+### DEPARTMENT 04 — BIDS & ASSIGNMENTS
+
+Implement:
+
+- Dashboard.
+- All Bids.
+- Pending Bids.
+- Accepted Bids.
+- Rejected Bids.
+- Withdrawn Bids.
+- Assignment Management.
+- Active Assignments.
+- Work Submissions.
+- Revision Requests.
+- Assignment Approvals.
+- Dispute Management.
+- Worker Performance.
+- Reports.
+- My Profile.
+- Settings.
+
+Include:
+
+- Bid monitoring.
+- Worker assignment records.
+- Client approvals.
+- Work submission review.
+- Revision requests.
+- Deadline monitoring.
+- Dispute investigation.
+- Resolution records.
+- Worker performance history.
+
+### DEPARTMENT 05 — FINANCE CONTROL
+
+Implement:
+
+- Dashboard.
+- Financial Overview.
+- Worker Wallets.
+- Client Payments.
+- Deposits.
+- Transactions.
+- Withdrawal Requests.
+- Pending Withdrawals.
+- Approved Withdrawals.
+- Rejected Withdrawals.
+- Platform Earnings.
+- Payment Gateway.
+- Reconciliation.
+- Financial Reports.
+- My Profile.
+- Settings.
+
+Currency: KES.
+
+Implement secure financial workflows.
+
+Super Admin and authorized finance staff must be able to:
+
+- Review withdrawal requests.
+- Verify payment references.
+- Approve withdrawals.
+- Reject withdrawals with reasons.
+- Review wallet transactions.
+- Investigate suspicious transactions.
+- Reconcile payment records.
+- Monitor platform earnings.
+- Export financial reports.
+
+Protect wallet balances from direct client-side editing.
+
+Use immutable financial ledger entries and server-side transaction processing.
+
+### DEPARTMENT 06 — API MANAGEMENT
+
+Implement:
+
+- Dashboard.
+- API Overview.
+- API Keys.
+- Create API Key.
+- Connected Websites.
+- Integration Management.
+- Webhook Management.
+- Webhook Logs.
+- API Request Logs.
+- API Error Monitoring.
+- API Permissions.
+- API Health.
+- Key Revocation.
+- Key Rotation.
+- Settings.
+
+Implement cryptographically secure API keys.
+
+Store only hashed API secrets.
+
+Provide one-time display of generated secrets.
+
+Allow authorized administrators to register connected websites, configure origins, define scopes and revoke integrations.
+
+### DEPARTMENT 07 — ACTIVITY LOGS
+
+Implement:
+
+- Dashboard.
+- Administrative Activity.
+- User Activity.
+- Staff Activity.
+- Account Changes.
+- Financial Activity.
+- API Activity.
+- Login History.
+- Security Events.
+- Suspicious Activities.
+- Security Investigations.
+- Audit Reports.
+
+Make audit records append-only.
+
+Record:
+
+- Actor UID.
+- Actor role.
+- Department.
+- Action.
+- Affected record.
+- Timestamp.
+- Relevant metadata.
+- IP address where lawfully available.
+
+Do not allow ordinary administrators to modify or delete audit history.
+
+### DEPARTMENT 08 — PLATFORM SETTINGS
+
+Implement:
+
+- Dashboard.
+- Platform Identity.
+- Branding.
+- Logo Management.
+- Wallpaper Management.
+- Theme Settings.
+- Registration Settings.
+- Worker Registration.
+- Client Registration.
+- Commission Settings.
+- Withdrawal Settings.
+- Maintenance Mode.
+- Terms & Conditions.
+- Privacy Policy.
+- Notification Settings.
+- Platform Configuration.
+- My Profile.
+
+Allow authorized administrators to upload branding images directly from their devices.
+
+Persist configuration in Firebase.
+
+Public SWAS TASKS must receive authorized public settings from the Control Centre.
+
+## 6. EMAIL CENTRE
+
+Restore the separate Email Centre with these twelve original sections:
+
+1. Email Dashboard.
+2. Compose Email.
+3. Recipients.
+4. Email Templates.
+5. Bulk Campaigns.
+6. Scheduled Emails.
+7. Sent History.
+8. Failed & Retries.
+9. Drafts.
+10. Analytics & Reports.
+11. Email Settings.
+12. Permissions Matrix.
+
+Implement:
+
+- Single-recipient email.
+- Multiple-recipient email.
+- Selected user emails.
+- Selected client emails.
+- Selected worker emails.
+- Staff invitation emails.
+- Account verification emails.
+- Platform announcements.
+- Task notifications.
+- Withdrawal notifications.
+- Password reset notifications.
+- Email templates.
+- Draft saving.
+- Scheduling.
+- Delivery tracking.
+- Failed delivery management.
+- Retry processing.
+- CSV reporting.
+- Email provider configuration.
+- Test email functionality.
+
+Official organization identity:
+
+SWAS TASKS
+
+Preferred official email:\
+[sswastasksorg@gmail.com](mailto:sswastasksorg@gmail.com)
+
+Use properly configured Gmail OAuth, SMTP or another verified email provider.
+
+Do not expose email credentials in frontend code.
+
+## 7. DEPARTMENT WORKPLACE SYSTEM
+
+Every department must have its own workplace interface.
+
+Restore these original tabs:
+
+- Department Operations.
+- Department Email.
+- Google Drive.
+- Department Invitations.
+- Assigned Tasks & Reviews.
+- Department Notices.
+- Internal Communication.
+- Activity History.
+- My Profile & Settings.
+- Help & Support.
+
+Implement real-time department communication, notifications, invitation monitoring and assigned work queues.
+
+Department staff must only access their assigned department.
+
+Super Admin retains global authority.
+
+## 8. GOOGLE DRIVE
+
+Restore the existing Google Drive module.
+
+Implement authorized Google OAuth, connection status, file browsing, file metadata, upload and download functionality where supported.
+
+Apply access controls to connected files.
+
+Do not display fabricated connected-account status.
+
+## 9. SYSTEM HEALTH
+
+Create a complete operational monitoring centre.
+
+Monitor:
+
+- Express backend.
+- REST API.
+- Firebase Authentication.
+- Firestore.
+- Firebase Storage.
+- Email delivery provider.
+- Payment provider.
+- Webhook delivery.
+- API latency.
+- Application errors.
+- Failed requests.
+- Scheduled jobs.
+
+Display healthy, degraded, disconnected and failed states.
+
+Provide useful diagnostics and error details for authorized administrators.
+
+## 10. SUPPORT & ANNOUNCEMENTS
+
+Implement:
+
+- Support ticket management.
+- Ticket assignment.
+- Ticket priority.
+- Ticket status.
+- Staff responses.
+- Internal notes.
+- Complaint escalation.
+- Platform announcements.
+- Department announcements.
+- Notification delivery.
+- Announcement history.
+
+## 11. GLOBAL SEARCH
+
+Restore the global search modal.
+
+Support:
+
+- Search users.
+- Search workers.
+- Search clients.
+- Search tasks.
+- Search bids.
+- Search assignments.
+- Search transactions.
+- Search withdrawals.
+- Search staff.
+- Search departments.
+- Search administrative records.
+
+Support Ctrl + K and Cmd + K.
+
+Enforce permissions on every result.
+
+## 12. SHARED AUTHENTICATION AND DATABASE
+
+The Central Control Centre and public SWAS TASKS website must use the same authoritative Firebase project.
+
+The existing project architecture must be preserved and verified.
+
+Use:
+
+- Firebase Authentication.
+- Cloud Firestore.
+- Firebase Storage.
+- Firebase Admin SDK.
+- Server-side authorization.
+- Real-time database listeners.
+
+Maintain separate user types:
+
+- SUPER_ADMIN.
+- Department Staff.
+- Worker.
+- Client.
+
+Do not allow public users to register as administrators.
+
+Do not allow browser-supplied roles to determine access.
+
+Verify Firebase ID tokens on the backend.
+
+Check email verification and account status.
+
+Use backend-controlled role and department assignments.
+
+## 13. PUBLIC WEBSITE INTEGRATION
+
+Connect the Control Centre to:
+
+[https://swas-tasks-org.vercel.app/](https://swas-tasks-org.vercel.app/)
+
+Implement the documented integration endpoints:
+
+GET /api/v1/platform/status
+
+GET /api/v1/config/public
+
+GET /api/v1/openapi.json
+
+GET /api/docs
+
+Allow the public website to receive authorized settings such as:
+
+- Platform name.
+- Tagline.
+- Primary colour.
+- Accent colour.
+- Logo URL.
+- Maintenance status.
+- Worker registration status.
+- Client registration status.
+- Platform fee.
+- Minimum withdrawal.
+- Terms text.
+- Privacy text.
+
+Implement scoped API keys and approved CORS origins.
+
+Keep secrets on the server.
+
+Ensure changes made in the Control Centre are reflected on the public website through verified integration.
+
+## 14. SECURITY AND PERMISSIONS
+
+Preserve and strengthen the existing security specification.
+
+Implement:
+
+- Role-based access control.
+- Department-based access.
+- Granular permissions.
+- Secure sessions.
+- Rate limiting.
+- Input validation.
+- API authentication.
+- Immutable audit logs.
+- Secure invitation tokens.
+- Payment idempotency.
+- Private PII access.
+- Secure file uploads.
+- Server-side financial operations.
+
+Test the existing twelve adversarial security cases documented in security_spec.md.
+
+In particular:
+
+- Prevent unauthorized administrator creation.
+- Prevent role escalation.
+- Prevent unverified staff access.
+- Prevent arbitrary wallet modifications.
+- Prevent audit log tampering.
+- Prevent unauthorized withdrawal approvals.
+- Prevent API key disclosure.
+- Prevent unauthorized access to private messages.
+
+## 15. USER INTERFACE AND ORIGINAL DESIGN
+
+Preserve the existing Central Control Centre design and visual identity.
+
+The existing repository defines:
+
+- Dark navy vertical sidebar.
+- Royal-blue active navigation.
+- Administrative workspace layout.
+- Department-specific workplaces.
+- White operational content panels.
+- Premium typography.
+- Responsive interface.
+
+Preserve the existing SWAS emblem and login backdrop assets.
+
+Do not replace the original interface with a generic template.
+
+Improve:
+
+- Navigation clarity.
+- Mobile responsiveness.
+- Loading states.
+- Search experience.
+- Empty states.
+- Error handling.
+- Accessibility.
+- Table usability.
+- Form validation.
+- Notifications.
+
+Maintain consistent design across all departments.
+
+## 16. EXISTING BACKEND REPAIR
+
+Investigate and repair all broken backend routes.
+
+Pay particular attention to the earlier reported problems:
+
+/api/admin/staff
+
+/api/admin/users/:uid/status
+
+/api/admin/platform-settings
+
+/api/cron/process-timers
+
+Verify the actual existing route structure before making changes.
+
+The current project documents its main API under /api/v1/.
+
+Do not create duplicate or incompatible API endpoints.
+
+Every API endpoint must return valid JSON with appropriate HTTP status codes.
+
+Resolve:
+
+- Firebase Admin SDK initialization.
+- IAM permissions.
+- Missing credentials.
+- Firestore access failures.
+- CORS errors.
+- Incorrect Firebase configuration.
+- Authentication failures.
+- Unexpected HTML responses.
+- Missing environment variables.
+- Scheduled job failures.
+
+## 17. DEPLOYMENT AND TESTING
+
+The target hosting platform is Vercel.
+
+Inspect the existing Vercel configuration and determine whether the Express backend requires adaptation to Vercel Functions or another supported deployment architecture.
+
+Do not assume that a traditional Express process listening on port 3000 will automatically work as a Vercel serverless deployment.
+
+Preserve the current deployment until the replacement passes testing.
+
+Test every major department.
+
+Test:
+
+- Super Admin login.
+- Staff invitation.
+- Staff registration.
+- Staff approval.
+- Department access.
+- User verification.
+- Client verification.
+- Task moderation.
+- Bid management.
+- Assignment review.
+- Dispute handling.
+- Wallet records.
+- Withdrawal approval.
+- Email delivery.
+- API key creation.
+- Connected website integration.
+- Google Drive authorization.
+- Activity logs.
+- Platform settings.
+- Public website integration.
+
+Use genuine test accounts and clearly identified test transactions.
+
+Never create fake platform users, balances or payments.
+
+## 18. EXECUTION REQUIREMENTS
+
+Work directly on my existing GitHub repository.
+
+First produce a complete technical audit.
+
+Then create a prioritized implementation plan.
+
+Then execute the repairs and feature completion.
+
+Preserve all existing working code and data.
+
+Do not delete or overwrite existing Firestore collections.
+
+Use version-controlled changes and create a backup or rollback point before major modifications.
+
+Run the build and type checks.
+
+Run security tests.
+
+Deploy only when the build and configuration are verified.
+
+If something requires my permission or credentials, explain exactly what is missing.
+
+Do not claim something works unless you have actually tested it.
+
+## 19. FINAL ACCEPTANCE REQUIREMENTS
+
+The project is complete only when:
+
+1. All original navigation sections exist.
+2. All eight departments are operational.
+3. Staff invitations and verification work.
+4. Department permissions are enforced.
+5. Email Centre functions.
+6. Google Drive integration is properly authorized.
+7. Finance workflows are secure.
+8. API Management works.
+9. Audit logs are protected.
+10. Platform Settings control actual configuration.
+11. System Health displays real service status.
+12. Public SWAS TASKS integration works.
+13. Firebase authentication and database operations work.
+14. All major APIs return valid JSON.
+15. Mobile and desktop layouts work.
+16. The production deployment passes testing.
+
+At the end, provide a detailed report identifying completed work, failed tests, missing credentials, remaining issues and the verified deployment URL.
+
+START BY INSPECTING THE EXISTING REPOSITORY. DO NOT START A NEW PROJECT.
+
+## **4. Important deployment finding**
+
+**GitHub repository**
+
+Located
+
+SWAS-TASKS-Central-Control-Centre
+
+[Open your repository](https://github.com/brianwaithakamuiru-create/SWAS-TASKS-Central-Control-Centre?utm_source=chatgpt.com)
+
+**Vercel Control Centre deployment**
+
+Not verified
+
+The connected Vercel account currently exposes the public `swas-tasks-org` project, not a separately identified Control Centre project.
+
+[Open Vercel dashboard](https://vercel.com/dashboard?utm_source=chatgpt.com)
+
+## **5. One thing I need from you**
+
+**Send me the actual Vercel URL of your SWAS TASKS Central Control Centre.**
+
+I want to compare its live appearance with the GitHub source so that the next prompt can preserve your exact existing screens, navigation, layouts and design instead of merely reconstructing them from the code.
