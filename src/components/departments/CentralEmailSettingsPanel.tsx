@@ -67,10 +67,10 @@ export function CentralEmailSettingsPanel({
   const [senderDisplayName, setSenderDisplayName] = useState(OFFICIAL_SENDER_DISPLAY_NAME);
   const [replyToEmail, setReplyToEmail] = useState(OFFICIAL_REPLY_TO_EMAIL);
   const [signatureHtml, setSignatureHtml] = useState(
-    '<p>Regards,<br/><strong>SWAS TASKS Organization</strong><br/>swastaskorg@gmail.com</p>'
+    '<p>Regards,<br/><strong>SWAS TASKS Organization</strong><br/>sswastasksorg@gmail.com</p>'
   );
   const [footerText, setFooterText] = useState(
-    'Sent via SWAS TASKS Central Control Centre · Official Support: swastaskorg@gmail.com'
+    'Sent via SWAS TASKS Central Control Centre · Official Support: sswastasksorg@gmail.com'
   );
   const [hourlyLimit, setHourlyLimit] = useState(120);
   const [dailyLimit, setDailyLimit] = useState(1000);
@@ -105,7 +105,7 @@ export function CentralEmailSettingsPanel({
     'SWAS TASKS – Official Email Configuration Verification Test'
   );
   const [testMessage, setTestMessage] = useState(
-    'Verifying official SWAS TASKS email delivery from swastaskorg@gmail.com.'
+    'Verifying official SWAS TASKS email delivery from sswastasksorg@gmail.com.'
   );
   const [sendingTest, setSendingTest] = useState(false);
   const [confirmTestOpen, setConfirmTestOpen] = useState(false);
@@ -142,19 +142,22 @@ export function CentralEmailSettingsPanel({
       setSenderDisplayName(cfg.senderName);
     }
 
+    const normalizeLegacyEmail = (val: string) =>
+      val.replace(/swastaskorg@gmail\.com/gi, OFFICIAL_PLATFORM_EMAIL);
+
     if (typeof emailSettingsDoc.replyToEmail === 'string' && emailSettingsDoc.replyToEmail) {
-      setReplyToEmail(emailSettingsDoc.replyToEmail);
+      setReplyToEmail(normalizeLegacyEmail(emailSettingsDoc.replyToEmail));
     } else if (typeof cfg.replyToEmail === 'string' && cfg.replyToEmail) {
-      setReplyToEmail(cfg.replyToEmail);
+      setReplyToEmail(normalizeLegacyEmail(cfg.replyToEmail));
     } else if (typeof cfg.senderEmail === 'string' && cfg.senderEmail) {
-      setReplyToEmail(cfg.senderEmail);
+      setReplyToEmail(normalizeLegacyEmail(cfg.senderEmail));
     }
 
     if (typeof cfg.signatureHtml === 'string' && cfg.signatureHtml) {
-      setSignatureHtml(cfg.signatureHtml);
+      setSignatureHtml(normalizeLegacyEmail(cfg.signatureHtml));
     }
     if (typeof cfg.footerText === 'string' && cfg.footerText) {
-      setFooterText(cfg.footerText);
+      setFooterText(normalizeLegacyEmail(cfg.footerText));
     }
     if (typeof cfg.hourlyLimit === 'number' && cfg.hourlyLimit > 0) {
       setHourlyLimit(cfg.hourlyLimit);
@@ -176,8 +179,8 @@ export function CentralEmailSettingsPanel({
           const override = savedTpl[def.id];
           if (override) {
             next[def.id] = {
-              subject: override.subject || def.defaultSubject,
-              body: override.body || def.defaultBody,
+              subject: normalizeLegacyEmail(override.subject || def.defaultSubject),
+              body: normalizeLegacyEmail(override.body || def.defaultBody),
             };
           }
         }
@@ -203,7 +206,7 @@ export function CentralEmailSettingsPanel({
 
   useEffect(() => {
     void fetchEmailStatus();
-  }, [fetchEmailStatus]);
+  }, [fetchEmailStatus, gmailConn.connected]);
 
   useEffect(() => {
     setSelectedTemplateId(

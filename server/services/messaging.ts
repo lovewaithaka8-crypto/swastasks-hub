@@ -231,7 +231,7 @@ function formatSmtpError(err: unknown): string {
   };
   const baseMsg = e.message || e.response || 'SMTP email delivery failed.';
   if (e.responseCode === 535 || baseMsg.includes('535-5.7.8') || baseMsg.includes('Username and Password not accepted')) {
-    return 'Gmail SMTP authentication failed (535): use a 16-character Google App Password for swastaskorg@gmail.com (not a standard account password), or connect swastaskorg@gmail.com via Gmail OAuth in Email Settings.';
+    return 'Gmail SMTP authentication failed (535): use a 16-character Google App Password for sswastasksorg@gmail.com (not a standard account password), or connect sswastasksorg@gmail.com via Gmail OAuth in Email Settings.';
   }
   if (e.code === 'EAUTH') {
     return `SMTP authentication rejected credentials (${baseMsg}).`;
@@ -244,7 +244,7 @@ function formatSmtpError(err: unknown): string {
 
 export async function inspectGmailOAuthToken(accessToken?: string): Promise<GmailAuthCheckResult> {
   const status = getMessagingStatus();
-  const officialEmail = normalizeEmailAddress(serverConfig.officialPlatformEmail || 'swastaskorg@gmail.com');
+  const officialEmail = normalizeEmailAddress(serverConfig.officialPlatformEmail || 'sswastasksorg@gmail.com');
   const checkedAt = new Date().toISOString();
 
   if (!accessToken || !accessToken.trim()) {
@@ -259,7 +259,7 @@ export async function inspectGmailOAuthToken(accessToken?: string): Promise<Gmai
       smtpProvider: status.emailProvider,
       error: status.emailConfigured
         ? undefined
-        : 'No active browser Gmail OAuth token. Click Connect Gmail Account (swastaskorg@gmail.com) to authorize sending.',
+        : 'No active browser Gmail OAuth token. Click Connect Gmail Account (sswastasksorg@gmail.com) to authorize sending.',
       checkedAt,
     };
   }
@@ -576,12 +576,15 @@ export async function loadEmailConfigSettings(idToken?: string): Promise<{
   notificationRules: Record<string, boolean>;
   templates: Record<string, { subject?: string; body?: string }>;
 }> {
+  const normalizeLegacyEmailRefs = (val: string) =>
+    val.replace(/swastaskorg@gmail\.com/gi, 'sswastasksorg@gmail.com');
+
   const defaults = {
     senderDisplayName: serverConfig.emailSenderName || 'SWAS TASKS Organization',
-    officialEmail: serverConfig.officialPlatformEmail || 'swastaskorg@gmail.com',
-    replyToEmail: serverConfig.emailReplyTo || 'swastaskorg@gmail.com',
+    officialEmail: normalizeLegacyEmailRefs(serverConfig.officialPlatformEmail || 'sswastasksorg@gmail.com'),
+    replyToEmail: normalizeLegacyEmailRefs(serverConfig.emailReplyTo || 'sswastasksorg@gmail.com'),
     signatureHtml:
-      '<p>Regards,<br /><strong>SWAS TASKS Organization</strong><br />swastaskorg@gmail.com</p>',
+      '<p>Regards,<br /><strong>SWAS TASKS Organization</strong><br />sswastasksorg@gmail.com</p>',
     footerText: 'SWAS TASKS Central Control Centre · Private Platform Administration',
     logoUrl: '',
     hourlyLimit: 500,
@@ -611,7 +614,7 @@ export async function loadEmailConfigSettings(idToken?: string): Promise<{
         : typeof cfg.senderName === 'string' && cfg.senderName.trim()
         ? cfg.senderName.trim()
         : defaults.senderDisplayName;
-    const replyTo =
+    const rawReplyTo =
       typeof doc.replyToEmail === 'string' && doc.replyToEmail.trim()
         ? doc.replyToEmail.trim().toLowerCase()
         : typeof cfg.replyToEmail === 'string' && cfg.replyToEmail.trim()
@@ -619,14 +622,24 @@ export async function loadEmailConfigSettings(idToken?: string): Promise<{
         : typeof cfg.senderEmail === 'string' && cfg.senderEmail.trim()
         ? cfg.senderEmail.trim().toLowerCase()
         : defaults.replyToEmail;
+    const replyTo = normalizeLegacyEmailRefs(rawReplyTo);
     const notificationRules =
       cfg.notificationRules && typeof cfg.notificationRules === 'object'
         ? (cfg.notificationRules as Record<string, boolean>)
         : {};
-    const templates =
+    const rawTemplates =
       cfg.templates && typeof cfg.templates === 'object'
         ? (cfg.templates as Record<string, { subject?: string; body?: string }>)
         : {};
+    const templates: Record<string, { subject?: string; body?: string }> = {};
+    for (const [key, tpl] of Object.entries(rawTemplates)) {
+      if (tpl && typeof tpl === 'object') {
+        templates[key] = {
+          subject: typeof tpl.subject === 'string' ? normalizeLegacyEmailRefs(tpl.subject) : tpl.subject,
+          body: typeof tpl.body === 'string' ? normalizeLegacyEmailRefs(tpl.body) : tpl.body,
+        };
+      }
+    }
 
     return {
       senderDisplayName: displayName,
@@ -634,11 +647,11 @@ export async function loadEmailConfigSettings(idToken?: string): Promise<{
       replyToEmail: replyTo || defaults.officialEmail,
       signatureHtml:
         typeof cfg.signatureHtml === 'string' && cfg.signatureHtml.trim()
-          ? cfg.signatureHtml
+          ? normalizeLegacyEmailRefs(cfg.signatureHtml)
           : defaults.signatureHtml,
       footerText:
         typeof cfg.footerText === 'string' && cfg.footerText.trim()
-          ? cfg.footerText.trim()
+          ? normalizeLegacyEmailRefs(cfg.footerText.trim())
           : defaults.footerText,
       logoUrl:
         typeof cfg.logoUrl === 'string' && cfg.logoUrl.trim()
@@ -809,7 +822,7 @@ export async function sendPlatformEmail(params: {
   const cfg = await loadEmailConfigSettings(params.idToken);
 
   const safeSenderName = sanitizeHeaderValue(cfg.senderDisplayName || 'SWAS TASKS Organization');
-  const officialEmail = normalizeEmailAddress(cfg.officialEmail || 'swastaskorg@gmail.com');
+  const officialEmail = normalizeEmailAddress(cfg.officialEmail || 'sswastasksorg@gmail.com');
   const replyToEmail = normalizeEmailAddress(cfg.replyToEmail || officialEmail);
 
   const hasGmailOAuth = Boolean(params.gmailAccessToken && params.gmailAccessToken.trim());
@@ -961,7 +974,7 @@ export async function sendPlatformEmail(params: {
     if (!tokenCheck.authorized || !tokenCheck.hasGmailSendScope || !tokenCheck.matchesOfficialEmail) {
       const errMsg =
         tokenCheck.error ||
-        `Gmail OAuth authorization is invalid for ${officialEmail}. Reconnect swastaskorg@gmail.com in Email Settings.`;
+        `Gmail OAuth authorization is invalid for ${officialEmail}. Reconnect sswastasksorg@gmail.com in Email Settings.`;
       delivery = {
         sent: false,
         status: 'failed',
@@ -1063,7 +1076,7 @@ export async function sendPlatformEmail(params: {
     }
   } else if (!status.emailConfigured) {
     const errMsg =
-      'EMAIL SERVICE NOT CONFIGURED: Connect swastaskorg@gmail.com via Google OAuth in Email Centre → Settings, or configure server-side GMAIL_SMTP_USER & GMAIL_APP_PASSWORD / SMTP / RESEND_API_KEY.';
+      'EMAIL SERVICE NOT CONFIGURED: Connect sswastasksorg@gmail.com via Google OAuth in Email Centre → Settings, or configure server-side GMAIL_SMTP_USER & GMAIL_APP_PASSWORD / SMTP / RESEND_API_KEY.';
     delivery = {
       sent: false,
       status: 'not_configured',
@@ -1080,7 +1093,7 @@ export async function sendPlatformEmail(params: {
           ? nodemailer.createTransport({
               service: 'gmail',
               auth: {
-                user: serverConfig.gmailSmtpUser,
+                user: serverConfig.gmailSmtpUser || officialEmail,
                 pass: serverConfig.gmailAppPassword,
               },
             })
@@ -1328,7 +1341,7 @@ export async function schedulePlatformEmail(params: {
   const cfg = await loadEmailConfigSettings(params.idToken);
   const status = getMessagingStatus();
   const safeSenderName = sanitizeHeaderValue(cfg.senderDisplayName || 'SWAS TASKS Organization');
-  const officialEmail = sanitizeHeaderValue(cfg.officialEmail || 'swastaskorg@gmail.com');
+  const officialEmail = sanitizeHeaderValue(cfg.officialEmail || 'sswastasksorg@gmail.com');
   const replyToEmail = sanitizeHeaderValue(cfg.replyToEmail || officialEmail);
   const formattedFrom = `${safeSenderName} <${officialEmail}>`;
   const emailLogId = `eml_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -1567,7 +1580,7 @@ export async function runBulkCampaign(params: {
         last_name: recipient.name.split(' ').slice(1).join(' '),
         email: recipient.email,
         department: params.department,
-        support_email: 'swastaskorg@gmail.com',
+        support_email: 'sswastasksorg@gmail.com',
         current_date: new Date().toLocaleDateString('en-US', { dateStyle: 'medium' }),
         ...(recipient.vars || {}),
       };
@@ -1603,7 +1616,7 @@ export async function runBulkCampaign(params: {
       last_name: recipient.name.split(' ').slice(1).join(' '),
       email: recipient.email,
       department: params.department,
-      support_email: 'swastaskorg@gmail.com',
+      support_email: 'sswastasksorg@gmail.com',
       current_date: new Date().toLocaleDateString('en-US', { dateStyle: 'medium' }),
       ...(recipient.vars || {}),
     };
@@ -1769,6 +1782,7 @@ export async function triggerAutomaticWorkflowEmail(params: {
 export async function sendInvitationEmail(params: {
   toEmail: string;
   fullName?: string;
+  invitationType?: string;
   departmentLabel: string;
   departmentRole: string;
   inviteUrl: string;
@@ -1780,7 +1794,10 @@ export async function sendInvitationEmail(params: {
   idToken?: string;
   gmailAccessToken?: string;
 }): Promise<DeliveryResult> {
-  const displayName = (params.fullName || 'Team Member').trim();
+  const isClientInvite = params.invitationType === 'client_account';
+  const displayName = (
+    params.fullName || (isClientInvite ? 'Valued Client' : 'Team Member')
+  ).trim();
   const safeName = escapeHtml(displayName);
   const safeDept = escapeHtml(params.departmentLabel);
   const safeRole = escapeHtml(params.departmentRole);
@@ -1793,19 +1810,41 @@ export async function sendInvitationEmail(params: {
       ).replace(/\n/g, '<br />')}</div>`
     : '';
 
-  const bodyText = `Hello ${displayName},\n\nYou have been invited by ${
-    params.inviterName || 'SWAS TASKS Administration'
-  } to register for the ${params.departmentLabel} workplace as ${
-    params.departmentRole
-  }.\n\n${
-    params.shareMessage?.trim() ? `${params.shareMessage.trim()}\n\n` : ''
-  }Open your secure registration link: ${
-    params.inviteUrl
-  }\n\nNote: After completing registration and email verification, your account will await Super Administrator approval before workplace access is activated. Link expires on ${new Date(
-    params.expiresAt
-  ).toUTCString()}.`;
+  const bodyText = isClientInvite
+    ? `Hello ${displayName},\n\nYou have been invited by ${
+        params.inviterName || 'SWAS TASKS Client Management'
+      } to register your verified SWAS TASKS Client account.\n\n${
+        params.shareMessage?.trim() ? `${params.shareMessage.trim()}\n\n` : ''
+      }Open your secure registration link: ${
+        params.inviteUrl
+      }\n\nNote: Once you verify your email address and complete registration, your Client Dashboard is activated immediately so you can post tasks and manage deliverables. Link expires on ${new Date(
+        params.expiresAt
+      ).toUTCString()}.`
+    : `Hello ${displayName},\n\nYou have been invited by ${
+        params.inviterName || 'SWAS TASKS Administration'
+      } to register for the ${params.departmentLabel} workplace as ${
+        params.departmentRole
+      }.\n\n${
+        params.shareMessage?.trim() ? `${params.shareMessage.trim()}\n\n` : ''
+      }Open your secure registration link: ${
+        params.inviteUrl
+      }\n\nNote: After completing registration and email verification, your account will await Super Administrator approval before workplace access is activated. Link expires on ${new Date(
+        params.expiresAt
+      ).toUTCString()}.`;
 
-  const bodyHtml = `
+  const bodyHtml = isClientInvite
+    ? `
+    <p style="margin:0 0 12px;">You have been invited by <strong>${safeInviter}</strong> to create your verified <strong>SWAS TASKS Client Account</strong>.</p>
+    ${customNoteHtml}
+    <p style="margin:0 0 12px;">${
+      params.emailRestricted !== false
+        ? `This private client invitation link is bound to <strong>${safeEmail}</strong> and `
+        : 'This private client invitation link '
+    }expires on <strong>${safeExpiry}</strong>.</p>
+    <p style="margin:0 0 12px;font-size:13px;color:#172B46;">Once your email address is verified and registration is completed, your <strong>Client Workspace</strong> becomes active immediately.</p>
+    <p style="margin:0;font-size:12px;color:#75869D;">If you did not expect this invitation, please ignore this email or report it to sswastasksorg@gmail.com.</p>
+  `
+    : `
     <p style="margin:0 0 12px;">You have been invited by <strong>${safeInviter}</strong> to register for the <strong>${safeDept}</strong> workplace as <strong>${safeRole}</strong>.</p>
     ${customNoteHtml}
     <p style="margin:0 0 12px;">${
@@ -1814,24 +1853,26 @@ export async function sendInvitationEmail(params: {
         : 'This private invitation link '
     }expires on <strong>${safeExpiry}</strong>.</p>
     <p style="margin:0 0 12px;font-size:13px;color:#172B46;">After completing registration, your staff account will enter <strong>Pending Verification</strong> until approved by the Super Administrator.</p>
-    <p style="margin:0;font-size:12px;color:#75869D;">If you did not expect this invitation, please ignore this email or report it to swastaskorg@gmail.com.</p>
+    <p style="margin:0;font-size:12px;color:#75869D;">If you did not expect this invitation, please ignore this email or report it to sswastasksorg@gmail.com.</p>
   `;
 
   const { delivery } = await sendPlatformEmail({
     toEmail: params.toEmail,
     recipientName: displayName,
-    recipientType: 'admin',
-    subject: `SWAS TASKS Control Centre Invitation – ${params.departmentLabel}`,
-    title: 'Department Workplace Invitation',
+    recipientType: isClientInvite ? 'client' : 'admin',
+    subject: isClientInvite
+      ? 'SWAS TASKS Client Invitation – Create Your Client Workspace'
+      : `SWAS TASKS Control Centre Invitation – ${params.departmentLabel}`,
+    title: isClientInvite ? 'Client Account Invitation' : 'Department Workplace Invitation',
     greeting: `Hello ${safeName},`,
     bodyText,
     bodyHtml,
-    ctaLabel: 'Complete Staff Registration',
+    ctaLabel: isClientInvite ? 'Complete Client Registration' : 'Complete Staff Registration',
     ctaUrl: params.inviteUrl,
-    scope: 'control_centre',
-    department: 'user_management',
+    scope: isClientInvite ? 'public_website' : 'control_centre',
+    department: isClientInvite ? 'client_management' : 'user_management',
     kind: 'automatic',
-    eventType: 'staff_invitation',
+    eventType: isClientInvite ? 'client_invitation' : 'staff_invitation',
     triggeredByUid: params.triggeredByUid,
     idToken: params.idToken,
     gmailAccessToken: params.gmailAccessToken,
@@ -1909,11 +1950,11 @@ export async function sendStaffVerificationEmail(params: {
     title = 'Staff Account Verification Declined';
     bodyText = `Hello ${params.staffName},\n\nYour staff account registration for ${params.departmentLabel} (${params.departmentRole}) was not approved by the Super Administrator.\n\nReason: ${
       params.rejectionReason || 'Verification criteria were not met.'
-    }\n\nIf you believe this is an error, contact swastaskorg@gmail.com.`;
+    }\n\nIf you believe this is an error, contact sswastasksorg@gmail.com.`;
     bodyHtml = `
       <p style="margin:0 0 12px;">Your staff account registration for <strong>${safeDept}</strong> (${safeRole}) was declined during Super Administrator verification.</p>
       <p style="margin:0 0 12px;"><strong>Reason:</strong> ${safeReason}</p>
-      <p style="margin:0;font-size:12px;color:#75869D;">For inquiries, contact swastaskorg@gmail.com.</p>
+      <p style="margin:0;font-size:12px;color:#75869D;">For inquiries, contact sswastasksorg@gmail.com.</p>
     `;
   }
 
@@ -1992,7 +2033,7 @@ export async function checkEmailDomainAuthentication(
 
   const isGmail = domain === 'gmail.com' || domain === 'googlemail.com';
   return {
-    officialEmail: officialEmail || 'swastaskorg@gmail.com',
+    officialEmail: officialEmail || 'sswastasksorg@gmail.com',
     domain,
     providerConnected: status.emailConfigured,
     providerType: status.emailProviderType,

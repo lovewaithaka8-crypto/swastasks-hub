@@ -110,7 +110,21 @@ const VALID_PERMISSIONS = [
 const SHORT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
 const SHORT_CODE_REGEX = /^[A-Za-z0-9_-]{6,32}$/;
 
-const VALID_INVITATION_TYPES = ['staff_account', 'department_member', 'department_admin'] as const;
+const VALID_INVITATION_TYPES = [
+  'staff_account',
+  'department_member',
+  'department_admin',
+  'client_account',
+] as const;
+
+function normalizeInvitationEmailStatus(
+  status: string
+): 'sent' | 'not_configured' | 'failed' | 'not_sent' {
+  if (status === 'sent' || status === 'not_configured' || status === 'not_sent') {
+    return status;
+  }
+  return 'failed';
+}
 
 interface SignedInvitationPayload {
   invitationId: string;
@@ -595,13 +609,11 @@ v1Router.post('/invitations/send-sms-otp', authAttemptRateLimiter, async (req, r
 v1Router.post('/invitations/verify-sms-otp', authAttemptRateLimiter, async (req, res: Response) => {
   const codeOrToken =
     (typeof req.body?.code === 'string' && req.body.code.trim()) ||
-    (typeof req.body?.otp === 'string' && typeof req.body?.token === 'string' ? req.body.token.trim() : '') ||
-    (typeof req.body?.token === 'string' ? req.body.token.trim() : '') ||
+    (typeof req.body?.token === 'string' && req.body.token.trim()) ||
     '';
   const otp =
     (typeof req.body?.otp === 'string' && req.body.otp.trim()) ||
     (typeof req.body?.smsCode === 'string' && req.body.smsCode.trim()) ||
-    (typeof req.body?.token === 'string' && typeof req.body?.code === 'string' ? req.body.code.trim() : '') ||
     '';
 
   const resolved = await resolvePublicInvitation(codeOrToken);
@@ -636,6 +648,8 @@ const acceptInviteSchema = z.object({
   token: z.string().min(6).max(2048).optional(),
   fullName: z.string().min(2).max(140),
   phone: z.string().max(32).optional().default(''),
+  companyName: z.string().max(160).optional().default(''),
+  accountTier: z.enum(['individual', 'business', 'enterprise']).optional().default('individual'),
 });
 
 v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Response) => {
@@ -676,7 +690,7 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
 
     if (decoded.email_verified !== true) {
       res.status(403).json({
-        error: 'Email verification is required before completing staff registration.',
+        error: 'Email verification is required before completing invitation registration.',
       });
       return;
     }
@@ -764,6 +778,200 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
       : ['view'];
     const invitationType = String(inviteDoc.invitationType || 'staff_account');
     const now = new Date().toISOString();
+    const trimmedName = parsed.data.fullName.trim();
+    const resolvedPhone = parsed.data.phone.trim() || String(inviteDoc.phone || '');
+
+    if (invitationType === 'client_account') {
+      const [existingUserDoc, existingClientDoc] = await Promise.all([
+        firestoreGetDoc('users', decoded.uid, idToken).catch(() => null),
+        firestoreGetDoc('clients', decoded.uid, idToken).catch(() => null),
+      ]);
+      if (existingUserDoc || existingClientDoc) {
+        res.status(409).json({
+          error: 'An active client or marketplace account already exists for this email login.',
+        });
+        return;
+      }
+
+      const nameParts = trimmedName.split(/\s+/).filter(Boolean);
+      const firstName = nameParts[0] || trimmedName;
+      const lastName = nameParts.slice(1).join(' ') || 'Client';
+      const companyName = parsed.data.companyName.trim();
+      const accountTier =
+        parsed.data.accountTier || (companyName ? 'business' : 'individual');
+
+      const savedUser = await firestoreSetDoc(
+        'users',
+        decoded.uid,
+        {
+          uid: decoded.uid,
+          email: authedEmail,
+          firstName,
+          lastName,
+          fullName: trimmedName,
+          phone: resolvedPhone,
+          country: 'Kenya',
+          region: 'Nairobi',
+          town: 'Nairobi',
+          businessName: companyName,
+          accountType: 'client',
+          role: 'client',
+          status: 'active',
+          verificationStatus: 'verified',
+          rating: 0,
+          completedTasks: 0,
+          reportCount: 0,
+          lastLoginAt: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+        idToken
+      );
+
+      const savedClient = await firestoreSetDoc(
+        'clients',
+        decoded.uid,
+        {
+          clientId: decoded.uid,
+          ownerUid: decoded.uid,
+          name: trimmedName,
+          companyName: companyName || trimmedName,
+          email: authedEmail,
+          phone: resolvedPhone,
+          accountTier,
+          status: 'active',
+          verificationStatus: 'verified',
+          totalProjects: 0,
+          openComplaints: 0,
+          createdAt: now,
+          updatedAt: now,
+        },
+        idToken
+      );
+
+      await firestoreSetDoc(
+        'wallets',
+        decoded.uid,
+        {
+          walletId: decoded.uid,
+          ownerUid: decoded.uid,
+          ownerName: trimmedName,
+          currency: 'KES',
+          availableBalanceKes: 0,
+          pendingEscrowKes: 0,
+          totalEarnedKes: 0,
+          updatedAt: now,
+        },
+        idToken
+      );
+
+      const nextInviteStatus = singleUse ? 'accepted' : 'opened';
+      const nextAcceptedCount = Number(inviteDoc.acceptedCount || 0) + 1;
+      await firestorePatchFields(
+        'staff_invitations',
+        invMeta.invitationId,
+        {
+          status: nextInviteStatus,
+          acceptedByUid: decoded.uid,
+          acceptedByEmail: authedEmail,
+          acceptedAt: now,
+          acceptedCount: nextAcceptedCount,
+          updatedAt: now,
+        },
+        idToken
+      );
+
+      if (invMeta.codeHash) {
+        await firestorePatchFields(
+          'invitation_links',
+          invMeta.codeHash,
+          {
+            status: nextInviteStatus,
+            updatedAt: now,
+          },
+          idToken
+        ).catch(() => undefined);
+      }
+
+      if (singleUse) {
+        invalidatedInvitationIds.add(invMeta.invitationId);
+      }
+      pendingSmsOtps.delete(invMeta.invitationId);
+
+      const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await firestoreSetDoc(
+        'notifications',
+        notifId,
+        {
+          notificationId: notifId,
+          department: 'client_management',
+          type: 'client_registration',
+          title: 'Invited Client Registered',
+          message: `${trimmedName} (${authedEmail}) activated their Client account via official Client Management invitation.`,
+          read: false,
+          createdAt: now,
+        },
+        idToken
+      ).catch(() => undefined);
+
+      const evtId = `evt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await firestoreSetDoc(
+        'activity_logs',
+        evtId,
+        {
+          eventId: evtId,
+          category: 'client',
+          actorId: decoded.uid,
+          actorEmail: authedEmail,
+          actorRole: 'client',
+          department: 'client_management',
+          action: 'CLIENT_INVITATION_ACCEPTED',
+          affectedRecord: `clients/${decoded.uid}`,
+          result: 'success',
+          metadata: {
+            invitationId: invMeta.invitationId,
+            invitationType: 'client_account',
+            accountTier,
+            phoneVerified,
+          },
+          createdAt: now,
+        },
+        idToken
+      ).catch(() => undefined);
+
+      void sendPlatformEmail({
+        toEmail: authedEmail,
+        recipientName: trimmedName,
+        recipientUid: decoded.uid,
+        recipientType: 'client',
+        scope: 'public_website',
+        department: 'client_management',
+        kind: 'automatic',
+        eventType: 'welcome_user',
+        subject: `Welcome to SWAS TASKS, ${firstName}`,
+        title: 'Your Client Account Is Active',
+        greeting: `Hello ${trimmedName},`,
+        bodyText:
+          'Your invited SWAS TASKS Client account has been verified and activated. You can now post tasks, review worker bids, and manage project deliverables.',
+        triggeredByUid: decoded.uid,
+        persistLog: false,
+      }).catch(() => undefined);
+
+      res.status(201).json({
+        registered: true,
+        pendingVerification: false,
+        accountType: 'client',
+        role: 'client',
+        status: 'active',
+        redirectTo: '/client/dashboard',
+        department: 'client_management',
+        departmentLabel: 'Client Management',
+        departmentRole: 'Client Account',
+        profile: savedUser,
+        clientProfile: savedClient,
+      });
+      return;
+    }
 
     const staffAccount = await firestoreSetDoc(
       'admin_users',
@@ -771,8 +979,8 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
       {
         uid: decoded.uid,
         email: authedEmail,
-        displayName: parsed.data.fullName.trim(),
-        phone: parsed.data.phone.trim() || String(inviteDoc.phone || ''),
+        displayName: trimmedName,
+        phone: resolvedPhone,
         emailVerified: true,
         phoneVerified,
         primaryDepartment: serverDepartment,
@@ -832,7 +1040,7 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
       {
         auditId,
         staffUid: decoded.uid,
-        staffName: parsed.data.fullName.trim(),
+        staffName: trimmedName,
         staffEmail: authedEmail,
         invitationId: invMeta.invitationId,
         department: serverDepartment,
@@ -841,7 +1049,7 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
         previousStatus: 'invited',
         newStatus: 'pending_verification',
         decidedByUid: decoded.uid,
-        decidedByName: parsed.data.fullName.trim(),
+        decidedByName: trimmedName,
         decisionReason: 'Completed invitation registration; awaiting Super Admin verification.',
         createdAt: now,
       },
@@ -858,7 +1066,7 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
         department: 'staff_management',
         type: 'staff_verification',
         title: 'New Staff Account Pending Verification',
-        message: `${parsed.data.fullName.trim()} (${authedEmail}) registered for ${deptLabel} (${serverRole}) and awaits Super Admin approval.`,
+        message: `${trimmedName} (${authedEmail}) registered for ${deptLabel} (${serverRole}) and awaits Super Admin approval.`,
         read: false,
         createdAt: now,
       },
@@ -894,7 +1102,7 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
     void sendStaffVerificationEmail({
       stage: 'registered_pending',
       toEmail: authedEmail,
-      staffName: parsed.data.fullName.trim(),
+      staffName: trimmedName,
       staffEmail: authedEmail,
       departmentLabel: deptLabel,
       departmentRole: serverRole,
@@ -906,7 +1114,7 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
       void sendStaffVerificationEmail({
         stage: 'admin_new_registration',
         toEmail: serverConfig.bootstrapSuperAdminEmail,
-        staffName: parsed.data.fullName.trim(),
+        staffName: trimmedName,
         staffEmail: authedEmail,
         departmentLabel: deptLabel,
         departmentRole: serverRole,
@@ -967,12 +1175,25 @@ v1Router.post(
       return;
     }
 
+    const isClientInvite = parsed.data.invitationType === 'client_account';
+    if (isClientInvite && parsed.data.department !== 'client_management') {
+      res.status(400).json({
+        error: 'Client account invitations must belong to the client_management department.',
+      });
+      return;
+    }
+
     if (!canManageInvitationDepartment(req.admin!, parsed.data.department)) {
       res.status(403).json({
         error: `You may only generate invitations for your assigned department (${req.admin!.primaryDepartment}).`,
       });
       return;
     }
+
+    const effectiveDepartmentRole = isClientInvite
+      ? 'Client Account'
+      : parsed.data.departmentRole.trim();
+    const effectivePermissions = isClientInvite ? (['view'] as const) : parsed.data.permissions;
 
     const invitationId = `inv_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const shortCode = generateShortInviteCode(8);
@@ -987,7 +1208,9 @@ v1Router.post(
 
     const shareMessage =
       parsed.data.shareMessage.trim() ||
-      `You're invited to join SWAS TASKS (${departmentLabel} – ${parsed.data.departmentRole.trim()}). Register using your secure link: ${inviteUrl}`;
+      (isClientInvite
+        ? `You're invited to create a verified SWAS TASKS Client account. Register using your secure link: ${inviteUrl}`
+        : `You're invited to join SWAS TASKS (${departmentLabel} – ${effectiveDepartmentRole}). Register using your secure link: ${inviteUrl}`);
 
     let emailResult: { sent: boolean; status: string; detail: string } = {
       sent: false,
@@ -1000,9 +1223,10 @@ v1Router.post(
     if (normalizedEmail && parsed.data.sendEmail) {
       emailResult = await sendInvitationEmail({
         toEmail: normalizedEmail,
-        fullName: parsed.data.fullName.trim() || 'Team Member',
+        fullName: parsed.data.fullName.trim() || (isClientInvite ? 'Valued Client' : 'Team Member'),
+        invitationType: parsed.data.invitationType,
         departmentLabel,
-        departmentRole: parsed.data.departmentRole.trim(),
+        departmentRole: effectiveDepartmentRole,
         inviteUrl,
         expiresAt,
         inviterName: req.admin!.displayName,
@@ -1014,6 +1238,8 @@ v1Router.post(
       });
     }
 
+    const persistedDeliveryStatus = normalizeInvitationEmailStatus(emailResult.status);
+
     try {
       const linkDoc = {
         codeHash,
@@ -1021,7 +1247,7 @@ v1Router.post(
         invitationType: parsed.data.invitationType,
         department: parsed.data.department,
         departmentLabel,
-        departmentRole: parsed.data.departmentRole.trim(),
+        departmentRole: effectiveDepartmentRole,
         inviterName: req.admin!.displayName,
         emailRestricted,
         requiresPhone: parsed.data.requiresPhone,
@@ -1049,15 +1275,15 @@ v1Router.post(
           requiresPhone: parsed.data.requiresPhone,
           singleUse: parsed.data.singleUse,
           department: parsed.data.department,
-          departmentRole: parsed.data.departmentRole.trim(),
-          permissions: parsed.data.permissions,
+          departmentRole: effectiveDepartmentRole,
+          permissions: effectivePermissions,
           shareMessage,
           inviterName: req.admin!.displayName,
           status: 'pending',
           expiresAt,
           openedCount: 0,
           acceptedCount: 0,
-          emailDeliveryStatus: emailResult.status,
+          emailDeliveryStatus: persistedDeliveryStatus,
           createdBy: req.admin!.uid,
           createdAt: now,
           updatedAt: now,
@@ -1068,16 +1294,16 @@ v1Router.post(
       await appendAuditLog(
         req,
         'account_change',
-        'CREATE_STAFF_INVITATION',
+        isClientInvite ? 'CREATE_CLIENT_INVITATION' : 'CREATE_STAFF_INVITATION',
         `staff_invitations/${invitationId}`,
         'success',
         {
           email: normalizedEmail || '(open-shareable)',
           invitationType: parsed.data.invitationType,
           department: parsed.data.department,
-          departmentRole: parsed.data.departmentRole,
+          departmentRole: effectiveDepartmentRole,
           singleUse: parsed.data.singleUse,
-          emailDeliveryStatus: emailResult.status,
+          emailDeliveryStatus: persistedDeliveryStatus,
         }
       );
 
@@ -1148,9 +1374,13 @@ v1Router.post(
       const departmentLabel =
         DEPARTMENT_LABELS[String(existing.department)] || String(existing.department);
 
+      const existingInvType = String(existing.invitationType || 'staff_account');
       const delivery = await sendInvitationEmail({
         toEmail: targetEmail,
-        fullName: String(existing.fullName || 'Team Member'),
+        fullName:
+          String(existing.fullName || '') ||
+          (existingInvType === 'client_account' ? 'Valued Client' : 'Team Member'),
+        invitationType: existingInvType,
         departmentLabel,
         departmentRole: String(existing.departmentRole),
         inviteUrl,
@@ -1167,7 +1397,7 @@ v1Router.post(
         'staff_invitations',
         invitationId,
         {
-          emailDeliveryStatus: delivery.status,
+          emailDeliveryStatus: normalizeInvitationEmailStatus(delivery.status),
           updatedAt: new Date().toISOString(),
         },
         req.admin!.idToken
@@ -1245,10 +1475,14 @@ async function handleRegenerateOrResendInvitation(req: AuthenticatedRequest, res
       detail: 'New short invitation link generated.',
     };
 
+    const existingInvType = String(existing.invitationType || 'staff_account');
     if (targetEmail) {
       emailResult = await sendInvitationEmail({
         toEmail: targetEmail,
-        fullName: String(existing.fullName || 'Team Member'),
+        fullName:
+          String(existing.fullName || '') ||
+          (existingInvType === 'client_account' ? 'Valued Client' : 'Team Member'),
+        invitationType: existingInvType,
         departmentLabel,
         departmentRole: String(existing.departmentRole),
         inviteUrl,
@@ -1262,13 +1496,15 @@ async function handleRegenerateOrResendInvitation(req: AuthenticatedRequest, res
       });
     }
 
+    const persistedDeliveryStatus = normalizeInvitationEmailStatus(emailResult.status);
+
     await firestoreSetDoc(
       'invitation_links',
       codeHash,
       {
         codeHash,
         invitationId: newInvitationId,
-        invitationType: String(existing.invitationType || 'staff_account'),
+        invitationType: existingInvType,
         department,
         departmentLabel,
         departmentRole: String(existing.departmentRole),
@@ -1292,7 +1528,7 @@ async function handleRegenerateOrResendInvitation(req: AuthenticatedRequest, res
         shortCode,
         codeHash,
         tokenHash: codeHash,
-        invitationType: String(existing.invitationType || 'staff_account'),
+        invitationType: existingInvType,
         fullName: String(existing.fullName || ''),
         email: targetEmail,
         emailRestricted: existing.emailRestricted === true || Boolean(targetEmail),
@@ -1302,15 +1538,18 @@ async function handleRegenerateOrResendInvitation(req: AuthenticatedRequest, res
         department,
         departmentRole: String(existing.departmentRole),
         permissions: Array.isArray(existing.permissions) ? existing.permissions : ['view'],
-        shareMessage: `You're invited to join SWAS TASKS (${departmentLabel} – ${String(
-          existing.departmentRole
-        )}). Register using your secure link: ${inviteUrl}`,
+        shareMessage:
+          existingInvType === 'client_account'
+            ? `You're invited to create a verified SWAS TASKS Client account. Register using your secure link: ${inviteUrl}`
+            : `You're invited to join SWAS TASKS (${departmentLabel} – ${String(
+                existing.departmentRole
+              )}). Register using your secure link: ${inviteUrl}`,
         inviterName: req.admin!.displayName,
         status: 'pending',
         expiresAt,
         openedCount: 0,
         acceptedCount: 0,
-        emailDeliveryStatus: emailResult.status,
+        emailDeliveryStatus: persistedDeliveryStatus,
         createdBy: req.admin!.uid,
         createdAt: now,
         updatedAt: now,
@@ -1324,7 +1563,7 @@ async function handleRegenerateOrResendInvitation(req: AuthenticatedRequest, res
       'RESEND_STAFF_INVITATION',
       `staff_invitations/${newInvitationId}`,
       'success',
-      { replacedInvitationId: invitationId, emailDeliveryStatus: emailResult.status }
+      { replacedInvitationId: invitationId, emailDeliveryStatus: persistedDeliveryStatus }
     );
 
     res.json({ invitation: replacement, shortCode, inviteUrl, delivery: emailResult });
@@ -2113,7 +2352,7 @@ v1Router.post(
           subject: 'SWAS TASKS – Account Suspension Notice',
           title: 'Account Suspended',
           greeting: `Hello ${String(existing.fullName || 'Member')},`,
-          bodyText: `Your SWAS TASKS account has been suspended following administrative review. Contact swastaskorg@gmail.com if you wish to appeal.`,
+          bodyText: `Your SWAS TASKS account has been suspended following administrative review. Contact sswastasksorg@gmail.com if you wish to appeal.`,
           sourceRecord: `users/${userId}`,
           idempotencyKey: `user_suspend_${userId}_${now.slice(0, 16)}`,
           triggeredByUid: req.admin!.uid,
@@ -3105,7 +3344,7 @@ v1Router.post(
   }
 );
 
-// --- Central Email Service & Notification Endpoints (swastaskorg@gmail.com) ---
+// --- Central Email Service & Notification Endpoints (sswastasksorg@gmail.com) ---
 const emailAttachmentSchema = z.object({
   name: z.string().min(1).max(120),
   contentType: z.string().min(3).max(120),
@@ -3145,14 +3384,42 @@ v1Router.get(
     }
 
     try {
-      const [senderIdentity, verification] = await Promise.all([
+      const gmailToken = extractGmailAccessToken(req);
+      const [senderIdentity, baseVerification, gmailAuth] = await Promise.all([
         resolveEffectiveSenderIdentity(admin.idToken),
         checkEmailDomainAuthentication(serverConfig.officialPlatformEmail),
+        gmailToken ? inspectGmailOAuthToken(gmailToken) : Promise.resolve(undefined),
       ]);
+      const baseMessaging = getMessagingStatus();
+      const gmailOAuthActive = Boolean(
+        gmailAuth &&
+          gmailAuth.authorized &&
+          gmailAuth.hasGmailSendScope &&
+          gmailAuth.matchesOfficialEmail
+      );
+      const messaging = gmailOAuthActive
+        ? {
+            ...baseMessaging,
+            emailConfigured: true,
+            emailProvider: `Gmail OAuth API (${senderIdentity.officialEmail})`,
+            emailProviderType: 'gmail_oauth' as const,
+            emailStatusLabel: 'Connected',
+          }
+        : baseMessaging;
+      const verification = gmailOAuthActive
+        ? {
+            ...baseVerification,
+            providerConnected: true,
+            providerType: 'gmail_oauth',
+            providerName: `Gmail OAuth API (${senderIdentity.officialEmail})`,
+          }
+        : baseVerification;
+
       res.json({
-        messaging: getMessagingStatus(),
+        messaging,
         senderIdentity,
         verification,
+        ...(gmailAuth ? { gmailAuth } : {}),
       });
     } catch (err) {
       res.status(500).json({
@@ -3443,7 +3710,7 @@ v1Router.post(
       parsed.data.subject?.trim() || 'SWAS TASKS – Official Email Configuration Verification Test';
     const bodyText =
       parsed.data.message?.trim() ||
-      `This test message confirms official email delivery from SWAS TASKS (swastaskorg@gmail.com) triggered by ${admin.email} on ${new Date().toUTCString()}.`;
+      `This test message confirms official email delivery from SWAS TASKS (sswastasksorg@gmail.com) triggered by ${admin.email} on ${new Date().toUTCString()}.`;
 
     const { delivery, emailLog } = await sendPlatformEmail({
       toEmail: recipient,
@@ -3589,7 +3856,7 @@ v1Router.post(
         last_name: (target.name || '').split(' ').slice(1).join(' '),
         email: target.email,
         department: dept,
-        support_email: 'swastaskorg@gmail.com',
+        support_email: 'sswastasksorg@gmail.com',
         current_date: new Date().toLocaleDateString('en-US', { dateStyle: 'medium' }),
         ...(parsed.data.personalizationVars || {}),
         ...(target.vars || {}),
@@ -3911,7 +4178,7 @@ v1Router.post(
           last_name: (r.name || '').split(' ').slice(1).join(' '),
           email: r.email,
           department: dept,
-          support_email: 'swastaskorg@gmail.com',
+          support_email: 'sswastasksorg@gmail.com',
           current_date: new Date().toLocaleDateString('en-US', { dateStyle: 'medium' }),
           ...(r.vars || {}),
         };
@@ -4798,6 +5065,23 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
           ? await firestoreGetDoc('clients', decoded.uid, idToken).catch(() => null)
           : null;
 
+      if (!emailVerified) {
+        res.json({
+          success: false,
+          role,
+          department: null,
+          permissions: [],
+          accountStatus: 'email_unverified',
+          verificationStatus: String(userDoc.verificationStatus || 'pending'),
+          emailVerified: false,
+          redirectTo: '/login',
+          error: 'Please verify your email address before accessing your workspace.',
+          profile: userDoc,
+          clientProfile: clientDoc,
+        });
+        return;
+      }
+
       if (status !== 'active') {
         res.json({
           success: false,
@@ -4805,6 +5089,7 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
           department: null,
           permissions: [],
           accountStatus: status,
+          verificationStatus: String(userDoc.verificationStatus || 'verified'),
           emailVerified,
           redirectTo: '/login',
           error:
@@ -4819,12 +5104,20 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         return;
       }
 
-      void firestorePatchFields(
-        'users',
-        decoded.uid,
-        { lastLoginAt: now, updatedAt: now },
-        idToken
-      ).catch(() => undefined);
+      const userPatch: Record<string, unknown> = { lastLoginAt: now, updatedAt: now };
+      if (userDoc.verificationStatus !== 'verified') {
+        userPatch.verificationStatus = 'verified';
+      }
+      void firestorePatchFields('users', decoded.uid, userPatch, idToken).catch(() => undefined);
+
+      if (clientDoc && clientDoc.verificationStatus !== 'verified') {
+        void firestorePatchFields(
+          'clients',
+          decoded.uid,
+          { verificationStatus: 'verified', updatedAt: now },
+          idToken
+        ).catch(() => undefined);
+      }
 
       res.json({
         success: true,
@@ -4832,10 +5125,11 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         department: null,
         permissions: [],
         accountStatus: 'active',
-        emailVerified,
+        verificationStatus: 'verified',
+        emailVerified: true,
         redirectTo: role === 'client' ? '/client/dashboard' : '/worker/dashboard',
-        profile: userDoc,
-        clientProfile: clientDoc,
+        profile: { ...userDoc, verificationStatus: 'verified' },
+        clientProfile: clientDoc ? { ...clientDoc, verificationStatus: 'verified' } : null,
       });
       return;
     }
@@ -4844,13 +5138,50 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
     const orphanClient = await firestoreGetDoc('clients', decoded.uid, idToken).catch(() => null);
     if (orphanClient) {
       const status = String(orphanClient.status || 'active');
+      if (!emailVerified) {
+        res.json({
+          success: false,
+          role: 'client',
+          department: null,
+          permissions: [],
+          accountStatus: 'email_unverified',
+          verificationStatus: String(orphanClient.verificationStatus || 'pending'),
+          emailVerified: false,
+          redirectTo: '/login',
+          error: 'Please verify your email address before accessing your workspace.',
+          profile: {
+            uid: decoded.uid,
+            email: String(orphanClient.email || email),
+            fullName: String(orphanClient.name || decoded.name || 'Client'),
+            accountType: 'client',
+            role: 'client',
+            status,
+            verificationStatus: String(orphanClient.verificationStatus || 'pending'),
+            createdAt: String(orphanClient.createdAt || now),
+            updatedAt: String(orphanClient.updatedAt || now),
+          },
+          clientProfile: orphanClient,
+        });
+        return;
+      }
+
+      if (status === 'active' && orphanClient.verificationStatus !== 'verified') {
+        void firestorePatchFields(
+          'clients',
+          decoded.uid,
+          { verificationStatus: 'verified', updatedAt: now },
+          idToken
+        ).catch(() => undefined);
+      }
+
       res.json({
         success: status === 'active',
         role: 'client',
         department: null,
         permissions: [],
         accountStatus: status,
-        emailVerified,
+        verificationStatus: status === 'active' ? 'verified' : String(orphanClient.verificationStatus || 'verified'),
+        emailVerified: true,
         redirectTo: status === 'active' ? '/client/dashboard' : '/login',
         profile: {
           uid: decoded.uid,
@@ -4859,7 +5190,7 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
           accountType: 'client',
           role: 'client',
           status,
-          verificationStatus: String(orphanClient.verificationStatus || 'verified'),
+          verificationStatus: status === 'active' ? 'verified' : String(orphanClient.verificationStatus || 'verified'),
           createdAt: String(orphanClient.createdAt || now),
           updatedAt: String(orphanClient.updatedAt || now),
         },

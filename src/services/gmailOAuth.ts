@@ -83,7 +83,7 @@ export function getGmailConnectionSnapshot(): GmailConnectionSnapshot {
       ...state,
       connected: false,
       accessToken: null,
-      lastError: 'Gmail authorization session expired. Reconnect swastaskorg@gmail.com to continue sending via Gmail.',
+      lastError: 'Gmail authorization session expired. Reconnect sswastasksorg@gmail.com to continue sending via Gmail.',
     };
   }
   return { ...state };

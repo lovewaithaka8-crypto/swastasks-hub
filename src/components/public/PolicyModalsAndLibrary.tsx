@@ -139,7 +139,7 @@ export const QuickPolicyModal: React.FC<QuickPolicyModalProps> = ({
 
         <div className="px-6 py-4 border-t border-[#dce5f0] bg-[#f8fbff] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <span className="text-[12px] text-[#5b6d85]">
-            SWAS TASKS Official Governance &middot; swastaskorg@gmail.com
+            SWAS TASKS Official Governance &middot; sswastasksorg@gmail.com
           </span>
           <div className="flex items-center gap-2.5">
             {onViewFullCentre ? (
@@ -477,7 +477,7 @@ export const PolicyLibraryPage: React.FC<PolicyLibraryPageProps> = ({
             Explore {policies.length} published governance documents across {categories.length}{' '}
             categories covering platform conduct, registration, tasks, financial centres,
             workplaces, fraud protection, appeals, privacy, staff oversight, and legal dispute
-            resolution. Official compliance inquiries: swastaskorg@gmail.com.
+            resolution. Official compliance inquiries: sswastasksorg@gmail.com.
           </p>
           <div className="pt-2 flex flex-wrap items-center gap-3">
             <button

@@ -91,6 +91,25 @@ function isProfileAccessActive(profile: AdminUser | null): boolean {
   return true;
 }
 
+async function sendEmailVerificationWithFallback(user: User, redirectPath = '/login') {
+  try {
+    await sendEmailVerification(user, {
+      url: `${window.location.origin}${redirectPath}`,
+      handleCodeInApp: false,
+    });
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    if (
+      raw.includes('auth/unauthorized-continue-uri') ||
+      raw.includes('auth/invalid-continue-uri')
+    ) {
+      await sendEmailVerification(user);
+      return;
+    }
+    throw err;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [resolvedRole, setResolvedRole] = useState<UnifiedRole | null>(null);
@@ -104,9 +123,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [sessionExpired, setSessionExpired] = useState(false);
 
   const verifyUnifiedAccount = useCallback(
-    async (user: User): Promise<AccountResolutionResponse | null> => {
+    async (user: User, forceTokenRefresh = false): Promise<AccountResolutionResponse | null> => {
       try {
-        const resolved = await resolveAccountBackend();
+        const resolved = await resolveAccountBackend(forceTokenRefresh);
         setResolvedRole(resolved.role);
         setResolvedRedirect(resolved.redirectTo || null);
 
@@ -176,6 +195,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const docData = adminSnap.data() as AdminUser;
             const role: UnifiedRole = docData.role === 'SUPER_ADMIN' ? 'super_admin' : 'staff';
             setResolvedRole(role);
+            if (!user.emailVerified) {
+              setAdminProfile(null);
+              setUserProfile(null);
+              setClientProfile(null);
+              setAccountStatusInfo({
+                role,
+                status: 'email_unverified',
+                department: docData.primaryDepartment,
+                adminRole: docData.role,
+                emailVerified: false,
+              });
+              setAuthError('Verify your email address before accessing administrator or staff workspaces.');
+              return null;
+            }
             if (isProfileAccessActive(docData)) {
               setAdminProfile(docData);
               setUserProfile(null);
@@ -208,6 +241,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             const userData = userSnap.data() as UserAccount;
             const role: UnifiedRole = userData.accountType === 'client' ? 'client' : 'worker';
             setResolvedRole(role);
+            if (!user.emailVerified) {
+              setAdminProfile(null);
+              setUserProfile(null);
+              setClientProfile(null);
+              setAccountStatusInfo({
+                role,
+                status: 'email_unverified',
+                emailVerified: false,
+              });
+              setAuthError('Please verify your email address before accessing your workspace.');
+              return null;
+            }
             if (userData.status === 'active') {
               setAdminProfile(null);
               setUserProfile(userData);
@@ -243,7 +288,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshProfile = useCallback(async (): Promise<AccountResolutionResponse | null> => {
     if (auth.currentUser) {
-      return verifyUnifiedAccount(auth.currentUser);
+      await auth.currentUser.reload().catch(() => undefined);
+      return verifyUnifiedAccount(auth.currentUser, true);
     }
     return null;
   }, [verifyUnifiedAccount]);
@@ -382,7 +428,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
     try {
       const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      await sendEmailVerification(cred.user).catch(() => undefined);
+      await sendEmailVerificationWithFallback(cred.user, '/login').catch(() => undefined);
       return cred.user;
     } catch (err) {
       const raw = err instanceof Error ? err.message : String(err);
@@ -405,7 +451,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const sendResetEmail = useCallback(async (email: string) => {
     setAuthError(null);
-    await sendPasswordResetEmail(auth, email.trim());
+    const normalized = email.trim();
+    try {
+      await sendPasswordResetEmail(auth, normalized, {
+        url: `${window.location.origin}/login`,
+        handleCodeInApp: false,
+      });
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      if (
+        raw.includes('auth/unauthorized-continue-uri') ||
+        raw.includes('auth/invalid-continue-uri')
+      ) {
+        await sendPasswordResetEmail(auth, normalized);
+        return;
+      }
+      if (raw.includes('auth/invalid-email')) {
+        const friendly = 'Please enter a valid email address for password reset.';
+        setAuthError(friendly);
+        throw new Error(friendly);
+      }
+      if (raw.includes('auth/too-many-requests')) {
+        const friendly = 'Too many password reset requests. Please wait a few minutes and try again.';
+        setAuthError(friendly);
+        throw new Error(friendly);
+      }
+      setAuthError(raw);
+      throw err;
+    }
   }, []);
 
   const logout = useCallback(async () => {
@@ -416,6 +489,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUserProfile(null);
     setClientProfile(null);
     setAccountStatusInfo(null);
+    try {
+      window.localStorage.removeItem('swas_admin_last_route');
+    } catch {
+      // ignore storage failure
+    }
     await disconnectOfficialGmailAccount();
     await disconnectGoogleDriveAccount();
     await signOut(auth);

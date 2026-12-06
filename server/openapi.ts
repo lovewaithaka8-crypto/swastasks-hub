@@ -335,7 +335,7 @@ export const openApiSpec = {
     '/admin/email/status': {
       get: {
         tags: ['Platform Settings', 'Email Service'],
-        summary: 'Inspect email connection status, swastaskorg@gmail.com sender identity, and SPF/DKIM/DMARC domain checks',
+        summary: 'Inspect email connection status, sswastasksorg@gmail.com sender identity, and SPF/DKIM/DMARC domain checks',
         security: [{ FirebaseBearerAuth: [] }],
         responses: { '200': { description: 'Email service and DNS verification details (zero secrets)' } },
       },
@@ -343,7 +343,7 @@ export const openApiSpec = {
     '/admin/email/test': {
       post: {
         tags: ['Platform Settings', 'Email Service'],
-        summary: 'Send a live verification test email from SWAS TASKS <swastaskorg@gmail.com> and log delivery status',
+        summary: 'Send a live verification test email from SWAS TASKS <sswastasksorg@gmail.com> and log delivery status',
         security: [{ FirebaseBearerAuth: [] }],
         responses: { '200': { description: 'Delivery outcome and logged email_logs record' } },
       },
@@ -351,7 +351,7 @@ export const openApiSpec = {
     '/admin/email/dispatch': {
       post: {
         tags: ['Email Service'],
-        summary: 'Send an official branded email from SWAS TASKS <swastaskorg@gmail.com> with audit logging',
+        summary: 'Send an official branded email from SWAS TASKS <sswastasksorg@gmail.com> with audit logging',
         security: [{ FirebaseBearerAuth: [] }],
         responses: { '200': { description: 'Delivery outcome and email_logs entry' } },
       },
@@ -368,7 +368,7 @@ export const openApiSpec = {
     '/public/email/dispatch': {
       post: {
         tags: ['Public Integration', 'Email Service'],
-        summary: 'Dispatch a public SWAS TASKS notification email using swastaskorg@gmail.com',
+        summary: 'Dispatch a public SWAS TASKS notification email using sswastasksorg@gmail.com',
         security: [{ FirebaseBearerAuth: [] }],
         responses: { '200': { description: 'Email dispatch status returned by provider' } },
       },

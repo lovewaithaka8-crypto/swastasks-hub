@@ -137,7 +137,7 @@ export function SystemHealthView() {
             />
           </div>
           <p className="mt-1 typo-meta font-mono text-[#75869D] truncate">
-            {backendStatus?.messaging?.officialEmail || 'swastaskorg@gmail.com'}
+            {backendStatus?.messaging?.officialEmail || 'sswastasksorg@gmail.com'}
           </p>
         </div>
       </div>
@@ -154,7 +154,7 @@ export function SystemHealthView() {
           <div className="p-3 rounded bg-[#F3F6FA] border border-slate-200">
             <dt className="text-[#75869D]">Official Platform Email</dt>
             <dd className="mt-1 font-mono text-[#172B46]">
-              {backendStatus?.messaging?.officialEmail || 'swastaskorg@gmail.com'}
+              {backendStatus?.messaging?.officialEmail || 'sswastasksorg@gmail.com'}
             </dd>
           </div>
           <div className="p-3 rounded bg-[#F3F6FA] border border-slate-200">

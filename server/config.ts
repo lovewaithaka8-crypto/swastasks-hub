@@ -46,20 +46,28 @@ export const serverConfig = {
       ]
     )
   ),
-  officialPlatformEmail: (
-    process.env.OFFICIAL_PLATFORM_EMAIL || 'swastaskorg@gmail.com'
-  )
-    .trim()
-    .toLowerCase(),
+  officialPlatformEmail: (() => {
+    const raw = (process.env.OFFICIAL_PLATFORM_EMAIL || 'sswastasksorg@gmail.com')
+      .trim()
+      .toLowerCase();
+    return raw === 'swastaskorg@gmail.com' ? 'sswastasksorg@gmail.com' : raw;
+  })(),
   emailSenderName: (process.env.EMAIL_SENDER_NAME || 'SWAS TASKS Organization').trim(),
-  emailReplyTo: (
-    process.env.EMAIL_REPLY_TO ||
-    process.env.OFFICIAL_PLATFORM_EMAIL ||
-    'swastaskorg@gmail.com'
-  )
-    .trim()
-    .toLowerCase(),
-  gmailSmtpUser: (process.env.GMAIL_SMTP_USER || '').trim(),
+  emailReplyTo: (() => {
+    const raw = (
+      process.env.EMAIL_REPLY_TO ||
+      process.env.OFFICIAL_PLATFORM_EMAIL ||
+      'sswastasksorg@gmail.com'
+    )
+      .trim()
+      .toLowerCase();
+    return raw === 'swastaskorg@gmail.com' ? 'sswastasksorg@gmail.com' : raw;
+  })(),
+  gmailSmtpUser: (() => {
+    const raw = (process.env.GMAIL_SMTP_USER || '').trim().toLowerCase();
+    if (!raw) return 'sswastasksorg@gmail.com';
+    return raw === 'swastaskorg@gmail.com' ? 'sswastasksorg@gmail.com' : raw;
+  })(),
   gmailAppPassword: process.env.GMAIL_APP_PASSWORD || '',
   smtpHost: (process.env.SMTP_HOST || '').trim(),
   smtpPort: Number(process.env.SMTP_PORT || 465),
@@ -103,7 +111,7 @@ export function getPaymentGatewayStatus(): {
 export function getMessagingStatus(): {
   emailConfigured: boolean;
   emailProvider: string;
-  emailProviderType: 'gmail_smtp' | 'smtp' | 'resend' | 'none';
+  emailProviderType: 'gmail_oauth' | 'gmail_smtp' | 'smtp' | 'resend' | 'none';
   emailStatusLabel: string;
   officialEmail: string;
   senderDisplayName: string;
@@ -111,24 +119,26 @@ export function getMessagingStatus(): {
   smsConfigured: boolean;
   smsProvider: string;
 } {
-  const gmailConfigured = Boolean(serverConfig.gmailSmtpUser && serverConfig.gmailAppPassword);
+  const gmailUser = serverConfig.gmailSmtpUser || serverConfig.officialPlatformEmail;
+  const gmailConfigured = Boolean(gmailUser && serverConfig.gmailAppPassword);
   const smtpConfigured = Boolean(
     serverConfig.smtpHost && serverConfig.smtpUser && serverConfig.smtpPass
   );
   const resendConfigured = Boolean(serverConfig.resendApiKey);
 
   const emailConfigured = gmailConfigured || smtpConfigured || resendConfigured;
-  const emailProviderType: 'gmail_smtp' | 'smtp' | 'resend' | 'none' = gmailConfigured
-    ? 'gmail_smtp'
-    : smtpConfigured
-    ? 'smtp'
-    : resendConfigured
-    ? 'resend'
-    : 'none';
+  const emailProviderType: 'gmail_oauth' | 'gmail_smtp' | 'smtp' | 'resend' | 'none' =
+    gmailConfigured
+      ? 'gmail_smtp'
+      : smtpConfigured
+      ? 'smtp'
+      : resendConfigured
+      ? 'resend'
+      : 'none';
 
   const emailProvider =
     emailProviderType === 'gmail_smtp'
-      ? 'Gmail SMTP (TLS)'
+      ? `Gmail SMTP (${gmailUser})`
       : emailProviderType === 'smtp'
       ? `Custom SMTP (${serverConfig.smtpHost})`
       : emailProviderType === 'resend'
@@ -158,6 +168,10 @@ export function getAllowedOrigins(): string[] {
     'http://localhost:3000',
     'https://localhost:3000',
     'http://127.0.0.1:3000',
+    'https://swastasks-hub.vercel.app',
+    'https://www.swastasks-hub.vercel.app',
+    'https://swas-tasks-org.vercel.app',
+    'https://www.swas-tasks-org.vercel.app',
   ]);
   if (serverConfig.appUrl && serverConfig.appUrl !== 'MY_APP_URL') {
     try {

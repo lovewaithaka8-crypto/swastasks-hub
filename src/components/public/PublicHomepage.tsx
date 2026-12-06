@@ -196,8 +196,8 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
     (
       publicConfig?.settings?.officialEmail ||
       publicConfig?.emailIdentity?.officialEmail ||
-      'swastaskorg@gmail.com'
-    ).trim() || 'swastaskorg@gmail.com';
+      'sswastasksorg@gmail.com'
+    ).trim() || 'sswastasksorg@gmail.com';
   const senderDisplayName =
     (publicConfig?.emailIdentity?.senderDisplayName || siteName).trim() || siteName;
   const replyToEmail =

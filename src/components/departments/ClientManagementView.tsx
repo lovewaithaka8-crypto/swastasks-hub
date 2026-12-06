@@ -2,17 +2,25 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   Building2,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   FileBarChart2,
+  Link2,
   Mail,
+  MessageCircle,
+  RefreshCw,
   Search,
+  Send,
   Ticket,
+  Trash2,
   X,
 } from 'lucide-react';
 import { EIGHT_DEPARTMENTS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
 import {
+  apiFetch,
   exportRecordsToCsv,
   updateClientRecord,
   updateSupportTicketStatus,
@@ -21,6 +29,7 @@ import type {
   ActivityLog,
   ClientAccount,
   EmailTemplateRecord,
+  StaffInvitation,
   SupportTicket,
   TaskRecord,
 } from '../../types/admin';
@@ -37,6 +46,7 @@ interface ClientManagementViewProps {
   tasks: TaskRecord[];
   tickets: SupportTicket[];
   activityLogs: ActivityLog[];
+  invitations?: StaffInvitation[];
   emailTemplates?: EmailTemplateRecord[];
 }
 
@@ -47,6 +57,7 @@ export function ClientManagementView({
   tasks,
   tickets,
   activityLogs,
+  invitations = [],
   emailTemplates = [],
 }: ClientManagementViewProps) {
   const { adminProfile, hasAction, hasEmailPermission } = useAuth();
@@ -65,6 +76,179 @@ export function ClientManagementView({
     danger: boolean;
     onConfirm: () => Promise<void>;
   } | null>(null);
+
+  // Client Invitations state
+  const [invFullName, setInvFullName] = useState('');
+  const [invEmail, setInvEmail] = useState('');
+  const [invPhone, setInvPhone] = useState('');
+  const [invSingleUse, setInvSingleUse] = useState(true);
+  const [invExpiryHours, setInvExpiryHours] = useState(72);
+  const [invSendEmail, setInvSendEmail] = useState(true);
+  const [invShareMessage, setInvShareMessage] = useState('');
+  const [invBusy, setInvBusy] = useState(false);
+  const [issuedClientInvite, setIssuedClientInvite] = useState<{
+    invitationId: string;
+    shortCode: string;
+    inviteUrl: string;
+    shareMessage: string;
+    deliveryDetail: string;
+  } | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const clientInvitations = useMemo(
+    () =>
+      [...invitations]
+        .filter((inv) => inv.invitationType === 'client_account')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [invitations]
+  );
+
+  const canManageInvites = hasAction('manage');
+
+  const copyInviteText = async (text: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((p) => (p === key ? null : p)), 2200);
+    } catch {
+      setFeedback({ type: 'err', text: 'Clipboard unavailable. Copy the invite URL manually.' });
+    }
+  };
+
+  const handleCreateClientInvitation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    setInvBusy(true);
+    try {
+      const res = await apiFetch<{
+        invitation: StaffInvitation;
+        shortCode: string;
+        inviteUrl: string;
+        shareMessage: string;
+        delivery: { sent: boolean; status: string; detail: string };
+      }>('/api/v1/admin/invitations', {
+        method: 'POST',
+        body: JSON.stringify({
+          invitationType: 'client_account',
+          fullName: invFullName.trim(),
+          email: invEmail.trim(),
+          phone: invPhone.trim(),
+          department: 'client_management',
+          departmentRole: 'Client Account',
+          permissions: ['view'],
+          expiryHours: invExpiryHours,
+          singleUse: invSingleUse,
+          requiresPhone: false,
+          shareMessage: invShareMessage.trim(),
+          sendEmail: Boolean(invEmail.trim() && invSendEmail),
+        }),
+      });
+      setIssuedClientInvite({
+        invitationId: res.invitation.invitationId,
+        shortCode: res.shortCode,
+        inviteUrl: res.inviteUrl,
+        shareMessage: res.shareMessage,
+        deliveryDetail: res.delivery.detail,
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Client invitation ${res.shortCode} created. ${res.delivery.detail}`,
+      });
+      setInvFullName('');
+      setInvEmail('');
+      setInvPhone('');
+      setInvShareMessage('');
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to create client invitation.',
+      });
+    } finally {
+      setInvBusy(false);
+    }
+  };
+
+  const handleResendClientInviteEmail = async (inv: StaffInvitation) => {
+    setFeedback(null);
+    setInvBusy(true);
+    try {
+      const res = await apiFetch<{ delivery: { detail: string } }>(
+        `/api/v1/admin/invitations/${inv.invitationId}/send-email`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ toEmail: inv.email }),
+        }
+      );
+      setFeedback({ type: 'ok', text: res.delivery.detail });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to send invitation email.',
+      });
+    } finally {
+      setInvBusy(false);
+    }
+  };
+
+  const handleRegenerateClientInvite = async (inv: StaffInvitation) => {
+    setFeedback(null);
+    setInvBusy(true);
+    try {
+      const res = await apiFetch<{
+        shortCode: string;
+        inviteUrl: string;
+        invitation: StaffInvitation;
+        delivery: { detail: string };
+      }>(`/api/v1/admin/invitations/${inv.invitationId}/regenerate`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setIssuedClientInvite({
+        invitationId: res.invitation.invitationId,
+        shortCode: res.shortCode,
+        inviteUrl: res.inviteUrl,
+        shareMessage: res.invitation.shareMessage || res.inviteUrl,
+        deliveryDetail: res.delivery.detail,
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Regenerated client link ${res.shortCode}. ${res.delivery.detail}`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to regenerate invitation.',
+      });
+    } finally {
+      setInvBusy(false);
+    }
+  };
+
+  const handleRevokeClientInvite = (inv: StaffInvitation) => {
+    setConfirmState({
+      open: true,
+      title: 'Revoke Client Invitation',
+      description: `Revoke client invitation ${inv.shortCode || inv.invitationId}? The registration link will stop working immediately.`,
+      danger: true,
+      onConfirm: async () => {
+        setFeedback(null);
+        try {
+          await apiFetch(`/api/v1/admin/invitations/${inv.invitationId}/revoke`, {
+            method: 'POST',
+            body: JSON.stringify({ reason: 'Revoked in Client Management' }),
+          });
+          setFeedback({ type: 'ok', text: `Revoked client invitation ${inv.invitationId}.` });
+        } catch (err) {
+          setFeedback({
+            type: 'err',
+            text: err instanceof Error ? err.message : 'Failed to revoke invitation.',
+          });
+        } finally {
+          setConfirmState(null);
+        }
+      },
+    });
+  };
 
   const filteredClients = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -402,6 +586,284 @@ export function ClientManagementView({
               </p>
             </div>
           </div>
+        </div>
+      ) : subId === 'client_invitations' ? (
+        <div className="space-y-6">
+          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="typo-card-heading text-[#172B46] flex items-center gap-2">
+                  <Link2 className="w-4 h-4 text-[#1265C8]" />
+                  <span>Invite New Client Account</span>
+                </h2>
+                <p className="mt-1 typo-meta text-[#75869D]">
+                  Generate an invitation link that provisions a Client account & KES wallet upon email verification (no staff or admin access granted).
+                </p>
+              </div>
+            </div>
+
+            {canManageInvites ? (
+              <form onSubmit={handleCreateClientInvitation} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Client Contact Name
+                  </label>
+                  <input
+                    type="text"
+                    value={invFullName}
+                    onChange={(e) => setInvFullName(e.target.value)}
+                    placeholder="e.g. Amina Wanjiku"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:border-[#1265C8]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Client Email (Leave blank for open shareable link)
+                  </label>
+                  <input
+                    type="email"
+                    value={invEmail}
+                    onChange={(e) => setInvEmail(e.target.value)}
+                    placeholder="client@company.com"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:border-[#1265C8]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Phone Number (Optional)
+                  </label>
+                  <input
+                    type="tel"
+                    value={invPhone}
+                    onChange={(e) => setInvPhone(e.target.value)}
+                    placeholder="+254712345678"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:border-[#1265C8]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Link Expiry (Hours)
+                  </label>
+                  <select
+                    value={invExpiryHours}
+                    onChange={(e) => setInvExpiryHours(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#1265C8]"
+                  >
+                    <option value={24}>24 Hours</option>
+                    <option value={72}>72 Hours (3 Days)</option>
+                    <option value={168}>168 Hours (7 Days)</option>
+                    <option value={720}>720 Hours (30 Days)</option>
+                  </select>
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Custom Invitation Note (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={invShareMessage}
+                    onChange={(e) => setInvShareMessage(e.target.value)}
+                    placeholder="Optional note shown in the invitation email or message..."
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:border-[#1265C8]"
+                  />
+                </div>
+                <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-4 pt-1">
+                  <div className="flex flex-wrap items-center gap-5 text-xs text-[#42556F]">
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={invSingleUse}
+                        onChange={(e) => setInvSingleUse(e.target.checked)}
+                        className="rounded border-slate-300 text-[#1265C8]"
+                      />
+                      <span>Single-use secure link</span>
+                    </label>
+                    {invEmail.trim() ? (
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={invSendEmail}
+                          onChange={(e) => setInvSendEmail(e.target.checked)}
+                          className="rounded border-slate-300 text-[#1265C8]"
+                        />
+                        <span>Send email immediately via official Gmail</span>
+                      </label>
+                    ) : null}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={invBusy}
+                    className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{invBusy ? 'Generating...' : 'Generate Client Invitation'}</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <p className="typo-meta text-[#75869D]">
+                You have read-only access to client invitations. Creating or revoking client invitations requires Client Management <span className="font-mono">manage</span> permission.
+              </p>
+            )}
+
+            {issuedClientInvite ? (
+              <div className="mt-4 p-4 rounded-md bg-[#F3F6FA] border border-blue-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#102B50]">
+                    Issued Client Link ({issuedClientInvite.shortCode})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setIssuedClientInvite(null)}
+                    className="text-xs text-[#75869D] hover:text-[#172B46]"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                <p className="text-xs font-mono text-[#1265C8] break-all bg-white p-2 rounded border border-slate-200">
+                  {issuedClientInvite.inviteUrl}
+                </p>
+                <p className="text-xs text-[#5b6d85]">{issuedClientInvite.deliveryDetail}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void copyInviteText(issuedClientInvite.inviteUrl, 'issued_url')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded hover:bg-slate-50"
+                  >
+                    {copiedKey === 'issued_url' ? (
+                      <Check className="w-3.5 h-3.5 text-[#15966B]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedKey === 'issued_url' ? 'Copied Link' : 'Copy Invite Link'}</span>
+                  </button>
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(issuedClientInvite.shareMessage)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#15966B] text-white rounded hover:opacity-90"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Share on WhatsApp</span>
+                  </a>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {clientInvitations.length === 0 ? (
+            <EmptyState
+              title="No Client Invitations Yet"
+              description="Generate a client onboarding invitation link above to invite external or enterprise clients."
+            />
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full typo-table">
+                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Client / Target</th>
+                      <th className="px-4 py-3 font-medium">Code & Type</th>
+                      <th className="px-4 py-3 font-medium">Status</th>
+                      <th className="px-4 py-3 font-medium">Email Delivery</th>
+                      <th className="px-4 py-3 font-medium">Expires</th>
+                      <th className="px-4 py-3 font-medium text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {clientInvitations.map((inv) => {
+                      const invUrl = inv.shortCode
+                        ? `${window.location.origin}/join/${inv.shortCode}`
+                        : '';
+                      const expired =
+                        (inv.status === 'pending' || inv.status === 'opened') &&
+                        new Date(inv.expiresAt).getTime() < Date.now();
+                      const displayStatus = expired ? 'expired' : inv.status;
+                      return (
+                        <tr key={inv.invitationId} className="hover:bg-slate-50">
+                          <td className="px-4 py-3">
+                            <p className="font-medium text-[#172B46]">
+                              {inv.fullName || 'Open Client Link'}
+                            </p>
+                            <p className="typo-meta text-[#75869D]">
+                              {inv.email || 'Any verified client email'}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="font-mono text-xs text-[#172B46]">
+                              {inv.shortCode || inv.invitationId}
+                            </span>
+                            <p className="typo-meta text-[#75869D]">
+                              {inv.singleUse !== false ? 'Single-use' : 'Reusable'}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusText status={displayStatus} />
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusText status={inv.emailDeliveryStatus || 'not_sent'} />
+                          </td>
+                          <td className="px-4 py-3 typo-meta tabular-nums text-[#75869D]">
+                            {new Date(inv.expiresAt).toLocaleDateString()}
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                            {invUrl && displayStatus !== 'revoked' && displayStatus !== 'accepted' ? (
+                              <button
+                                type="button"
+                                onClick={() => void copyInviteText(invUrl, inv.invitationId)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>{copiedKey === inv.invitationId ? 'Copied' : 'Copy'}</span>
+                              </button>
+                            ) : null}
+                            {canManageInvites &&
+                            inv.email &&
+                            displayStatus !== 'revoked' &&
+                            displayStatus !== 'accepted' ? (
+                              <button
+                                type="button"
+                                disabled={invBusy}
+                                onClick={() => void handleResendClientInviteEmail(inv)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline disabled:opacity-50"
+                              >
+                                <Mail className="w-3 h-3" />
+                                <span>Email</span>
+                              </button>
+                            ) : null}
+                            {canManageInvites && displayStatus !== 'accepted' ? (
+                              <button
+                                type="button"
+                                disabled={invBusy}
+                                onClick={() => void handleRegenerateClientInvite(inv)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#42556F] hover:underline disabled:opacity-50"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                <span>Regenerate</span>
+                              </button>
+                            ) : null}
+                            {canManageInvites &&
+                            displayStatus !== 'revoked' &&
+                            displayStatus !== 'accepted' ? (
+                              <button
+                                type="button"
+                                disabled={invBusy}
+                                onClick={() => handleRevokeClientInvite(inv)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#D34552] hover:underline disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Revoke</span>
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       ) : subId === 'client_support' ? (
         clientTickets.length === 0 ? (

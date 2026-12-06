@@ -1,7 +1,7 @@
 export const OFFICIAL_PLATFORM_NAME = 'SWAS TASKS';
-export const OFFICIAL_PLATFORM_EMAIL = 'swastaskorg@gmail.com';
+export const OFFICIAL_PLATFORM_EMAIL = 'sswastasksorg@gmail.com';
 export const OFFICIAL_SENDER_DISPLAY_NAME = 'SWAS TASKS Organization';
-export const OFFICIAL_REPLY_TO_EMAIL = 'swastaskorg@gmail.com';
+export const OFFICIAL_REPLY_TO_EMAIL = 'sswastasksorg@gmail.com';
 
 export type EmailScope = 'public_website' | 'control_centre';
 
@@ -53,7 +53,7 @@ export const PUBLIC_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
     description: 'Security confirmation and recovery instructions for public user password resets.',
     defaultSubject: 'SWAS TASKS – Password Reset Instructions',
     defaultBody:
-      'A password reset request was received for your SWAS TASKS account. If you did not initiate this request, contact swastaskorg@gmail.com immediately.',
+      'A password reset request was received for your SWAS TASKS account. If you did not initiate this request, contact sswastasksorg@gmail.com immediately.',
     defaultEnabled: true,
   },
   {
@@ -113,7 +113,7 @@ export const PUBLIC_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
     description: 'Support ticket acknowledgements and official responses from SWAS TASKS Support.',
     defaultSubject: 'SWAS TASKS Support – Update on Your Request',
     defaultBody:
-      'Our support team has reviewed your inquiry. Reply directly to swastaskorg@gmail.com if you need additional assistance.',
+      'Our support team has reviewed your inquiry. Reply directly to sswastasksorg@gmail.com if you need additional assistance.',
     defaultEnabled: true,
   },
   {
@@ -186,7 +186,7 @@ export const CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
     description: 'Administrator and staff password reset notices and recovery confirmations.',
     defaultSubject: 'SWAS TASKS Control Centre – Password Reset Notice',
     defaultBody:
-      'A password reset was requested for your SWAS TASKS Central Control Centre account. Contact swastaskorg@gmail.com if unauthorized.',
+      'A password reset was requested for your SWAS TASKS Central Control Centre account. Contact sswastasksorg@gmail.com if unauthorized.',
     defaultEnabled: true,
   },
   {
@@ -226,7 +226,7 @@ export const CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
     description: 'Direct administrative emails sent from the SWAS TASKS Central Control Centre.',
     defaultSubject: 'SWAS TASKS – Official Administrative Communication',
     defaultBody:
-      'Official administrative message from the SWAS TASKS Central Control Centre (swastaskorg@gmail.com).',
+      'Official administrative message from the SWAS TASKS Central Control Centre (sswastasksorg@gmail.com).',
     defaultEnabled: true,
   },
 ];

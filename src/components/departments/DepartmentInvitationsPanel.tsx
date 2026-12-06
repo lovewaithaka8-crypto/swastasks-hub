@@ -168,6 +168,7 @@ export function DepartmentInvitationsPanel({
     const q = searchTerm.trim().toLowerCase();
     return [...invitations]
       .filter((inv) => {
+        if (inv.invitationType === 'client_account') return false;
         if (lockedDepartment && inv.department !== lockedDepartment) return false;
         if (!lockedDepartment && deptFilter !== 'all' && inv.department !== deptFilter) return false;
         const effective = getEffectiveInviteStatus(inv);
@@ -375,7 +376,7 @@ export function DepartmentInvitationsPanel({
         }),
       });
       if (res.delivery.sent) {
-        reportSuccess(`Invitation email sent to ${shareEmailTo.trim()} via swastaskorg@gmail.com.`);
+        reportSuccess(`Invitation email sent to ${shareEmailTo.trim()} via sswastasksorg@gmail.com.`);
       } else {
         reportError(res.delivery.detail);
       }
@@ -772,7 +773,7 @@ export function DepartmentInvitationsPanel({
                 <p className="text-[#75869D]">
                   Sender:{' '}
                   <span className="font-mono text-[#172B46]">
-                    {messagingStatus?.officialEmail || 'swastaskorg@gmail.com'}
+                    {messagingStatus?.officialEmail || 'sswastasksorg@gmail.com'}
                   </span>
                 </p>
               </div>
@@ -1061,7 +1062,7 @@ export function DepartmentInvitationsPanel({
             <form onSubmit={handleSendShareEmail} className="space-y-3 border-t border-slate-200 pt-3">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#172B46]">
                 <Mail className="w-4 h-4 text-[#1265C8]" />
-                <span>Send via Official Email (swastaskorg@gmail.com)</span>
+                <span>Send via Official Email (sswastasksorg@gmail.com)</span>
               </div>
               <div>
                 <label className="block typo-label text-[#172B46] mb-1">

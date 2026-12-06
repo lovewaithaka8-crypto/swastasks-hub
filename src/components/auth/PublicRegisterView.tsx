@@ -221,13 +221,26 @@ export function PublicRegisterView({
 
     setBusy(true);
     try {
-      if (!isPreAuthenticatedUnregistered) {
+      const sameExistingEmailUser = Boolean(
+        auth.currentUser &&
+          auth.currentUser.email &&
+          auth.currentUser.email.toLowerCase() === email.trim().toLowerCase()
+      );
+      if (!isPreAuthenticatedUnregistered && !sameExistingEmailUser) {
         await registerFirebaseEmail(email, password);
       }
       const res = await registerPublicAccount(buildPayload());
-      await refreshProfile();
+      await auth.currentUser?.reload().catch(() => undefined);
+      const resolved = await refreshProfile();
+      if (auth.currentUser && !auth.currentUser.emailVerified) {
+        setSuccessMsg(
+          'Account created! Please check your inbox and verify your email address before signing in.'
+        );
+        onRegistered('/login');
+        return;
+      }
       setSuccessMsg('Account created successfully. Redirecting to your workspace...');
-      onRegistered(res.redirectTo);
+      onRegistered(resolved?.redirectTo || res.redirectTo);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to complete registration.';
       setError(msg);

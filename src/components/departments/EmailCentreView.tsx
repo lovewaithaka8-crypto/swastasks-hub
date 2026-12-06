@@ -615,7 +615,7 @@ export function EmailCentreView({
             text:
               res.delivery.error ||
               res.delivery.detail ||
-              'EMAIL SERVICE NOT CONFIGURED — connect swastaskorg@gmail.com in Email Settings.',
+              'EMAIL SERVICE NOT CONFIGURED — connect sswastasksorg@gmail.com in Email Settings.',
           });
         } else if (
           res.delivery.sent === false ||

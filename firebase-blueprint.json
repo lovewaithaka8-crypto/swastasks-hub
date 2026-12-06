@@ -63,7 +63,7 @@
         "shortCode": { "type": "string", "minLength": 6, "maxLength": 32 },
         "codeHash": { "type": "string", "minLength": 32, "maxLength": 128 },
         "tokenHash": { "type": "string", "minLength": 32, "maxLength": 128 },
-        "invitationType": { "type": "string", "enum": ["staff_account", "department_member", "department_admin"] },
+        "invitationType": { "type": "string", "enum": ["staff_account", "department_member", "department_admin", "client_account"] },
         "fullName": { "type": "string", "maxLength": 140 },
         "email": { "type": "string", "maxLength": 254 },
         "emailRestricted": { "type": "boolean" },
@@ -112,7 +112,7 @@
       "properties": {
         "codeHash": { "type": "string", "minLength": 32, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "invitationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "invitationType": { "type": "string", "enum": ["staff_account", "department_member", "department_admin"] },
+        "invitationType": { "type": "string", "enum": ["staff_account", "department_member", "department_admin", "client_account"] },
         "department": {
           "type": "string",
           "enum": [

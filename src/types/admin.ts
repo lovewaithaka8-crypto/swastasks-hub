@@ -54,7 +54,11 @@ export type AdminAction =
   | 'manage'
   | EmailPermission;
 
-export type InvitationType = 'staff_account' | 'department_member' | 'department_admin';
+export type InvitationType =
+  | 'staff_account'
+  | 'department_member'
+  | 'department_admin'
+  | 'client_account';
 
 export interface AdminUser {
   uid: string;

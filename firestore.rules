@@ -125,7 +125,8 @@ service cloud.firestore {
         && (!('shortCode' in data) || (data.shortCode is string && data.shortCode.size() >= 6 && data.shortCode.size() <= 32))
         && (!('codeHash' in data) || (data.codeHash is string && data.codeHash.size() >= 32 && data.codeHash.size() <= 128))
         && data.tokenHash is string && data.tokenHash.size() >= 32 && data.tokenHash.size() <= 128
-        && (!('invitationType' in data) || data.invitationType in ['staff_account', 'department_member', 'department_admin'])
+        && (!('invitationType' in data) || data.invitationType in ['staff_account', 'department_member', 'department_admin', 'client_account'])
+        && (!('emailDeliveryStatus' in data) || data.emailDeliveryStatus in ['sent', 'not_configured', 'failed', 'not_sent'])
         && (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 140))
         && (!('email' in data) || (data.email is string && data.email.size() <= 254))
         && (!('emailRestricted' in data) || data.emailRestricted is bool)
@@ -153,7 +154,7 @@ service cloud.firestore {
         ])
         && isValidId(data.codeHash)
         && isValidId(data.invitationId)
-        && (!('invitationType' in data) || data.invitationType in ['staff_account', 'department_member', 'department_admin'])
+        && (!('invitationType' in data) || data.invitationType in ['staff_account', 'department_member', 'department_admin', 'client_account'])
         && data.department in ['user_management', 'client_management', 'task_monitoring', 'bids_assignments', 'finance_control', 'api_management', 'activity_logs', 'platform_settings']
         && (!('departmentLabel' in data) || (data.departmentLabel is string && data.departmentLabel.size() <= 120))
         && data.departmentRole is string && data.departmentRole.size() >= 2 && data.departmentRole.size() <= 80
@@ -664,6 +665,7 @@ service cloud.firestore {
           && incoming().department == existing().department
           && incoming().departmentRole == existing().departmentRole
           && incoming().permissions == existing().permissions
+          && (!('invitationType' in existing()) || incoming().invitationType == existing().invitationType)
         )
       );
       allow delete: if isValidId(invitationId) && isSuperAdmin();
@@ -683,8 +685,10 @@ service cloud.firestore {
           && incoming().status == 'pending_verification'
           && incoming().verificationStatus == 'pending_verification'
           && incoming().accessStatus == 'inactive'
+          && (!('invitationType' in incoming()) || incoming().invitationType != 'client_account')
           && ('invitationId' in incoming())
           && exists(/databases/$(database)/documents/staff_invitations/$(incoming().invitationId))
+          && get(/databases/$(database)/documents/staff_invitations/$(incoming().invitationId)).data.invitationType != 'client_account'
           && (
             get(/databases/$(database)/documents/staff_invitations/$(incoming().invitationId)).data.email == ''
             || get(/databases/$(database)/documents/staff_invitations/$(incoming().invitationId)).data.email == request.auth.token.email
@@ -786,13 +790,16 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'firstName', 'lastName', 'fullName', 'phone', 'country', 'region', 'town',
             'businessName', 'professionalTitle', 'skills', 'experience', 'specialization',
-            'portfolioUrl', 'lastLoginAt', 'updatedAt'
+            'portfolioUrl', 'verificationStatus', 'lastLoginAt', 'updatedAt'
           ])
           && incoming().uid == existing().uid
           && incoming().email == existing().email
           && incoming().accountType == existing().accountType
           && incoming().status == existing().status
-          && incoming().verificationStatus == existing().verificationStatus
+          && (
+            incoming().verificationStatus == existing().verificationStatus
+            || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')
+          )
           && incoming().createdAt == existing().createdAt
         )
       );
@@ -818,13 +825,16 @@ service cloud.firestore {
         || (
           isSignedIn()
           && existing().ownerUid == request.auth.uid
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'phone', 'country', 'region', 'town', 'businessDescription', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'phone', 'country', 'region', 'town', 'businessDescription', 'verificationStatus', 'updatedAt'])
           && incoming().clientId == existing().clientId
           && incoming().ownerUid == existing().ownerUid
           && incoming().email == existing().email
           && incoming().accountTier == existing().accountTier
           && incoming().status == existing().status
-          && incoming().verificationStatus == existing().verificationStatus
+          && (
+            incoming().verificationStatus == existing().verificationStatus
+            || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')
+          )
           && incoming().createdAt == existing().createdAt
         )
       );
@@ -1076,6 +1086,7 @@ service cloud.firestore {
       allow create: if isValidId(eventId) && isValidActivityLog(incoming()) && incoming().actorId == request.auth.uid && (
         isAnyAdmin()
         || (isEmailVerified() && incoming().action == 'STAFF_INVITATION_ACCEPTED' && exists(adminDocPath()))
+        || (isEmailVerified() && incoming().action == 'CLIENT_INVITATION_ACCEPTED')
         || (isSignedIn() && incoming().action in ['PUBLIC_USER_REGISTERED', 'PUBLIC_TASK_POSTED', 'PUBLIC_BID_SUBMITTED', 'PUBLIC_BID_RESPONDED', 'PUBLIC_WORK_SUBMITTED', 'PUBLIC_SUBMISSION_REVIEWED', 'PUBLIC_WITHDRAWAL_REQUESTED', 'PUBLIC_DISPUTE_OPENED', 'PUBLIC_PROFILE_UPDATED'])
       );
       allow update, delete: if false;

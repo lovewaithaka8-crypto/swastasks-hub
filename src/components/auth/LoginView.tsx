@@ -119,8 +119,23 @@ export function LoginView({
     setResendingVerification(true);
     setVerificationSent(null);
     try {
-      await sendEmailVerification(firebaseUser);
-      setVerificationSent(`Verification email sent to ${firebaseUser.email || 'your email'}.`);
+      try {
+        await sendEmailVerification(firebaseUser, {
+          url: `${window.location.origin}/login`,
+          handleCodeInApp: false,
+        });
+      } catch (innerErr) {
+        const raw = innerErr instanceof Error ? innerErr.message : String(innerErr);
+        if (
+          raw.includes('auth/unauthorized-continue-uri') ||
+          raw.includes('auth/invalid-continue-uri')
+        ) {
+          await sendEmailVerification(firebaseUser);
+        } else {
+          throw innerErr;
+        }
+      }
+      setVerificationSent(`Verification email sent to ${firebaseUser.email || 'your email'}. Check your inbox and spam folder.`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to send verification email.';
       setVerificationSent(msg);
@@ -206,11 +221,20 @@ export function LoginView({
                       disabled={refreshingStatus}
                       onClick={async () => {
                         setRefreshingStatus(true);
+                        setVerificationSent(null);
                         try {
                           await firebaseUser.reload().catch(() => undefined);
+                          await firebaseUser.getIdToken(true).catch(() => undefined);
                           const res = await refreshProfile();
                           if (res?.success && res.redirectTo && onAuthResolved) {
                             onAuthResolved(res.redirectTo);
+                          } else if (
+                            !firebaseUser.emailVerified ||
+                            res?.accountStatus === 'email_unverified'
+                          ) {
+                            setVerificationSent(
+                              'Email verification is not confirmed yet. Open the verification link sent to your inbox (including Spam), then click "I Have Verified My Email" again.'
+                            );
                           }
                         } finally {
                           setRefreshingStatus(false);

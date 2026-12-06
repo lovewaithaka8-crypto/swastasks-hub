@@ -976,7 +976,7 @@ export function buildEmailPreviewSrcDoc(params: {
   <div class="card">
     <div class="hdr">
       <div class="brand">SWAS TASKS Organization</div>
-      <div class="sub">Official Communication &middot; swastaskorg@gmail.com</div>
+      <div class="sub">Official Communication &middot; sswastasksorg@gmail.com</div>
     </div>
     <div class="content">
       <div class="subject">${escapeTxt(params.subject || '(No Subject)')}</div>
@@ -984,7 +984,7 @@ export function buildEmailPreviewSrcDoc(params: {
       ${safeCtaUrl && params.ctaLabel ? `<a class="cta" href="${escapeTxt(safeCtaUrl)}" target="_blank" rel="noopener noreferrer">${escapeTxt(params.ctaLabel)}</a>` : ''}
       ${safeSig ? `<div class="sig">${safeSig}</div>` : ''}
     </div>
-    <div class="ftr">${escapeTxt(params.footerText || 'Sent via SWAS TASKS Central Control Centre · Reply-To: swastaskorg@gmail.com')}</div>
+    <div class="ftr">${escapeTxt(params.footerText || 'Sent via SWAS TASKS Central Control Centre · Reply-To: sswastasksorg@gmail.com')}</div>
   </div>
 </body>
 </html>`;
@@ -1225,9 +1225,17 @@ export function subscribeFilteredCollection<T>(
   );
 }
 
-export async function resolveAccountBackend(): Promise<AccountResolutionResponse> {
+export async function resolveAccountBackend(
+  forceRefresh = false
+): Promise<AccountResolutionResponse> {
+  const headers: Record<string, string> = {};
+  if (forceRefresh && auth.currentUser) {
+    const freshToken = await auth.currentUser.getIdToken(true);
+    headers.Authorization = `Bearer ${freshToken}`;
+  }
   return apiFetch<AccountResolutionResponse>('/api/v1/auth/resolve-account', {
     method: 'POST',
+    headers,
     body: JSON.stringify({}),
   });
 }

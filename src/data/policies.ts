@@ -131,7 +131,7 @@ export const POLICY_CATEGORIES: PolicyCategory[] = [
     "code": "H",
     "slug": "communication-support",
     "title": "Communication & Support",
-    "description": "Official email (swastaskorg@gmail.com), SMS/WhatsApp notices, support tickets, response expectations, and respectful conduct.",
+    "description": "Official email (sswastasksorg@gmail.com), SMS/WhatsApp notices, support tickets, response expectations, and respectful conduct.",
     "order": 8,
     "enabled": true
   },
@@ -225,7 +225,7 @@ export const POLICIES: PolicyDocument[] = [
           "Each account holds an immutable role (Client or Worker) assigned during onboarding; dual-role abuse or cross-role manipulation is prohibited.",
           "Accepted bids bind the Client and Worker to the agreed budget, scope, and deadline unless modified through formal revision requests or documented support mediation.",
           "Client assignment approvals log verifiable pending_confirmation ledger transactions; no earning is treated as verified_settled without confirmed backend settlement.",
-          "Official platform communications originate from SWAS TASKS <swastaskorg@gmail.com> and in-app notification channels."
+          "Official platform communications originate from SWAS TASKS <sswastasksorg@gmail.com> and in-app notification channels."
         ]
       },
       {
@@ -278,7 +278,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "8. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Written compliance warning and mandatory corrective action.",
@@ -392,7 +392,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Task unpublishing, bid cancellation, violation point accrual, or workspace suspension."
@@ -493,14 +493,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Users can inspect and update profile preferences in Account Settings and request data export or erasure via Support or swastaskorg@gmail.com."
+          "Procedure: Users can inspect and update profile preferences in Account Settings and request data export or erasure via Support or sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "8. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized data scraping or doxxing results in immediate permanent ban and potential legal referral."
@@ -604,7 +604,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Session hijacking attempts trigger immediate token revocation and account security lockdowns."
@@ -711,7 +711,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Formal warning, messaging restriction, assignment cancellation, or permanent ban."
@@ -802,7 +802,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Listing removal, violation points, or account suspension."
@@ -892,7 +892,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate IP/account block and permanent ban for malicious interference."
@@ -985,7 +985,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Delayed payouts or account review if inaccurate records repeatedly cause failed settlements."
@@ -1088,7 +1088,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate task closure, forfeiture/reversal of fraudulent ledger entries, permanent ban, and regulatory reporting where required."
@@ -1180,7 +1180,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Misrepresentation of platform status or agency may result in account suspension."
@@ -1201,7 +1201,7 @@ export const POLICIES: PolicyDocument[] = [
     "title": "Legal Notice",
     "categoryId": "platform-general",
     "categoryTitle": "Platform & General Rules",
-    "summary": "Official platform identification, official correspondence address (swastaskorg@gmail.com), and formal legal contact channels.",
+    "summary": "Official platform identification, official correspondence address (sswastasksorg@gmail.com), and formal legal contact channels.",
     "status": "published",
     "version": "1.0",
     "effectiveDate": "2026-11-01",
@@ -1225,7 +1225,7 @@ export const POLICIES: PolicyDocument[] = [
           "This document establishes binding operational rules for Legal Notice on SWAS TASKS. Where a specific commercial threshold or statutory parameter is marked for administrator confirmation, SWAS TASKS enforces the currently published platform configuration until formally updated."
         ],
         "bullets": [
-          "Official electronic communications from SWAS TASKS are issued from swastaskorg@gmail.com with sender display name \"SWAS TASKS\".",
+          "Official electronic communications from SWAS TASKS are issued from sswastasksorg@gmail.com with sender display name \"SWAS TASKS\".",
           "Legal notices or compliance inquiries submitted by users or authorities should reference the relevant policy, UID, or task reference ID."
         ]
       },
@@ -1233,7 +1233,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "practical-example",
         "heading": "3. Practical Application Example",
         "paragraphs": [
-          "A rights holder seeking takedown of infringing task material emails swastaskorg@gmail.com with the task ID and ownership documentation."
+          "A rights holder seeking takedown of infringing task material emails sswastasksorg@gmail.com with the task ID and ownership documentation."
         ]
       },
       {
@@ -1243,7 +1243,7 @@ export const POLICIES: PolicyDocument[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Verify that official SWAS TASKS emails originate from swastaskorg@gmail.com or authenticated in-app Control Centre dispatches.",
+          "User Obligation: Verify that official SWAS TASKS emails originate from sswastasksorg@gmail.com or authenticated in-app Control Centre dispatches.",
           "Platform Responsibility: Maintain auditable outgoing email records and prompt legal correspondence routing."
         ]
       },
@@ -1264,14 +1264,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Direct formal legal notices to swastaskorg@gmail.com."
+          "Procedure: Direct formal legal notices to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Brand impersonation leads to permanent account termination and legal escalation."
@@ -1387,7 +1387,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "8. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Policy interpretation by SWAS TASKS compliance reviewers applies consistently across all users."
@@ -1482,7 +1482,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Incomplete or fraudulent registrations remain blocked from workspace actions and may be closed."
@@ -1574,7 +1574,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unverified accounts cannot transact; fraudulent verification attempts trigger immediate suspension."
@@ -1677,7 +1677,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Accounts failing activation checks remain restricted to the onboarding/verification gate."
@@ -1768,7 +1768,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Account closure and payout hold pending legal compliance verification."
@@ -1871,7 +1871,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate suspension of duplicate accounts, forfeiture of abusive incentives, and potential permanent ban."
@@ -1955,14 +1955,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Report suspected compromise immediately via Security Settings or swastaskorg@gmail.com."
+          "Procedure: Report suspected compromise immediately via Security Settings or sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Temporary protective freeze during credential recovery investigations."
@@ -2054,7 +2054,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Compromised passwords trigger forced password reset before withdrawal privileges resume."
@@ -2144,7 +2144,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Suspension or permanent termination of shared accounts."
@@ -2234,7 +2234,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Account restriction, rejected withdrawals, or permanent ban."
@@ -2324,7 +2324,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Disputed accounts may be locked until ownership is conclusively verified."
@@ -2414,7 +2414,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unresolved active obligations block voluntary deactivation until settled."
@@ -2466,7 +2466,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "practical-example",
         "heading": "3. Practical Application Example",
         "paragraphs": [
-          "A Client finishes their last active project, confirms final settlement records, and requests permanent closure via swastaskorg@gmail.com."
+          "A Client finishes their last active project, confirms final settlement records, and requests permanent closure via sswastasksorg@gmail.com."
         ]
       },
       {
@@ -2497,14 +2497,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Submit closure request in Help & Support or via swastaskorg@gmail.com -> identity confirmation -> final balance check -> closure confirmation."
+          "Procedure: Submit closure request in Help & Support or via sswastasksorg@gmail.com -> identity confirmation -> final balance check -> closure confirmation."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Closed accounts cannot be reopened; new access requires compliance review."
@@ -2578,7 +2578,7 @@ export const POLICIES: PolicyDocument[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Keep recovery email access active and contact swastaskorg@gmail.com promptly if primary email access is compromised.",
+          "User Obligation: Keep recovery email access active and contact sswastasksorg@gmail.com promptly if primary email access is compromised.",
           "Platform Responsibility: Protect payout destinations during recovery windows by blocking immediate unverified withdrawal changes."
         ]
       },
@@ -2599,14 +2599,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Use Forgot Password -> if email itself is lost, contact swastaskorg@gmail.com for manual compliance verification."
+          "Procedure: Use Forgot Password -> if email itself is lost, contact sswastasksorg@gmail.com for manual compliance verification."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fraudulent recovery attempts result in permanent account and IP blocks."
@@ -2697,7 +2697,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Invalid bids are rejected; abusive participation incurs violation points."
@@ -2787,7 +2787,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Scope abuse or abandonment triggers mediation and performance penalties."
@@ -2877,7 +2877,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Repeated abandonment of accepted assignments lowers workplace eligibility and triggers suspension."
@@ -2967,7 +2967,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Incomplete submissions receive revision requests or rejection."
@@ -3060,7 +3060,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fraudulent or empty submissions result in rejection, zero payout, and violation points."
@@ -3151,7 +3151,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Consistent sub-standard work may restrict access to specialized tasks or workplaces."
@@ -3241,7 +3241,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Payment reversal/non-approval for fabricated outputs and suspension for intentional falsification."
@@ -3331,7 +3331,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unexcused missed deadlines may allow Client cancellation and affect Worker reliability standing."
@@ -3433,7 +3433,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Abusive revision behavior may be overridden by administrative dispute review."
@@ -3523,7 +3523,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Clients caught using rejected deliverables face immediate balance recovery and suspension."
@@ -3614,7 +3614,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Bad-faith cancellations trigger financial recovery and violation points."
@@ -3704,7 +3704,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Warning, assignment forfeiture, or suspension for repeated evasion."
@@ -3794,7 +3794,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Reversal of fraudulent pending earnings, permanent ban of all colluding accounts."
@@ -3884,7 +3884,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Rejection of non-compliant deliverables and workplace access revocation."
@@ -3974,7 +3974,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Off-platform agreements forfeit platform dispute protection and may incur warnings."
@@ -4064,7 +4064,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Temporary limit on concurrent active assignments or removal from specialized workplaces."
@@ -4170,7 +4170,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Disputed or fraudulent earnings may be held, reversed, or forfeited upon confirmed violation."
@@ -4262,7 +4262,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Side-deal fee promises are unenforceable on SWAS TASKS."
@@ -4353,7 +4353,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Suspected wallet tampering locks payouts immediately pending forensic review."
@@ -4445,7 +4445,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fraudulent pending entries are cancelled before reaching available balances."
@@ -4547,7 +4547,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Over-balance or unverified withdrawal attempts are automatically rejected by backend rules."
@@ -4638,7 +4638,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Failed payouts trigger clear failure notes and balance restoration where applicable."
@@ -4734,7 +4734,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Requests failing verification checks are rejected with clear review notes."
@@ -4825,7 +4825,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fee calculation mismatches halt automated payout and require manual finance adjustment."
@@ -4927,7 +4927,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Out-of-bounds submissions fail client and backend validation."
@@ -5029,7 +5029,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Mismatched currency/bank submissions may be rejected by receiving banks and incur reversal delays."
@@ -5119,7 +5119,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Conversions attempted outside configured backend verification are invalid."
@@ -5221,7 +5221,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unconfigured FX APIs result in strict currency isolation."
@@ -5312,7 +5312,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Provider rejections mark the withdrawal Failed and surface the provider error note."
@@ -5405,7 +5405,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Mismatched bank names or wrong account numbers cause rejection or manual finance hold."
@@ -5495,7 +5495,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Carrier-rejected numbers return to Failed status and require correction before retry."
@@ -5585,7 +5585,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unclaimed or bounced wallet transfers incur reversal handling under Refund & Reversal rules."
@@ -5677,7 +5677,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Irreversible loss from user-supplied wrong network addresses cannot be recovered by SWAS TASKS."
@@ -5780,7 +5780,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Abusive chargebacks trigger immediate account suspension and debt recovery action."
@@ -5870,7 +5870,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Binding allocation of contested pending balances and penalties for bad-faith claims."
@@ -5962,7 +5962,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Attempting to cash out known erroneous credits constitutes Financial Fraud."
@@ -6053,7 +6053,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate freeze of suspicious balances, permanent ban, and lawful regulatory reporting."
@@ -6147,7 +6147,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized workplace access attempts trigger security alerts and access restriction."
@@ -6237,7 +6237,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "False skill misrepresentation can result in immediate assignment removal."
@@ -6327,7 +6327,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Bypassing a workplace restriction escalates to full account suspension."
@@ -6417,7 +6417,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Targeted coaching warning, workplace restriction, or deactivation for sustained non-performance."
@@ -6519,7 +6519,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Chronic unresponsiveness may lead to assignment reassignment and reliability penalties."
@@ -6602,14 +6602,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Report suspected confidentiality leaks immediately to swastaskorg@gmail.com."
+          "Procedure: Report suspected confidentiality leaks immediately to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate permanent ban and potential civil/statutory liability under applicable law."
@@ -6699,7 +6699,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Messaging suspension, warning points, or account termination."
@@ -6789,7 +6789,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Attempts to falsify platform logs result in immediate suspension."
@@ -6879,7 +6879,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Loss of access to specific workplace privileges."
@@ -6969,7 +6969,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Cross-client data leaks lead to immediate suspension."
@@ -7014,7 +7014,7 @@ export const POLICIES: PolicyDocument[] = [
         ],
         "bullets": [
           "Each department operates strictly within assigned duties: Operations (task workflow), Finance (settlement verification & payouts), Trust & Safety (fraud & enforcement), Support (tickets & appeals).",
-          "Official department circulars use the Central Control Centre and sender swastaskorg@gmail.com."
+          "Official department circulars use the Central Control Centre and sender sswastasksorg@gmail.com."
         ]
       },
       {
@@ -7059,7 +7059,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Departmental policy breaches trigger Staff Disciplinary Policy sanctions."
@@ -7149,7 +7149,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate payout freeze, ledger reversal of fraudulent amounts, and permanent ban."
@@ -7240,7 +7240,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Zero payout for cheated deliverables, violation points, or permanent ban."
@@ -7330,7 +7330,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Cancellation of manipulated bids/tasks and suspension of all participating accounts."
@@ -7420,7 +7420,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unresolved suspicious activity maintains hold until verified."
@@ -7510,7 +7510,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Permanent ban for malicious or commercial scraping bots."
@@ -7600,7 +7600,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Consolidation/closure of duplicates or permanent ban for intentional evasion."
@@ -7690,7 +7690,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Protective hold or restriction for deceptive location spoofing."
@@ -7752,7 +7752,7 @@ export const POLICIES: PolicyDocument[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Report accidental security bugs responsibly to swastaskorg@gmail.com.",
+          "User Obligation: Report accidental security bugs responsibly to sswastasksorg@gmail.com.",
           "Platform Responsibility: Maintain strict server-side auth verification and Zero-Trust Firestore security rules."
         ]
       },
@@ -7780,7 +7780,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate permanent ban and referral to law enforcement where applicable."
@@ -7864,14 +7864,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Send responsible security disclosures to swastaskorg@gmail.com."
+          "Procedure: Send responsible security disclosures to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Malicious cyber activity leads to immediate permanent ban and legal action."
@@ -7962,7 +7962,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Data exfiltration triggers immediate ban and breach escalation."
@@ -8053,7 +8053,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Non-cooperation or evidence tampering weighs against the obstructing party."
@@ -8144,7 +8144,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Submitting falsified evidence causes immediate appeal denial and permanent ban."
@@ -8234,7 +8234,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Warnings, violation points, feature restrictions, temporary suspension, balance forfeiture (for fraud), or permanent ban."
@@ -8325,7 +8325,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Failure to resolve critical verification holds may escalate to suspension."
@@ -8415,7 +8415,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unappealed or upheld severe suspensions convert to Account Termination or Permanent Ban."
@@ -8506,7 +8506,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Loss of platform privileges."
@@ -8596,7 +8596,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Permanent loss of all platform access and immediate closure of any linked evasion accounts."
@@ -8686,7 +8686,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Accumulated warnings trigger violation points and restrictions."
@@ -8776,7 +8776,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Crossing escalation thresholds activates restriction, suspension, or termination review."
@@ -8878,7 +8878,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Ranges from task edit requirement up to permanent ban."
@@ -8968,7 +8968,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Original action is either upheld, modified, or overturned with record correction."
@@ -9012,7 +9012,7 @@ export const POLICIES: PolicyDocument[] = [
           "This document establishes binding operational rules for Appeal Policy on SWAS TASKS. Where a specific commercial threshold or statutory parameter is marked for administrator confirmation, SWAS TASKS enforces the currently published platform configuration until formally updated."
         ],
         "bullets": [
-          "Appeals must be submitted through Help & Support or official email swastaskorg@gmail.com citing the user UID, notice reference, and factual explanation.",
+          "Appeals must be submitted through Help & Support or official email sswastasksorg@gmail.com citing the user UID, notice reference, and factual explanation.",
           "Users may attach verifiable external links, transaction references, or deliverable proofs.",
           "Filing an appeal in good faith never increases a user’s penalty."
         ]
@@ -9052,14 +9052,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Open Help & Support (or email swastaskorg@gmail.com) -> Submit Appeal & Evidence -> Independent Review -> Written Decision."
+          "Procedure: Open Help & Support (or email sswastasksorg@gmail.com) -> Submit Appeal & Evidence -> Independent Review -> Written Decision."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Successful appeals reverse erroneous penalties and restore account access."
@@ -9115,7 +9115,7 @@ export const POLICIES: PolicyDocument[] = [
           "This document establishes binding operational rules for Complaint Resolution Policy on SWAS TASKS. Where a specific commercial threshold or statutory parameter is marked for administrator confirmation, SWAS TASKS enforces the currently published platform configuration until formally updated."
         ],
         "bullets": [
-          "Complaints may be logged via Help & Support or emailed to swastaskorg@gmail.com.",
+          "Complaints may be logged via Help & Support or emailed to sswastasksorg@gmail.com.",
           "Complaints involving staff or reviewer conduct are escalated directly to Super Administrators."
         ]
       },
@@ -9161,7 +9161,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Confirmed internal service failures prompt corrective coaching or process updates."
@@ -9251,7 +9251,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Repeat serious violations after reinstatement typically result in permanent termination."
@@ -9271,7 +9271,7 @@ export const POLICIES: PolicyDocument[] = [
     "title": "Email Communication Policy",
     "categoryId": "communication-support",
     "categoryTitle": "Communication & Support",
-    "summary": "Establishes swastaskorg@gmail.com as the sole official SWAS TASKS email identity across the website and Central Control Centre.",
+    "summary": "Establishes sswastasksorg@gmail.com as the sole official SWAS TASKS email identity across the website and Central Control Centre.",
     "status": "published",
     "version": "1.0",
     "effectiveDate": "2026-11-01",
@@ -9295,7 +9295,7 @@ export const POLICIES: PolicyDocument[] = [
           "This document establishes binding operational rules for Email Communication Policy on SWAS TASKS. Where a specific commercial threshold or statutory parameter is marked for administrator confirmation, SWAS TASKS enforces the currently published platform configuration until formally updated."
         ],
         "bullets": [
-          "All official SWAS TASKS emails use Platform Name \"SWAS TASKS\", Official Email \"swastaskorg@gmail.com\", and Reply-To \"swastaskorg@gmail.com\".",
+          "All official SWAS TASKS emails use Platform Name \"SWAS TASKS\", Official Email \"sswastasksorg@gmail.com\", and Reply-To \"sswastasksorg@gmail.com\".",
           "Transactional email logs are recorded honestly in /emailLogs with true status (sent, failed, or not_configured); unconfigured SMTP never claims false delivery."
         ]
       },
@@ -9303,7 +9303,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "practical-example",
         "heading": "3. Practical Application Example",
         "paragraphs": [
-          "When a Worker submits a withdrawal request, any email confirmation is dispatched strictly from SWAS TASKS <swastaskorg@gmail.com> if SMTP credentials are active."
+          "When a Worker submits a withdrawal request, any email confirmation is dispatched strictly from SWAS TASKS <sswastasksorg@gmail.com> if SMTP credentials are active."
         ]
       },
       {
@@ -9324,7 +9324,7 @@ export const POLICIES: PolicyDocument[] = [
           "The following actions strictly violate this policy and may trigger automated security flags, manual compliance review, or account restrictions:"
         ],
         "bullets": [
-          "Spoofing swastaskorg@gmail.com or impersonating SWAS TASKS support via unofficial email domains."
+          "Spoofing sswastasksorg@gmail.com or impersonating SWAS TASKS support via unofficial email domains."
         ]
       },
       {
@@ -9334,14 +9334,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Configure optional email preferences in Account Settings; report suspicious emails to swastaskorg@gmail.com."
+          "Procedure: Configure optional email preferences in Account Settings; report suspicious emails to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Email spoofing or spam abuse results in immediate permanent ban."
@@ -9431,7 +9431,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unsolicited phone harassment using leaked data violates User Conduct rules."
@@ -9526,14 +9526,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Report impersonators via Help & Support or swastaskorg@gmail.com."
+          "Procedure: Report impersonators via Help & Support or sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Impersonation or advance-fee scams trigger immediate permanent bans."
@@ -9635,7 +9635,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Only Super Administrators may create policy_update notifications under Firestore rules."
@@ -9680,7 +9680,7 @@ export const POLICIES: PolicyDocument[] = [
         ],
         "bullets": [
           "Official announcements are authored strictly by authorized Administrators and logged with effective dates and change summaries.",
-          "General announcements may be mirrored to swastaskorg@gmail.com circulars when email delivery is configured."
+          "General announcements may be mirrored to sswastasksorg@gmail.com circulars when email delivery is configured."
         ]
       },
       {
@@ -9725,7 +9725,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Spreading fabricated platform announcements violates Community Standards."
@@ -9759,7 +9759,7 @@ export const POLICIES: PolicyDocument[] = [
         "heading": "1. Purpose & Scope",
         "paragraphs": [
           "Enables fast, traceable assistance for task, payment, account, and policy questions.",
-          "Applies to the in-app Help & Support ticket desk and official email swastaskorg@gmail.com."
+          "Applies to the in-app Help & Support ticket desk and official email sswastasksorg@gmail.com."
         ]
       },
       {
@@ -9815,7 +9815,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Abusive or spam ticket behavior incurs support channel restrictions."
@@ -9905,7 +9905,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Duplicate spam tickets may be merged or closed."
@@ -10007,7 +10007,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Warnings, chat restrictions, or suspension."
@@ -10041,7 +10041,7 @@ export const POLICIES: PolicyDocument[] = [
         "heading": "1. Purpose & Scope",
         "paragraphs": [
           "Ensures support agents can assist users safely and efficiently without abuse.",
-          "Applies to Support tickets, appeal threads, and emails sent to swastaskorg@gmail.com."
+          "Applies to Support tickets, appeal threads, and emails sent to sswastasksorg@gmail.com."
         ]
       },
       {
@@ -10097,7 +10097,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Support restriction, account suspension, or permanent ban."
@@ -10187,7 +10187,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Maliciously injected or oversized fields are rejected by backend schema rules."
@@ -10277,7 +10277,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized internal data processing triggers Staff Disciplinary sanctions."
@@ -10367,7 +10367,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Oversized or malformed payloads are blocked at database rule level."
@@ -10457,7 +10457,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Mandatory statutory retention overrides voluntary deletion for financial audit records."
@@ -10531,7 +10531,7 @@ export const POLICIES: PolicyDocument[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Submit formal account erasure requests from your verified email via Help & Support or swastaskorg@gmail.com.",
+          "User Obligation: Submit formal account erasure requests from your verified email via Help & Support or sswastasksorg@gmail.com.",
           "Platform Responsibility: Process eligible deletion requests promptly and confirm which immutable legal ledger records remain archived."
         ]
       },
@@ -10559,7 +10559,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Deletion of core account data permanently terminates workspace login access."
@@ -10604,7 +10604,7 @@ export const POLICIES: PolicyDocument[] = [
         ],
         "bullets": [
           "Users have continuous self-service read access to their Profile, Transactions, Withdrawals, Payout Accounts (masked), Notifications, and My Accepted Policies.",
-          "Additional formal copy requests may be submitted via Help & Support or swastaskorg@gmail.com."
+          "Additional formal copy requests may be submitted via Help & Support or sswastasksorg@gmail.com."
         ]
       },
       {
@@ -10649,7 +10649,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized access requests for other users’ data are denied immediately."
@@ -10739,7 +10739,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized third-party data disclosure results in permanent termination."
@@ -10829,7 +10829,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Malicious third-party links cause immediate task removal and suspension."
@@ -10874,7 +10874,7 @@ export const POLICIES: PolicyDocument[] = [
         ],
         "bullets": [
           "Upon detecting a potential breach, Super Administrators immediately isolate affected routes, revoke compromised tokens/keys, and preserve audit logs.",
-          "Affected users are notified honestly through in-app security alerts and official email (swastaskorg@gmail.com) with protective remediation steps."
+          "Affected users are notified honestly through in-app security alerts and official email (sswastasksorg@gmail.com) with protective remediation steps."
         ]
       },
       {
@@ -10891,7 +10891,7 @@ export const POLICIES: PolicyDocument[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Report suspected account or data exposure immediately to swastaskorg@gmail.com.",
+          "User Obligation: Report suspected account or data exposure immediately to sswastasksorg@gmail.com.",
           "Platform Responsibility: Investigate transparently without covering up verified security incidents."
         ]
       },
@@ -10919,7 +10919,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Staff or users concealing breaches face severe disciplinary or legal sanctions."
@@ -10976,7 +10976,7 @@ export const POLICIES: PolicyDocument[] = [
         ],
         "bullets": [
           "Users may update display name, bio, skills, phone, country, and notification preferences directly in Account Settings.",
-          "Formal rights requests (access copy, rectification of locked fields, or erasure) may be submitted via Help & Support or swastaskorg@gmail.com."
+          "Formal rights requests (access copy, rectification of locked fields, or erasure) may be submitted via Help & Support or sswastasksorg@gmail.com."
         ]
       },
       {
@@ -11021,7 +11021,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unresolved privacy complaints may also be escalated to competent data protection authorities."
@@ -11111,7 +11111,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized script injection is treated as a security violation."
@@ -11201,7 +11201,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Abusive referrals void all pending commissions and suspend involved accounts."
@@ -11303,7 +11303,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Forfeiture of referral earnings and permanent ban from promotional programs or the platform."
@@ -11393,7 +11393,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fraudulent qualification forfeits all campaign bonuses."
@@ -11450,7 +11450,7 @@ export const POLICIES: PolicyDocument[] = [
         ],
         "bullets": [
           "Promotional terms are valid strictly within stated start and end timestamps and may be capped or modified upon notice.",
-          "Only campaigns published in official SWAS TASKS Announcements or swastaskorg@gmail.com circulars are genuine."
+          "Only campaigns published in official SWAS TASKS Announcements or sswastasksorg@gmail.com circulars are genuine."
         ]
       },
       {
@@ -11495,7 +11495,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Misrepresentation of promotions incurs conduct penalties."
@@ -11585,7 +11585,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Ineligible claims are declined with clear explanation."
@@ -11675,7 +11675,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Intentional abuse escalates to Promotional Abuse enforcement."
@@ -11765,7 +11765,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Loss of promotional eligibility, reversal of abusive rewards, and potential ban."
@@ -11855,7 +11855,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Reversed qualifying tasks automatically cancel pending referral commissions."
@@ -11915,7 +11915,7 @@ export const POLICIES: PolicyDocument[] = [
         "bullets": [
           "Staff must act impartially, politely, and strictly within documented policies and assigned role permissions.",
           "Soliciting or accepting gifts, bribes, kickbacks, or favors from Clients or Workers is strictly prohibited.",
-          "Staff must use only official swastaskorg@gmail.com and Central Control Centre tools for official duties."
+          "Staff must use only official sswastasksorg@gmail.com and Central Control Centre tools for official duties."
         ]
       },
       {
@@ -11953,14 +11953,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Suspected staff misconduct can be reported confidentially to swastaskorg@gmail.com for Super Admin audit."
+          "Procedure: Suspected staff misconduct can be reported confidentially to sswastasksorg@gmail.com for Super Admin audit."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate access revocation, Staff Disciplinary sanctions, and termination."
@@ -12051,7 +12051,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Privilege revocation and internal governance review."
@@ -12134,14 +12134,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Report improper agent conduct to swastaskorg@gmail.com."
+          "Procedure: Report improper agent conduct to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate revocation of agent status and permanent platform ban."
@@ -12231,7 +12231,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Biased or negligent reviewing results in removal from reviewer duties."
@@ -12321,7 +12321,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Manager authority suspension for verified abuse."
@@ -12411,7 +12411,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Access violation leads to immediate termination and security audit."
@@ -12500,7 +12500,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate dismissal and legal remedies."
@@ -12590,7 +12590,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Undisclosed self-dealing results in termination and reversal of tainted decisions."
@@ -12680,7 +12680,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Verified admin abuse leads to immediate credential revocation."
@@ -12742,7 +12742,7 @@ export const POLICIES: PolicyDocument[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Users impacted by staff misconduct should report details to swastaskorg@gmail.com.",
+          "User Obligation: Users impacted by staff misconduct should report details to sswastasksorg@gmail.com.",
           "Platform Responsibility: Remediate any user harm caused by confirmed internal misconduct."
         ]
       },
@@ -12770,7 +12770,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Written reprimand, reassignment, suspension, termination, or legal referral."
@@ -12860,7 +12860,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized lookups trigger immediate disciplinary action."
@@ -12950,7 +12950,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Audit discrepancies halt affected automated workflows until reconciled."
@@ -13040,7 +13040,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "If any clause is held unenforceable under local law, remaining provisions stay in full effect."
@@ -13142,7 +13142,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Confirmed non-compliance in disputes informs enforcement and financial settlement rulings."
@@ -13204,7 +13204,7 @@ export const POLICIES: PolicyDocument[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Submit written notice to swastaskorg@gmail.com detailing unresolved claims before initiating formal external proceedings.",
+          "User Obligation: Submit written notice to sswastasksorg@gmail.com detailing unresolved claims before initiating formal external proceedings.",
           "Platform Responsibility: Participate in good faith during documented formal dispute notices."
         ]
       },
@@ -13232,7 +13232,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "No unconfigured arbitration forum is imposed until finalized by Administrator legal review."
@@ -13334,7 +13334,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Liability caps remain subject to applicable statutory rules."
@@ -13436,7 +13436,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Excused non-performance still requires fair reconciliation of unearned advance funds if tasks cannot proceed."
@@ -13520,14 +13520,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: IP ownership disputes may be submitted with supporting proof to swastaskorg@gmail.com."
+          "Procedure: IP ownership disputes may be submitted with supporting proof to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "IP theft triggers content removal, payment forfeiture, and account termination."
@@ -13572,7 +13572,7 @@ export const POLICIES: PolicyDocument[] = [
         ],
         "bullets": [
           "Users must not post tasks requesting copyrighted piracy or submit plagiarized copyrighted materials.",
-          "Rights holders may submit detailed copyright takedown notices to swastaskorg@gmail.com identifying the infringing task/profile and proof of ownership."
+          "Rights holders may submit detailed copyright takedown notices to sswastasksorg@gmail.com identifying the infringing task/profile and proof of ownership."
         ]
       },
       {
@@ -13610,14 +13610,14 @@ export const POLICIES: PolicyDocument[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Send takedown notice to swastaskorg@gmail.com -> Content disabled -> Counter-notice opportunity -> Resolution."
+          "Procedure: Send takedown notice to sswastasksorg@gmail.com -> Content disabled -> Counter-notice opportunity -> Resolution."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Repeat copyright infringers receive permanent termination."
@@ -13707,7 +13707,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Malicious or infringing third-party links result in immediate removal and sanctions."
@@ -13798,7 +13798,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Users declining material updated terms may cease new tasks and close accounts while settling legitimate existing verified balances."
@@ -13888,7 +13888,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Accounts engaging in unlawful activity face immediate termination and asset freeze where legally mandated."
@@ -13945,7 +13945,7 @@ export const POLICIES: PolicyDocument[] = [
         ],
         "bullets": [
           "SWAS TASKS discloses private user or ledger records externally ONLY upon valid, legally binding process or verified urgent safety/fraud prevention necessity.",
-          "All official legal requests must be verified by Super Administrators via swastaskorg@gmail.com before processing."
+          "All official legal requests must be verified by Super Administrators via sswastasksorg@gmail.com before processing."
         ]
       },
       {
@@ -13990,7 +13990,7 @@ export const POLICIES: PolicyDocument[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fraudulent impersonation of regulators triggers immediate permanent ban and criminal referral."
@@ -14076,7 +14076,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "Each account holds an immutable role (Client or Worker) assigned during onboarding; dual-role abuse or cross-role manipulation is prohibited.",
           "Accepted bids bind the Client and Worker to the agreed budget, scope, and deadline unless modified through formal revision requests or documented support mediation.",
           "Client assignment approvals log verifiable pending_confirmation ledger transactions; no earning is treated as verified_settled without confirmed backend settlement.",
-          "Official platform communications originate from SWAS TASKS <swastaskorg@gmail.com> and in-app notification channels."
+          "Official platform communications originate from SWAS TASKS <sswastasksorg@gmail.com> and in-app notification channels."
         ]
       },
       {
@@ -14129,7 +14129,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "8. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Written compliance warning and mandatory corrective action.",
@@ -14230,7 +14230,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Task unpublishing, bid cancellation, violation point accrual, or workspace suspension."
@@ -14320,14 +14320,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Users can inspect and update profile preferences in Account Settings and request data export or erasure via Support or swastaskorg@gmail.com."
+          "Procedure: Users can inspect and update profile preferences in Account Settings and request data export or erasure via Support or sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "8. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized data scraping or doxxing results in immediate permanent ban and potential legal referral."
@@ -14420,7 +14420,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Session hijacking attempts trigger immediate token revocation and account security lockdowns."
@@ -14515,7 +14515,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Formal warning, messaging restriction, assignment cancellation, or permanent ban."
@@ -14598,7 +14598,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Listing removal, violation points, or account suspension."
@@ -14681,7 +14681,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate IP/account block and permanent ban for malicious interference."
@@ -14766,7 +14766,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Delayed payouts or account review if inaccurate records repeatedly cause failed settlements."
@@ -14860,7 +14860,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate task closure, forfeiture/reversal of fraudulent ledger entries, permanent ban, and regulatory reporting where required."
@@ -14944,7 +14944,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Misrepresentation of platform status or agency may result in account suspension."
@@ -14964,7 +14964,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
     "changeReason": "Initial published SWAS TASKS governance baseline.",
     "materialChange": false,
     "requiresReacceptance": false,
-    "summarySnapshot": "Official platform identification, official correspondence address (swastaskorg@gmail.com), and formal legal contact channels.",
+    "summarySnapshot": "Official platform identification, official correspondence address (sswastasksorg@gmail.com), and formal legal contact channels.",
     "sectionsSnapshot": [
       {
         "id": "purpose-and-scope",
@@ -14981,7 +14981,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "This document establishes binding operational rules for Legal Notice on SWAS TASKS. Where a specific commercial threshold or statutory parameter is marked for administrator confirmation, SWAS TASKS enforces the currently published platform configuration until formally updated."
         ],
         "bullets": [
-          "Official electronic communications from SWAS TASKS are issued from swastaskorg@gmail.com with sender display name \"SWAS TASKS\".",
+          "Official electronic communications from SWAS TASKS are issued from sswastasksorg@gmail.com with sender display name \"SWAS TASKS\".",
           "Legal notices or compliance inquiries submitted by users or authorities should reference the relevant policy, UID, or task reference ID."
         ]
       },
@@ -14989,7 +14989,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "practical-example",
         "heading": "3. Practical Application Example",
         "paragraphs": [
-          "A rights holder seeking takedown of infringing task material emails swastaskorg@gmail.com with the task ID and ownership documentation."
+          "A rights holder seeking takedown of infringing task material emails sswastasksorg@gmail.com with the task ID and ownership documentation."
         ]
       },
       {
@@ -14999,7 +14999,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Verify that official SWAS TASKS emails originate from swastaskorg@gmail.com or authenticated in-app Control Centre dispatches.",
+          "User Obligation: Verify that official SWAS TASKS emails originate from sswastasksorg@gmail.com or authenticated in-app Control Centre dispatches.",
           "Platform Responsibility: Maintain auditable outgoing email records and prompt legal correspondence routing."
         ]
       },
@@ -15020,14 +15020,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Direct formal legal notices to swastaskorg@gmail.com."
+          "Procedure: Direct formal legal notices to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Brand impersonation leads to permanent account termination and legal escalation."
@@ -15134,7 +15134,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "8. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Policy interpretation by SWAS TASKS compliance reviewers applies consistently across all users."
@@ -15221,7 +15221,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Incomplete or fraudulent registrations remain blocked from workspace actions and may be closed."
@@ -15305,7 +15305,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unverified accounts cannot transact; fraudulent verification attempts trigger immediate suspension."
@@ -15398,7 +15398,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Accounts failing activation checks remain restricted to the onboarding/verification gate."
@@ -15482,7 +15482,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Account closure and payout hold pending legal compliance verification."
@@ -15576,7 +15576,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate suspension of duplicate accounts, forfeiture of abusive incentives, and potential permanent ban."
@@ -15653,14 +15653,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Report suspected compromise immediately via Security Settings or swastaskorg@gmail.com."
+          "Procedure: Report suspected compromise immediately via Security Settings or sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Temporary protective freeze during credential recovery investigations."
@@ -15744,7 +15744,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Compromised passwords trigger forced password reset before withdrawal privileges resume."
@@ -15827,7 +15827,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Suspension or permanent termination of shared accounts."
@@ -15910,7 +15910,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Account restriction, rejected withdrawals, or permanent ban."
@@ -15993,7 +15993,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Disputed accounts may be locked until ownership is conclusively verified."
@@ -16076,7 +16076,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unresolved active obligations block voluntary deactivation until settled."
@@ -16121,7 +16121,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "practical-example",
         "heading": "3. Practical Application Example",
         "paragraphs": [
-          "A Client finishes their last active project, confirms final settlement records, and requests permanent closure via swastaskorg@gmail.com."
+          "A Client finishes their last active project, confirms final settlement records, and requests permanent closure via sswastasksorg@gmail.com."
         ]
       },
       {
@@ -16152,14 +16152,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Submit closure request in Help & Support or via swastaskorg@gmail.com -> identity confirmation -> final balance check -> closure confirmation."
+          "Procedure: Submit closure request in Help & Support or via sswastasksorg@gmail.com -> identity confirmation -> final balance check -> closure confirmation."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Closed accounts cannot be reopened; new access requires compliance review."
@@ -16224,7 +16224,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Keep recovery email access active and contact swastaskorg@gmail.com promptly if primary email access is compromised.",
+          "User Obligation: Keep recovery email access active and contact sswastasksorg@gmail.com promptly if primary email access is compromised.",
           "Platform Responsibility: Protect payout destinations during recovery windows by blocking immediate unverified withdrawal changes."
         ]
       },
@@ -16245,14 +16245,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Use Forgot Password -> if email itself is lost, contact swastaskorg@gmail.com for manual compliance verification."
+          "Procedure: Use Forgot Password -> if email itself is lost, contact sswastasksorg@gmail.com for manual compliance verification."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fraudulent recovery attempts result in permanent account and IP blocks."
@@ -16336,7 +16336,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Invalid bids are rejected; abusive participation incurs violation points."
@@ -16419,7 +16419,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Scope abuse or abandonment triggers mediation and performance penalties."
@@ -16502,7 +16502,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Repeated abandonment of accepted assignments lowers workplace eligibility and triggers suspension."
@@ -16585,7 +16585,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Incomplete submissions receive revision requests or rejection."
@@ -16669,7 +16669,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fraudulent or empty submissions result in rejection, zero payout, and violation points."
@@ -16752,7 +16752,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Consistent sub-standard work may restrict access to specialized tasks or workplaces."
@@ -16835,7 +16835,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Payment reversal/non-approval for fabricated outputs and suspension for intentional falsification."
@@ -16918,7 +16918,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unexcused missed deadlines may allow Client cancellation and affect Worker reliability standing."
@@ -17011,7 +17011,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Abusive revision behavior may be overridden by administrative dispute review."
@@ -17094,7 +17094,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Clients caught using rejected deliverables face immediate balance recovery and suspension."
@@ -17178,7 +17178,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Bad-faith cancellations trigger financial recovery and violation points."
@@ -17261,7 +17261,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Warning, assignment forfeiture, or suspension for repeated evasion."
@@ -17344,7 +17344,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Reversal of fraudulent pending earnings, permanent ban of all colluding accounts."
@@ -17427,7 +17427,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Rejection of non-compliant deliverables and workplace access revocation."
@@ -17510,7 +17510,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Off-platform agreements forfeit platform dispute protection and may incur warnings."
@@ -17593,7 +17593,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Temporary limit on concurrent active assignments or removal from specialized workplaces."
@@ -17687,7 +17687,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Disputed or fraudulent earnings may be held, reversed, or forfeited upon confirmed violation."
@@ -17770,7 +17770,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Side-deal fee promises are unenforceable on SWAS TASKS."
@@ -17854,7 +17854,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Suspected wallet tampering locks payouts immediately pending forensic review."
@@ -17938,7 +17938,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fraudulent pending entries are cancelled before reaching available balances."
@@ -18031,7 +18031,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Over-balance or unverified withdrawal attempts are automatically rejected by backend rules."
@@ -18115,7 +18115,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Failed payouts trigger clear failure notes and balance restoration where applicable."
@@ -18200,7 +18200,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Requests failing verification checks are rejected with clear review notes."
@@ -18283,7 +18283,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fee calculation mismatches halt automated payout and require manual finance adjustment."
@@ -18376,7 +18376,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Out-of-bounds submissions fail client and backend validation."
@@ -18469,7 +18469,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Mismatched currency/bank submissions may be rejected by receiving banks and incur reversal delays."
@@ -18552,7 +18552,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Conversions attempted outside configured backend verification are invalid."
@@ -18645,7 +18645,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unconfigured FX APIs result in strict currency isolation."
@@ -18729,7 +18729,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Provider rejections mark the withdrawal Failed and surface the provider error note."
@@ -18813,7 +18813,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Mismatched bank names or wrong account numbers cause rejection or manual finance hold."
@@ -18896,7 +18896,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Carrier-rejected numbers return to Failed status and require correction before retry."
@@ -18979,7 +18979,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unclaimed or bounced wallet transfers incur reversal handling under Refund & Reversal rules."
@@ -19064,7 +19064,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Irreversible loss from user-supplied wrong network addresses cannot be recovered by SWAS TASKS."
@@ -19158,7 +19158,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Abusive chargebacks trigger immediate account suspension and debt recovery action."
@@ -19241,7 +19241,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Binding allocation of contested pending balances and penalties for bad-faith claims."
@@ -19325,7 +19325,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Attempting to cash out known erroneous credits constitutes Financial Fraud."
@@ -19409,7 +19409,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate freeze of suspicious balances, permanent ban, and lawful regulatory reporting."
@@ -19493,7 +19493,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized workplace access attempts trigger security alerts and access restriction."
@@ -19576,7 +19576,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "False skill misrepresentation can result in immediate assignment removal."
@@ -19659,7 +19659,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Bypassing a workplace restriction escalates to full account suspension."
@@ -19742,7 +19742,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Targeted coaching warning, workplace restriction, or deactivation for sustained non-performance."
@@ -19835,7 +19835,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Chronic unresponsiveness may lead to assignment reassignment and reliability penalties."
@@ -19911,14 +19911,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Report suspected confidentiality leaks immediately to swastaskorg@gmail.com."
+          "Procedure: Report suspected confidentiality leaks immediately to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate permanent ban and potential civil/statutory liability under applicable law."
@@ -20001,7 +20001,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Messaging suspension, warning points, or account termination."
@@ -20084,7 +20084,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Attempts to falsify platform logs result in immediate suspension."
@@ -20167,7 +20167,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Loss of access to specific workplace privileges."
@@ -20250,7 +20250,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Cross-client data leaks lead to immediate suspension."
@@ -20288,7 +20288,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         ],
         "bullets": [
           "Each department operates strictly within assigned duties: Operations (task workflow), Finance (settlement verification & payouts), Trust & Safety (fraud & enforcement), Support (tickets & appeals).",
-          "Official department circulars use the Central Control Centre and sender swastaskorg@gmail.com."
+          "Official department circulars use the Central Control Centre and sender sswastasksorg@gmail.com."
         ]
       },
       {
@@ -20333,7 +20333,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Departmental policy breaches trigger Staff Disciplinary Policy sanctions."
@@ -20416,7 +20416,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate payout freeze, ledger reversal of fraudulent amounts, and permanent ban."
@@ -20499,7 +20499,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Zero payout for cheated deliverables, violation points, or permanent ban."
@@ -20582,7 +20582,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Cancellation of manipulated bids/tasks and suspension of all participating accounts."
@@ -20665,7 +20665,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unresolved suspicious activity maintains hold until verified."
@@ -20748,7 +20748,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Permanent ban for malicious or commercial scraping bots."
@@ -20831,7 +20831,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Consolidation/closure of duplicates or permanent ban for intentional evasion."
@@ -20914,7 +20914,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Protective hold or restriction for deceptive location spoofing."
@@ -20969,7 +20969,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Report accidental security bugs responsibly to swastaskorg@gmail.com.",
+          "User Obligation: Report accidental security bugs responsibly to sswastasksorg@gmail.com.",
           "Platform Responsibility: Maintain strict server-side auth verification and Zero-Trust Firestore security rules."
         ]
       },
@@ -20997,7 +20997,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate permanent ban and referral to law enforcement where applicable."
@@ -21074,14 +21074,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Send responsible security disclosures to swastaskorg@gmail.com."
+          "Procedure: Send responsible security disclosures to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Malicious cyber activity leads to immediate permanent ban and legal action."
@@ -21165,7 +21165,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Data exfiltration triggers immediate ban and breach escalation."
@@ -21248,7 +21248,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Non-cooperation or evidence tampering weighs against the obstructing party."
@@ -21331,7 +21331,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Submitting falsified evidence causes immediate appeal denial and permanent ban."
@@ -21414,7 +21414,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Warnings, violation points, feature restrictions, temporary suspension, balance forfeiture (for fraud), or permanent ban."
@@ -21497,7 +21497,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Failure to resolve critical verification holds may escalate to suspension."
@@ -21580,7 +21580,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unappealed or upheld severe suspensions convert to Account Termination or Permanent Ban."
@@ -21663,7 +21663,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Loss of platform privileges."
@@ -21746,7 +21746,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Permanent loss of all platform access and immediate closure of any linked evasion accounts."
@@ -21829,7 +21829,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Accumulated warnings trigger violation points and restrictions."
@@ -21912,7 +21912,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Crossing escalation thresholds activates restriction, suspension, or termination review."
@@ -22005,7 +22005,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Ranges from task edit requirement up to permanent ban."
@@ -22088,7 +22088,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Original action is either upheld, modified, or overturned with record correction."
@@ -22125,7 +22125,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "This document establishes binding operational rules for Appeal Policy on SWAS TASKS. Where a specific commercial threshold or statutory parameter is marked for administrator confirmation, SWAS TASKS enforces the currently published platform configuration until formally updated."
         ],
         "bullets": [
-          "Appeals must be submitted through Help & Support or official email swastaskorg@gmail.com citing the user UID, notice reference, and factual explanation.",
+          "Appeals must be submitted through Help & Support or official email sswastasksorg@gmail.com citing the user UID, notice reference, and factual explanation.",
           "Users may attach verifiable external links, transaction references, or deliverable proofs.",
           "Filing an appeal in good faith never increases a user’s penalty."
         ]
@@ -22165,14 +22165,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Open Help & Support (or email swastaskorg@gmail.com) -> Submit Appeal & Evidence -> Independent Review -> Written Decision."
+          "Procedure: Open Help & Support (or email sswastasksorg@gmail.com) -> Submit Appeal & Evidence -> Independent Review -> Written Decision."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Successful appeals reverse erroneous penalties and restore account access."
@@ -22219,7 +22219,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "This document establishes binding operational rules for Complaint Resolution Policy on SWAS TASKS. Where a specific commercial threshold or statutory parameter is marked for administrator confirmation, SWAS TASKS enforces the currently published platform configuration until formally updated."
         ],
         "bullets": [
-          "Complaints may be logged via Help & Support or emailed to swastaskorg@gmail.com.",
+          "Complaints may be logged via Help & Support or emailed to sswastasksorg@gmail.com.",
           "Complaints involving staff or reviewer conduct are escalated directly to Super Administrators."
         ]
       },
@@ -22265,7 +22265,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Confirmed internal service failures prompt corrective coaching or process updates."
@@ -22348,7 +22348,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Repeat serious violations after reinstatement typically result in permanent termination."
@@ -22368,7 +22368,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
     "changeReason": "Initial published SWAS TASKS governance baseline.",
     "materialChange": false,
     "requiresReacceptance": false,
-    "summarySnapshot": "Establishes swastaskorg@gmail.com as the sole official SWAS TASKS email identity across the website and Central Control Centre.",
+    "summarySnapshot": "Establishes sswastasksorg@gmail.com as the sole official SWAS TASKS email identity across the website and Central Control Centre.",
     "sectionsSnapshot": [
       {
         "id": "purpose-and-scope",
@@ -22385,7 +22385,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "This document establishes binding operational rules for Email Communication Policy on SWAS TASKS. Where a specific commercial threshold or statutory parameter is marked for administrator confirmation, SWAS TASKS enforces the currently published platform configuration until formally updated."
         ],
         "bullets": [
-          "All official SWAS TASKS emails use Platform Name \"SWAS TASKS\", Official Email \"swastaskorg@gmail.com\", and Reply-To \"swastaskorg@gmail.com\".",
+          "All official SWAS TASKS emails use Platform Name \"SWAS TASKS\", Official Email \"sswastasksorg@gmail.com\", and Reply-To \"sswastasksorg@gmail.com\".",
           "Transactional email logs are recorded honestly in /emailLogs with true status (sent, failed, or not_configured); unconfigured SMTP never claims false delivery."
         ]
       },
@@ -22393,7 +22393,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "practical-example",
         "heading": "3. Practical Application Example",
         "paragraphs": [
-          "When a Worker submits a withdrawal request, any email confirmation is dispatched strictly from SWAS TASKS <swastaskorg@gmail.com> if SMTP credentials are active."
+          "When a Worker submits a withdrawal request, any email confirmation is dispatched strictly from SWAS TASKS <sswastasksorg@gmail.com> if SMTP credentials are active."
         ]
       },
       {
@@ -22414,7 +22414,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "The following actions strictly violate this policy and may trigger automated security flags, manual compliance review, or account restrictions:"
         ],
         "bullets": [
-          "Spoofing swastaskorg@gmail.com or impersonating SWAS TASKS support via unofficial email domains."
+          "Spoofing sswastasksorg@gmail.com or impersonating SWAS TASKS support via unofficial email domains."
         ]
       },
       {
@@ -22424,14 +22424,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Configure optional email preferences in Account Settings; report suspicious emails to swastaskorg@gmail.com."
+          "Procedure: Configure optional email preferences in Account Settings; report suspicious emails to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Email spoofing or spam abuse results in immediate permanent ban."
@@ -22514,7 +22514,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unsolicited phone harassment using leaked data violates User Conduct rules."
@@ -22600,14 +22600,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Report impersonators via Help & Support or swastaskorg@gmail.com."
+          "Procedure: Report impersonators via Help & Support or sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Impersonation or advance-fee scams trigger immediate permanent bans."
@@ -22700,7 +22700,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Only Super Administrators may create policy_update notifications under Firestore rules."
@@ -22738,7 +22738,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         ],
         "bullets": [
           "Official announcements are authored strictly by authorized Administrators and logged with effective dates and change summaries.",
-          "General announcements may be mirrored to swastaskorg@gmail.com circulars when email delivery is configured."
+          "General announcements may be mirrored to sswastasksorg@gmail.com circulars when email delivery is configured."
         ]
       },
       {
@@ -22783,7 +22783,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Spreading fabricated platform announcements violates Community Standards."
@@ -22810,7 +22810,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "heading": "1. Purpose & Scope",
         "paragraphs": [
           "Enables fast, traceable assistance for task, payment, account, and policy questions.",
-          "Applies to the in-app Help & Support ticket desk and official email swastaskorg@gmail.com."
+          "Applies to the in-app Help & Support ticket desk and official email sswastasksorg@gmail.com."
         ]
       },
       {
@@ -22866,7 +22866,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Abusive or spam ticket behavior incurs support channel restrictions."
@@ -22949,7 +22949,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Duplicate spam tickets may be merged or closed."
@@ -23042,7 +23042,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Warnings, chat restrictions, or suspension."
@@ -23069,7 +23069,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "heading": "1. Purpose & Scope",
         "paragraphs": [
           "Ensures support agents can assist users safely and efficiently without abuse.",
-          "Applies to Support tickets, appeal threads, and emails sent to swastaskorg@gmail.com."
+          "Applies to Support tickets, appeal threads, and emails sent to sswastasksorg@gmail.com."
         ]
       },
       {
@@ -23125,7 +23125,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Support restriction, account suspension, or permanent ban."
@@ -23208,7 +23208,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Maliciously injected or oversized fields are rejected by backend schema rules."
@@ -23291,7 +23291,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized internal data processing triggers Staff Disciplinary sanctions."
@@ -23374,7 +23374,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Oversized or malformed payloads are blocked at database rule level."
@@ -23457,7 +23457,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Mandatory statutory retention overrides voluntary deletion for financial audit records."
@@ -23522,7 +23522,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Submit formal account erasure requests from your verified email via Help & Support or swastaskorg@gmail.com.",
+          "User Obligation: Submit formal account erasure requests from your verified email via Help & Support or sswastasksorg@gmail.com.",
           "Platform Responsibility: Process eligible deletion requests promptly and confirm which immutable legal ledger records remain archived."
         ]
       },
@@ -23550,7 +23550,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Deletion of core account data permanently terminates workspace login access."
@@ -23588,7 +23588,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         ],
         "bullets": [
           "Users have continuous self-service read access to their Profile, Transactions, Withdrawals, Payout Accounts (masked), Notifications, and My Accepted Policies.",
-          "Additional formal copy requests may be submitted via Help & Support or swastaskorg@gmail.com."
+          "Additional formal copy requests may be submitted via Help & Support or sswastasksorg@gmail.com."
         ]
       },
       {
@@ -23633,7 +23633,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized access requests for other users’ data are denied immediately."
@@ -23716,7 +23716,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized third-party data disclosure results in permanent termination."
@@ -23799,7 +23799,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Malicious third-party links cause immediate task removal and suspension."
@@ -23837,7 +23837,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         ],
         "bullets": [
           "Upon detecting a potential breach, Super Administrators immediately isolate affected routes, revoke compromised tokens/keys, and preserve audit logs.",
-          "Affected users are notified honestly through in-app security alerts and official email (swastaskorg@gmail.com) with protective remediation steps."
+          "Affected users are notified honestly through in-app security alerts and official email (sswastasksorg@gmail.com) with protective remediation steps."
         ]
       },
       {
@@ -23854,7 +23854,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Report suspected account or data exposure immediately to swastaskorg@gmail.com.",
+          "User Obligation: Report suspected account or data exposure immediately to sswastasksorg@gmail.com.",
           "Platform Responsibility: Investigate transparently without covering up verified security incidents."
         ]
       },
@@ -23882,7 +23882,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Staff or users concealing breaches face severe disciplinary or legal sanctions."
@@ -23930,7 +23930,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         ],
         "bullets": [
           "Users may update display name, bio, skills, phone, country, and notification preferences directly in Account Settings.",
-          "Formal rights requests (access copy, rectification of locked fields, or erasure) may be submitted via Help & Support or swastaskorg@gmail.com."
+          "Formal rights requests (access copy, rectification of locked fields, or erasure) may be submitted via Help & Support or sswastasksorg@gmail.com."
         ]
       },
       {
@@ -23975,7 +23975,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unresolved privacy complaints may also be escalated to competent data protection authorities."
@@ -24058,7 +24058,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized script injection is treated as a security violation."
@@ -24141,7 +24141,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Abusive referrals void all pending commissions and suspend involved accounts."
@@ -24234,7 +24234,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Forfeiture of referral earnings and permanent ban from promotional programs or the platform."
@@ -24317,7 +24317,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fraudulent qualification forfeits all campaign bonuses."
@@ -24365,7 +24365,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         ],
         "bullets": [
           "Promotional terms are valid strictly within stated start and end timestamps and may be capped or modified upon notice.",
-          "Only campaigns published in official SWAS TASKS Announcements or swastaskorg@gmail.com circulars are genuine."
+          "Only campaigns published in official SWAS TASKS Announcements or sswastasksorg@gmail.com circulars are genuine."
         ]
       },
       {
@@ -24410,7 +24410,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Misrepresentation of promotions incurs conduct penalties."
@@ -24493,7 +24493,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Ineligible claims are declined with clear explanation."
@@ -24576,7 +24576,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Intentional abuse escalates to Promotional Abuse enforcement."
@@ -24659,7 +24659,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Loss of promotional eligibility, reversal of abusive rewards, and potential ban."
@@ -24742,7 +24742,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Reversed qualifying tasks automatically cancel pending referral commissions."
@@ -24791,7 +24791,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "bullets": [
           "Staff must act impartially, politely, and strictly within documented policies and assigned role permissions.",
           "Soliciting or accepting gifts, bribes, kickbacks, or favors from Clients or Workers is strictly prohibited.",
-          "Staff must use only official swastaskorg@gmail.com and Central Control Centre tools for official duties."
+          "Staff must use only official sswastasksorg@gmail.com and Central Control Centre tools for official duties."
         ]
       },
       {
@@ -24829,14 +24829,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Suspected staff misconduct can be reported confidentially to swastaskorg@gmail.com for Super Admin audit."
+          "Procedure: Suspected staff misconduct can be reported confidentially to sswastasksorg@gmail.com for Super Admin audit."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate access revocation, Staff Disciplinary sanctions, and termination."
@@ -24919,7 +24919,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Privilege revocation and internal governance review."
@@ -24995,14 +24995,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Report improper agent conduct to swastaskorg@gmail.com."
+          "Procedure: Report improper agent conduct to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate revocation of agent status and permanent platform ban."
@@ -25085,7 +25085,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Biased or negligent reviewing results in removal from reviewer duties."
@@ -25168,7 +25168,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Manager authority suspension for verified abuse."
@@ -25251,7 +25251,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Access violation leads to immediate termination and security audit."
@@ -25333,7 +25333,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Immediate dismissal and legal remedies."
@@ -25416,7 +25416,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Undisclosed self-dealing results in termination and reversal of tainted decisions."
@@ -25499,7 +25499,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Verified admin abuse leads to immediate credential revocation."
@@ -25554,7 +25554,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Users impacted by staff misconduct should report details to swastaskorg@gmail.com.",
+          "User Obligation: Users impacted by staff misconduct should report details to sswastasksorg@gmail.com.",
           "Platform Responsibility: Remediate any user harm caused by confirmed internal misconduct."
         ]
       },
@@ -25582,7 +25582,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Written reprimand, reassignment, suspension, termination, or legal referral."
@@ -25665,7 +25665,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Unauthorized lookups trigger immediate disciplinary action."
@@ -25748,7 +25748,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Audit discrepancies halt affected automated workflows until reconciled."
@@ -25831,7 +25831,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "If any clause is held unenforceable under local law, remaining provisions stay in full effect."
@@ -25924,7 +25924,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Confirmed non-compliance in disputes informs enforcement and financial settlement rulings."
@@ -25979,7 +25979,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "Account holders and platform operators share clearly separated responsibilities so work, payments, and records remain verifiable:"
         ],
         "bullets": [
-          "User Obligation: Submit written notice to swastaskorg@gmail.com detailing unresolved claims before initiating formal external proceedings.",
+          "User Obligation: Submit written notice to sswastasksorg@gmail.com detailing unresolved claims before initiating formal external proceedings.",
           "Platform Responsibility: Participate in good faith during documented formal dispute notices."
         ]
       },
@@ -26007,7 +26007,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "No unconfigured arbitration forum is imposed until finalized by Administrator legal review."
@@ -26100,7 +26100,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Liability caps remain subject to applicable statutory rules."
@@ -26193,7 +26193,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Excused non-performance still requires fair reconciliation of unearned advance funds if tasks cannot proceed."
@@ -26270,14 +26270,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: IP ownership disputes may be submitted with supporting proof to swastaskorg@gmail.com."
+          "Procedure: IP ownership disputes may be submitted with supporting proof to sswastasksorg@gmail.com."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "IP theft triggers content removal, payment forfeiture, and account termination."
@@ -26315,7 +26315,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         ],
         "bullets": [
           "Users must not post tasks requesting copyrighted piracy or submit plagiarized copyrighted materials.",
-          "Rights holders may submit detailed copyright takedown notices to swastaskorg@gmail.com identifying the infringing task/profile and proof of ownership."
+          "Rights holders may submit detailed copyright takedown notices to sswastasksorg@gmail.com identifying the infringing task/profile and proof of ownership."
         ]
       },
       {
@@ -26353,14 +26353,14 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
           "SWAS TASKS applies structured, auditable workflows when executing or granting exceptions under this policy:"
         ],
         "bullets": [
-          "Procedure: Send takedown notice to swastaskorg@gmail.com -> Content disabled -> Counter-notice opportunity -> Resolution."
+          "Procedure: Send takedown notice to sswastasksorg@gmail.com -> Content disabled -> Counter-notice opportunity -> Resolution."
         ]
       },
       {
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Repeat copyright infringers receive permanent termination."
@@ -26443,7 +26443,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Malicious or infringing third-party links result in immediate removal and sanctions."
@@ -26527,7 +26527,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Users declining material updated terms may cease new tasks and close accounts while settling legitimate existing verified balances."
@@ -26610,7 +26610,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Accounts engaging in unlawful activity face immediate termination and asset freeze where legally mandated."
@@ -26658,7 +26658,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         ],
         "bullets": [
           "SWAS TASKS discloses private user or ledger records externally ONLY upon valid, legally binding process or verified urgent safety/fraud prevention necessity.",
-          "All official legal requests must be verified by Super Administrators via swastaskorg@gmail.com before processing."
+          "All official legal requests must be verified by Super Administrators via sswastasksorg@gmail.com before processing."
         ]
       },
       {
@@ -26703,7 +26703,7 @@ export const POLICY_REVISIONS: PolicyRevision[] = [
         "id": "consequences-and-appeals",
         "heading": "7. Enforcement, Reporting & Appeals",
         "paragraphs": [
-          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing swastaskorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
+          "Users may report suspected breaches or request a formal review of any compliance action through the in-app Help & Support centre or by emailing sswastasksorg@gmail.com with their account UID and relevant task, ledger, or withdrawal reference."
         ],
         "bullets": [
           "Fraudulent impersonation of regulators triggers immediate permanent ban and criminal referral."

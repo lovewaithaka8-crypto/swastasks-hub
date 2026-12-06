@@ -27,14 +27,14 @@ Copy `.env.example` to `.env` (or configure secrets in your hosting environment)
 | `API_KEY_HMAC_SECRET` | Yes (Prod) | High-entropy secret used for HMAC-SHA256 hashing of API keys |
 | `INVITATION_SIGNING_SECRET` | Yes (Prod) | High-entropy secret used to sign single-use staff invitation tokens |
 | `BOOTSTRAP_SUPER_ADMIN_EMAIL` | Yes | Initial Super Administrator email (`brianwaithakamuiru@gmail.com`) |
-| `OFFICIAL_PLATFORM_EMAIL` | Yes | Official platform email across both websites (`swastaskorg@gmail.com`) |
+| `OFFICIAL_PLATFORM_EMAIL` | Yes | Official platform email across both websites (`sswastasksorg@gmail.com`) |
 | `EMAIL_SENDER_NAME` | Yes | Sender display name (`SWAS TASKS`) |
-| `EMAIL_REPLY_TO` | Yes | Official reply-to email (`swastaskorg@gmail.com`) |
-| `GMAIL_SMTP_USER` | Optional | Gmail account for SMTP delivery (`swastaskorg@gmail.com`, server-side only) |
-| `GMAIL_APP_PASSWORD` | Optional | Google 16-character App Password for `swastaskorg@gmail.com` (never expose in frontend) |
+| `EMAIL_REPLY_TO` | Yes | Official reply-to email (`sswastasksorg@gmail.com`) |
+| `GMAIL_SMTP_USER` | Optional | Gmail account for SMTP delivery (`sswastasksorg@gmail.com`, server-side only) |
+| `GMAIL_APP_PASSWORD` | Optional | Google 16-character App Password for `sswastasksorg@gmail.com` (never expose in frontend) |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` | Optional | Custom authenticated SMTP relay (server-side only) |
 | `RESEND_API_KEY` | Optional | Alternative Resend HTTPS API key for automated emails (displays `EMAIL SERVICE NOT CONFIGURED` if no email provider is set) |
-| `EMAIL_FROM` | Optional | Optional Resend sender header override (defaults to `SWAS TASKS <swastaskorg@gmail.com>`) |
+| `EMAIL_FROM` | Optional | Optional Resend sender header override (defaults to `SWAS TASKS <sswastasksorg@gmail.com>`) |
 | `TWILIO_ACCOUNT_SID` | Optional | Twilio Account SID for phone OTP SMS verification |
 | `TWILIO_AUTH_TOKEN` | Optional | Twilio Auth Token |
 | `TWILIO_FROM_NUMBER` | Optional | Twilio SMS sender number (E.164 format) |

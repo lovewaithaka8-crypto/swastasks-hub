@@ -77,7 +77,7 @@ export const EMAIL_GRANULAR_PERMISSIONS: {
 }[] = [
   { id: 'email.view', label: 'email.view', description: 'Open Email Centre & view authorized email history' },
   { id: 'email.compose', label: 'email.compose', description: 'Draft emails using live department recipients' },
-  { id: 'email.send', label: 'email.send', description: 'Dispatch single authorized emails via swastaskorg@gmail.com' },
+  { id: 'email.send', label: 'email.send', description: 'Dispatch single authorized emails via sswastasksorg@gmail.com' },
   { id: 'email.send_bulk', label: 'email.send_bulk', description: 'Send bulk emails to multiple selected platform records' },
   { id: 'email.schedule', label: 'email.schedule', description: 'Schedule emails for future delivery and cancel queued sends' },
   { id: 'email.manage_templates', label: 'email.manage_templates', description: 'Edit email templates and notification rules' },
@@ -134,6 +134,7 @@ export const EIGHT_DEPARTMENTS: DepartmentNavConfig[] = [
       { id: 'business_accounts', label: 'Business Accounts' },
       { id: 'client_verification', label: 'Client Verification' },
       { id: 'client_approvals', label: 'Client Approvals' },
+      { id: 'client_invitations', label: 'Client Invitations' },
       { id: 'client_activity', label: 'Client Activity' },
       { id: 'client_projects', label: 'Client Projects' },
       { id: 'client_complaints', label: 'Client Complaints' },

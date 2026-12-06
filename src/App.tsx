@@ -673,6 +673,7 @@ function ControlCentreWorkspace({ pathname }: { pathname: string }) {
               tasks={tasks}
               tickets={tickets}
               activityLogs={activityLogs}
+              invitations={invitations}
               emailTemplates={emailTemplates}
             />
           )
@@ -934,17 +935,21 @@ function UnifiedRouter() {
     }
   }, [loading, isRoleActive, activeDashboardForRole, locationPath, resolvedRole, navigatePath]);
 
-  // 1. Staff Invitation Flow (/join/:code, ?invite=..., #/invite/...)
+  // 1. Staff & Client Invitation Flow (/join/:code, ?invite=..., #/invite/...)
   if (inviteToken) {
     return (
       <InviteRegisterView
         token={inviteToken}
-        currentAdminEmail={adminProfile?.email || null}
+        currentAdminEmail={adminProfile?.email || userProfile?.email || null}
         onExitToLogin={() => {
           window.history.replaceState({}, '', '/login');
           setLocationPath('/login');
           setLocationSearch('');
           setInviteToken(null);
+        }}
+        onClientActivated={(redirectTo) => {
+          setInviteToken(null);
+          navigatePath(redirectTo);
         }}
       />
     );

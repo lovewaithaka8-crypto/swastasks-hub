@@ -11,13 +11,13 @@ interface PublicFooterProps {
 export const PublicFooter: React.FC<PublicFooterProps> = ({
   siteName = 'SWAS TASKS',
   tagline,
-  officialEmail = 'swastaskorg@gmail.com',
+  officialEmail = 'sswastasksorg@gmail.com',
   onNavigate,
   onOpenPolicy,
 }) => {
   const year = new Date().getFullYear();
   const cleanName = (siteName || 'SWAS TASKS').trim() || 'SWAS TASKS';
-  const cleanEmail = (officialEmail || 'swastaskorg@gmail.com').trim() || 'swastaskorg@gmail.com';
+  const cleanEmail = (officialEmail || 'sswastasksorg@gmail.com').trim() || 'sswastasksorg@gmail.com';
   const cleanTagline =
     (tagline || '').trim() ||
     'A two-sided task marketplace connecting clients who need work done with workers ready to deliver.';

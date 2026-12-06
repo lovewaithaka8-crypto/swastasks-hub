@@ -44,18 +44,40 @@ interface InviteRegisterViewProps {
   token: string;
   currentAdminEmail?: string | null;
   onExitToLogin: () => void;
+  onClientActivated?: (redirectTo: string) => void;
 }
 
 const INVITATION_TYPE_LABELS: Record<InvitationType, string> = {
   staff_account: 'Staff Account',
   department_member: 'Department Member',
   department_admin: 'Department Admin',
+  client_account: 'Client Account Invitation',
 };
+
+async function sendInviteVerificationEmail(user: NonNullable<typeof auth.currentUser>) {
+  try {
+    await sendEmailVerification(user, {
+      url: window.location.href,
+      handleCodeInApp: false,
+    });
+  } catch (err) {
+    const raw = err instanceof Error ? err.message : String(err);
+    if (
+      raw.includes('auth/unauthorized-continue-uri') ||
+      raw.includes('auth/invalid-continue-uri')
+    ) {
+      await sendEmailVerification(user);
+      return;
+    }
+    throw err;
+  }
+}
 
 export function InviteRegisterView({
   token,
   currentAdminEmail,
   onExitToLogin,
+  onClientActivated,
 }: InviteRegisterViewProps) {
   const { refreshProfile, logout } = useAuth();
 
@@ -67,6 +89,10 @@ export function InviteRegisterView({
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
+  const [companyName, setCompanyName] = useState('');
+  const [accountTier, setAccountTier] = useState<'individual' | 'business' | 'enterprise'>(
+    'individual'
+  );
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -86,6 +112,7 @@ export function InviteRegisterView({
   const [statusCheckMsg, setStatusCheckMsg] = useState<string | null>(null);
 
   const isLegacyToken = token.includes('.');
+  const isClientInvite = invite?.invitationType === 'client_account';
 
   useEffect(() => {
     let active = true;
@@ -119,6 +146,31 @@ export function InviteRegisterView({
       active = false;
     };
   }, [token, isLegacyToken]);
+
+  // Resume verification step cleanly if the user already created Firebase Auth in Step 1 and reloaded after clicking email link
+  useEffect(() => {
+    const user = auth.currentUser;
+    if (!invite || currentAdminEmail || !user || step !== 'form') return;
+    let active = true;
+    async function resumeSession() {
+      if (!user) return;
+      await user.reload().catch(() => undefined);
+      if (!active) return;
+      if (user.email) setEmail((prev) => prev || user.email || '');
+      if (user.displayName) setFullName((prev) => prev || user.displayName || '');
+      setEmailVerified(Boolean(user.emailVerified));
+      setEmailNotice(
+        user.emailVerified
+          ? 'Email address verified successfully. Complete registration below.'
+          : `Verification link sent to ${user.email || 'your email'}. Open the link in your inbox, then click "Check Verification Status".`
+      );
+      setStep('verify');
+    }
+    void resumeSession();
+    return () => {
+      active = false;
+    };
+  }, [invite, currentAdminEmail, step]);
 
   const passwordChecks = {
     length: password.length >= 8,
@@ -192,7 +244,7 @@ export function InviteRegisterView({
         setEmailVerified(true);
         setEmailNotice('Email address is already verified.');
       } else {
-        await sendEmailVerification(user);
+        await sendInviteVerificationEmail(user);
         setEmailVerified(false);
         setEmailNotice(
           `Verification link sent to ${normalizedEmail}. Open your inbox and click the link, then click "Check Verification Status".`
@@ -204,7 +256,7 @@ export function InviteRegisterView({
       if (msg.includes('auth/email-already-in-use')) {
         setExistingAccountMode(true);
         setFormError(
-          `An account already exists for ${normalizedEmail}. Enter that account's password below to verify ownership and link this department invitation.`
+          `An account already exists for ${normalizedEmail}. Enter that account's password below to verify ownership and link this invitation.`
         );
       } else if (msg.includes('auth/operation-not-allowed')) {
         setFormError(
@@ -227,6 +279,7 @@ export function InviteRegisterView({
         throw new Error('No active registration session found. Please sign in again.');
       }
       await user.reload();
+      await user.getIdToken(true).catch(() => undefined);
       if (user.emailVerified) {
         setEmailVerified(true);
         setEmailNotice('Email address verified successfully.');
@@ -249,7 +302,7 @@ export function InviteRegisterView({
     try {
       const user = auth.currentUser;
       if (!user) throw new Error('Session missing.');
-      await sendEmailVerification(user);
+      await sendInviteVerificationEmail(user);
       setEmailNotice(`Verification email re-sent to ${normalizedEmail}.`);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to send verification email.');
@@ -330,8 +383,14 @@ export function InviteRegisterView({
       const idToken = await user.getIdToken(true);
       const bodyPayload = {
         ...(isLegacyToken ? { token } : { code: token }),
-        fullName: fullName.trim(),
+        fullName: fullName.trim() || user.displayName || 'SWAS User',
         phone: phone.trim(),
+        ...(isClientInvite
+          ? {
+              companyName: companyName.trim(),
+              accountTier,
+            }
+          : {}),
       };
 
       const res = await fetch('/api/v1/invitations/accept', {
@@ -345,12 +404,24 @@ export function InviteRegisterView({
       const data = (await res.json()) as {
         registered?: boolean;
         pendingVerification?: boolean;
+        redirectTo?: string;
         departmentLabel?: string;
         departmentRole?: string;
         error?: string;
       };
       if (!res.ok || !data.registered) {
-        throw new Error(data.error || 'Failed to submit staff account registration.');
+        throw new Error(data.error || 'Failed to submit invitation registration.');
+      }
+
+      if (!data.pendingVerification && data.redirectTo) {
+        await refreshProfile();
+        if (onClientActivated) {
+          onClientActivated(data.redirectTo);
+        } else {
+          window.history.replaceState({}, '', data.redirectTo);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }
+        return;
       }
 
       setRegisteredDeptLabel(data.departmentLabel || invite.departmentLabel);
@@ -400,7 +471,9 @@ export function InviteRegisterView({
           </div>
           <div>
             <p className="typo-card-heading tracking-tight text-white">SWAS TASKS</p>
-            <p className="typo-meta text-blue-200">Department Staff Onboarding</p>
+            <p className="typo-meta text-blue-200">
+              {isClientInvite ? 'Client Account Onboarding' : 'Department Staff Onboarding'}
+            </p>
           </div>
         </div>
 
@@ -409,11 +482,14 @@ export function InviteRegisterView({
             Invitation-Only Registration
           </p>
           <h1 className="typo-dashboard-heading text-white">
-            Join Your Assigned SWAS TASKS Department
+            {isClientInvite
+              ? 'Activate Your SWAS TASKS Client Workspace'
+              : 'Join Your Assigned SWAS TASKS Department'}
           </h1>
           <p className="mt-4 typo-body text-slate-200">
-            Complete registration using this secure invitation link. Once submitted, the Super
-            Administrator verifies your account before workplace access is activated.
+            {isClientInvite
+              ? 'Complete client onboarding using this secure invitation link. Once your email is verified, your Client Dashboard and KES wallet are activated immediately.'
+              : 'Complete registration using this secure invitation link. Once submitted, the Super Administrator verifies your account before workplace access is activated.'}
           </p>
 
           {invite ? (
@@ -422,10 +498,12 @@ export function InviteRegisterView({
                 <span className="text-blue-200">Invitation Type</span>
                 <span className="font-semibold text-white">{inviteTypeLabel}</span>
               </div>
-              <div className="flex justify-between gap-3">
-                <span className="text-blue-200">Assigned Department</span>
-                <span className="font-semibold text-white">{invite.departmentLabel}</span>
-              </div>
+              {!isClientInvite ? (
+                <div className="flex justify-between gap-3">
+                  <span className="text-blue-200">Assigned Department</span>
+                  <span className="font-semibold text-white">{invite.departmentLabel}</span>
+                </div>
+              ) : null}
               <div className="flex justify-between gap-3">
                 <span className="text-blue-200">Assigned Role</span>
                 <span className="font-semibold text-white">{invite.departmentRole}</span>
@@ -455,8 +533,10 @@ export function InviteRegisterView({
         <div className="relative z-10 border-t border-white/15 pt-5 typo-meta text-blue-200 flex items-center gap-2">
           <ShieldCheck className="w-4 h-4 shrink-0 text-blue-300" />
           <span>
-            Two-step Super Admin verification enforced. Official notices:{' '}
-            <span className="font-mono text-white">{OFFICIAL_PLATFORM_EMAIL}</span>
+            {isClientInvite
+              ? 'Email verification enforced for client activation.'
+              : 'Two-step Super Admin verification enforced.'}{' '}
+            Official notices: <span className="font-mono text-white">{OFFICIAL_PLATFORM_EMAIL}</span>
           </span>
         </div>
       </div>
@@ -470,8 +550,8 @@ export function InviteRegisterView({
                 Currently signed in as {currentAdminEmail}
               </p>
               <p className="text-xs text-amber-800">
-                To register a new staff member using this invitation link, sign out of your current
-                session first or return to your Control Centre workspace.
+                To register an invited account using this link, sign out of your current session
+                first or return to your workspace.
               </p>
               <div className="flex flex-wrap gap-2">
                 <button
@@ -487,7 +567,7 @@ export function InviteRegisterView({
                   onClick={onExitToLogin}
                   className="px-3 py-1.5 text-xs font-medium text-[#172B46] bg-white border border-slate-300 rounded-md hover:bg-slate-50"
                 >
-                  Return to Control Centre
+                  Return to Workspace
                 </button>
               </div>
             </div>
@@ -593,12 +673,23 @@ export function InviteRegisterView({
             <div>
               <div className="mb-5">
                 <h2 className="typo-page-heading text-[#172B46]">
-                  Complete Staff Account Registration
+                  {isClientInvite
+                    ? 'Complete Client Account Registration'
+                    : 'Complete Staff Account Registration'}
                 </h2>
                 <p className="mt-1 typo-meta text-[#75869D]">
-                  Invited to{' '}
-                  <span className="font-semibold text-[#1265C8]">{invite.departmentLabel}</span> as{' '}
-                  <span className="font-medium text-[#172B46]">{invite.departmentRole}</span>.
+                  {isClientInvite ? (
+                    <>
+                      Invited to activate a verified{' '}
+                      <span className="font-semibold text-[#1265C8]">SWAS TASKS Client Account</span>.
+                    </>
+                  ) : (
+                    <>
+                      Invited to{' '}
+                      <span className="font-semibold text-[#1265C8]">{invite.departmentLabel}</span>{' '}
+                      as <span className="font-medium text-[#172B46]">{invite.departmentRole}</span>.
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -669,6 +760,41 @@ export function InviteRegisterView({
                     />
                   </div>
                 </div>
+
+                {isClientInvite ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[13px] font-medium text-[#172B46] mb-1">
+                        Company / Organization (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={companyName}
+                        onChange={(e) => setCompanyName(e.target.value)}
+                        placeholder="Optional business name"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md text-[#172B46] focus:outline-none focus:border-[#1265C8]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[13px] font-medium text-[#172B46] mb-1">
+                        Account Tier
+                      </label>
+                      <select
+                        value={accountTier}
+                        onChange={(e) =>
+                          setAccountTier(
+                            e.target.value as 'individual' | 'business' | 'enterprise'
+                          )
+                        }
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white text-[#172B46] focus:outline-none focus:border-[#1265C8]"
+                      >
+                        <option value="individual">Individual</option>
+                        <option value="business">Business</option>
+                        <option value="enterprise">Enterprise</option>
+                      </select>
+                    </div>
+                  </div>
+                ) : null}
 
                 <div>
                   <label className="block text-[13px] font-medium text-[#172B46] mb-1">
@@ -758,6 +884,8 @@ export function InviteRegisterView({
                   <span>
                     {submitting
                       ? 'Creating Account & Sending Verification...'
+                      : isClientInvite
+                      ? 'Create Client Account & Verify Email'
                       : 'Create Staff Account & Verify Email'}
                   </span>
                   <ArrowRight className="w-4 h-4" />
@@ -779,11 +907,14 @@ export function InviteRegisterView({
             <div className="space-y-5">
               <div>
                 <h2 className="typo-page-heading text-[#172B46]">
-                  Verify Email & Submit for Approval
+                  {isClientInvite
+                    ? 'Verify Email & Activate Client Account'
+                    : 'Verify Email & Submit for Approval'}
                 </h2>
                 <p className="mt-1 typo-meta text-[#75869D]">
-                  Verify your email before submitting your {invite.departmentLabel} registration to
-                  the Super Administrator.
+                  {isClientInvite
+                    ? 'Verify your email address to activate your Client Dashboard and KES wallet immediately.'
+                    : `Verify your email before submitting your ${invite.departmentLabel} registration to the Super Administrator.`}
                 </p>
               </div>
 
@@ -908,7 +1039,11 @@ export function InviteRegisterView({
               >
                 <span>
                   {submitting
-                    ? 'Submitting Staff Registration...'
+                    ? isClientInvite
+                      ? 'Activating Client Account...'
+                      : 'Submitting Staff Registration...'
+                    : isClientInvite
+                    ? 'Complete Registration & Open Client Dashboard'
                     : 'Complete Registration & Request Verification'}
                 </span>
                 <ArrowRight className="w-4 h-4" />
