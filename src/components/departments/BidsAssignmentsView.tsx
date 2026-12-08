@@ -1,23 +1,38 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
+  Banknote,
   Briefcase,
   CheckCircle2,
+  ClipboardCheck,
   Download,
   ExternalLink,
   FileBarChart2,
   FileCheck2,
   Gavel,
   Mail,
+  Plus,
+  RefreshCw,
   Search,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
 } from 'lucide-react';
 import { EIGHT_DEPARTMENTS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
 import {
+  allocateAdminJob,
   exportRecordsToCsv,
+  fetchWorkerWorkload,
+  reassignAdminAssignment,
+  releaseAssignmentPayment,
   resolveDisputeRecord,
   reviewBidDecision,
   reviewWorkSubmission,
+  superviseAdminAssignment,
   updateAssignmentStatus,
+  type WorkerWorkloadRow,
 } from '../../services/firestoreService';
 import type {
   AssignmentRecord,
@@ -25,7 +40,13 @@ import type {
   ClientAccount,
   DisputeRecord,
   EmailTemplateRecord,
+  JobFundingRecord,
+  PaymentArrangement,
+  TaskRecord,
+  TeamMemberAllocation,
+  TransactionRecord,
   UserAccount,
+  WalletRecord,
   WorkSubmission,
 } from '../../types/admin';
 import { ConfirmModal } from '../common/ConfirmModal';
@@ -41,9 +62,19 @@ interface BidsAssignmentsViewProps {
   assignments: AssignmentRecord[];
   workSubmissions: WorkSubmission[];
   disputes: DisputeRecord[];
+  tasks?: TaskRecord[];
+  jobFundingRecords?: JobFundingRecord[];
+  wallets?: WalletRecord[];
+  transactions?: TransactionRecord[];
   users?: UserAccount[];
   clients?: ClientAccount[];
   emailTemplates?: EmailTemplateRecord[];
+}
+
+function formatArrangementLabel(arr?: PaymentArrangement): string {
+  if (arr === 'advance_before_work') return 'Advance Before Work';
+  if (arr === 'advance_and_balance') return 'Advance + Balance';
+  return 'After Completion & Approval';
 }
 
 export function BidsAssignmentsView({
@@ -53,12 +84,19 @@ export function BidsAssignmentsView({
   assignments,
   workSubmissions,
   disputes,
+  tasks = [],
+  wallets = [],
   users = [],
   clients = [],
   emailTemplates = [],
 }: BidsAssignmentsViewProps) {
-  const { adminProfile, hasAction, hasEmailPermission } = useAuth();
+  const { adminProfile, hasAction, hasEmailPermission, hasJobPermission } = useAuth();
   const canEmail = hasEmailPermission('email.compose');
+  const canAllocate = hasJobPermission('job.allocate');
+  const canSupervise = hasJobPermission('job.supervise');
+  const canApprove = hasJobPermission('job.approve');
+  const canPay = hasJobPermission('job.pay');
+
   const [emailTarget, setEmailTarget] = useState<DepartmentEmailTarget | null>(null);
   const [emailSubjectDefault, setEmailSubjectDefault] = useState('');
   const subdepartments =
@@ -66,6 +104,42 @@ export function BidsAssignmentsView({
 
   const [search, setSearch] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Allocate Job State
+  const [allocTaskId, setAllocTaskId] = useState('');
+  const [allocType, setAllocType] = useState<'individual' | 'team'>('individual');
+  const [allocWorkerUid, setAllocWorkerUid] = useState('');
+  const [allocTeamName, setAllocTeamName] = useState('');
+  const [allocTeamMembers, setAllocTeamMembers] = useState<TeamMemberAllocation[]>([]);
+  const [allocAgreedKes, setAllocAgreedKes] = useState('');
+  const [allocArrangement, setAllocArrangement] = useState<PaymentArrangement>('post_approval');
+  const [allocAdvanceKes, setAllocAdvanceKes] = useState('0');
+  const [allocApprovalReq, setAllocApprovalReq] = useState(true);
+  const [allocConditions, setAllocConditions] = useState('');
+  const [allocDeadline, setAllocDeadline] = useState('');
+  const [allocNote, setAllocNote] = useState('');
+  const [allocBusy, setAllocBusy] = useState(false);
+
+  // Reassign Modal State
+  const [reassignTarget, setReassignTarget] = useState<AssignmentRecord | null>(null);
+  const [reassignType, setReassignType] = useState<'individual' | 'team'>('individual');
+  const [reassignWorkerUid, setReassignWorkerUid] = useState('');
+  const [reassignTeamName, setReassignTeamName] = useState('');
+  const [reassignReason, setReassignReason] = useState('');
+  const [reassignBusy, setReassignBusy] = useState(false);
+
+  // Supervision Modal State
+  const [superviseTarget, setSuperviseTarget] = useState<AssignmentRecord | null>(null);
+  const [superviseDecision, setSuperviseDecision] = useState<
+    'approved' | 'corrections_requested' | 'rejected'
+  >(canApprove ? 'approved' : 'corrections_requested');
+  const [superviseNote, setSuperviseNote] = useState('');
+  const [superviseBusy, setSuperviseBusy] = useState(false);
+
+  // Live Workload State
+  const [liveWorkload, setLiveWorkload] = useState<WorkerWorkloadRow[] | null>(null);
+  const [workloadLoading, setWorkloadLoading] = useState(false);
+
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
     title: string;
@@ -74,6 +148,262 @@ export function BidsAssignmentsView({
     requireReason: boolean;
     onConfirm: (reason: string) => Promise<void>;
   } | null>(null);
+
+  const activeWorkers = useMemo(
+    () =>
+      users.filter(
+        (u) => u.status === 'active' && (u.accountType === 'worker' || u.accountType === 'hybrid')
+      ),
+    [users]
+  );
+
+  const fallbackWorkload = useMemo<WorkerWorkloadRow[]>(() => {
+    const walletMap = new Map<string, WalletRecord>();
+    for (const w of wallets) walletMap.set(w.ownerUid || w.walletId, w);
+
+    return activeWorkers.map((w) => {
+      const workerAsgs = assignments.filter(
+        (a) => a.workerUid === w.uid || (a.teamMemberUids && a.teamMemberUids.includes(w.uid))
+      );
+      const activeAsgs = workerAsgs.filter((a) =>
+        ['active', 'submitted', 'revision_requested'].includes(a.status)
+      );
+      const pendingCorrections = workerAsgs.filter(
+        (a) => a.status === 'revision_requested' || a.supervisionStatus === 'corrections_requested'
+      );
+      const completedAsgs = workerAsgs.filter(
+        (a) => a.status === 'completed' || a.status === 'approved'
+      );
+      const activeValueKes = activeAsgs.reduce((s, a) => s + Number(a.agreedAmountKes || 0), 0);
+      const advancePaidTotal = activeAsgs.reduce((s, a) => s + Number(a.advancePaidKes || 0), 0);
+      const wallet = walletMap.get(w.uid);
+
+      return {
+        uid: w.uid,
+        fullName: w.fullName,
+        email: w.email,
+        status: w.status,
+        verificationStatus: w.verificationStatus,
+        skills: w.skills || [],
+        activeCount: activeAsgs.length,
+        pendingCorrectionsCount: pendingCorrections.length,
+        completedCount: completedAsgs.length,
+        activeValueKes,
+        advancePaidTotal,
+        walletAvailableKes: Number(wallet?.availableBalanceKes || 0),
+        workloadBand:
+          activeAsgs.length === 0 ? 'available' : activeAsgs.length <= 2 ? 'balanced' : 'high',
+      };
+    });
+  }, [activeWorkers, assignments, wallets]);
+
+  const workloadRows = liveWorkload || fallbackWorkload;
+
+  const loadWorkload = useCallback(async () => {
+    setWorkloadLoading(true);
+    try {
+      const rows = await fetchWorkerWorkload();
+      setLiveWorkload(rows);
+    } catch {
+      // keep fallback computed rows
+    } finally {
+      setWorkloadLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (subId === 'workload_monitoring' || subId === 'allocate_reassign') {
+      void loadWorkload();
+    }
+  }, [subId, loadWorkload]);
+
+  const allocatableTasks = useMemo(
+    () =>
+      tasks.filter(
+        (t) => t.status !== 'removed' && t.status !== 'rejected' && t.status !== 'completed'
+      ),
+    [tasks]
+  );
+
+  const handleSelectAllocTask = (taskId: string) => {
+    setAllocTaskId(taskId);
+    const t = tasks.find((item) => item.taskId === taskId);
+    if (!t) return;
+    setAllocAgreedKes(String(t.budgetKes || 0));
+    const arr = t.paymentArrangement || 'post_approval';
+    setAllocArrangement(arr);
+    setAllocAdvanceKes(String(t.advanceAmountKes ?? (arr === 'advance_before_work' ? t.budgetKes : 0)));
+    setAllocApprovalReq(t.approvalRequired !== false);
+    setAllocConditions(t.paymentConditions || '');
+    setAllocDeadline(t.deadline ? t.deadline.slice(0, 10) : '');
+    if (t.allocationMode === 'team') {
+      setAllocType('team');
+      setAllocTeamName(t.assignedTeamName || '');
+    }
+  };
+
+  const handleAddTeamMember = (uid: string) => {
+    const worker = activeWorkers.find((w) => w.uid === uid);
+    if (!worker) return;
+    if (allocTeamMembers.some((m) => m.uid === uid)) return;
+    setAllocTeamMembers((prev) => [
+      ...prev,
+      {
+        uid: worker.uid,
+        name: worker.fullName,
+        role: prev.length === 0 ? 'Team Lead' : 'Contributor',
+        sharePercent: prev.length === 0 ? 100 : 25,
+      },
+    ]);
+  };
+
+  const handleAllocateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!allocTaskId || !allocWorkerUid) return;
+    setFeedback(null);
+    setAllocBusy(true);
+    try {
+      const lead = activeWorkers.find((w) => w.uid === allocWorkerUid);
+      let finalMembers: TeamMemberAllocation[] = [];
+      if (allocType === 'team') {
+        const list = [...allocTeamMembers];
+        if (!list.some((m) => m.uid === allocWorkerUid) && lead) {
+          list.unshift({
+            uid: lead.uid,
+            name: lead.fullName,
+            role: 'Team Lead',
+            sharePercent: list.length === 0 ? 100 : 50,
+          });
+        }
+        finalMembers = list;
+      }
+
+      const res = await allocateAdminJob(allocTaskId, {
+        allocationType: allocType,
+        workerUid: allocWorkerUid,
+        teamName: allocType === 'team' ? allocTeamName.trim() || undefined : undefined,
+        teamMembers: allocType === 'team' ? finalMembers : undefined,
+        agreedAmountKes: allocAgreedKes ? Math.round(Number(allocAgreedKes)) : undefined,
+        paymentArrangement: allocArrangement,
+        advanceAmountKes:
+          allocArrangement === 'post_approval' ? 0 : Math.round(Number(allocAdvanceKes || 0)),
+        paymentConditions: allocConditions.trim() || undefined,
+        approvalRequired: allocApprovalReq,
+        deadline: allocDeadline || undefined,
+        note: allocNote.trim() || undefined,
+      });
+
+      setFeedback({
+        type: 'ok',
+        text: `Job allocated to ${res.assignment.workerName} (${res.assignment.assignmentId}).`,
+      });
+      setAllocTaskId('');
+      setAllocTeamName('');
+      setAllocTeamMembers([]);
+      setAllocNote('');
+      void loadWorkload();
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Allocation failed.' });
+    } finally {
+      setAllocBusy(false);
+    }
+  };
+
+  const handleReassignSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reassignTarget || !reassignWorkerUid) return;
+    setFeedback(null);
+    setReassignBusy(true);
+    try {
+      const targetWorker = activeWorkers.find((w) => w.uid === reassignWorkerUid);
+      const res = await reassignAdminAssignment(reassignTarget.assignmentId, {
+        workerUid: reassignWorkerUid,
+        allocationType: reassignType,
+        teamName: reassignType === 'team' ? reassignTeamName.trim() || undefined : undefined,
+        teamMembers:
+          reassignType === 'team' && targetWorker
+            ? [{ uid: targetWorker.uid, name: targetWorker.fullName, role: 'Team Lead', sharePercent: 100 }]
+            : undefined,
+        reason: reassignReason.trim(),
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Reassigned "${res.assignment.taskTitle || res.assignment.assignmentId}" to ${
+          res.assignment.workerName
+        }.`,
+      });
+      setReassignTarget(null);
+      setReassignReason('');
+      void loadWorkload();
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Reassignment failed.' });
+    } finally {
+      setReassignBusy(false);
+    }
+  };
+
+  const handleSuperviseSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!superviseTarget) return;
+    setFeedback(null);
+    setSuperviseBusy(true);
+    try {
+      await superviseAdminAssignment(superviseTarget.assignmentId, {
+        decision: superviseDecision,
+        note: superviseNote.trim() || undefined,
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Supervision decision '${superviseDecision.replace(/_/g, ' ')}' recorded for ${
+          superviseTarget.taskTitle || superviseTarget.assignmentId
+        }.`,
+      });
+      setSuperviseTarget(null);
+      setSuperviseNote('');
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Supervision update failed.' });
+    } finally {
+      setSuperviseBusy(false);
+    }
+  };
+
+  const handleQuickPay = (a: AssignmentRecord, paymentType: 'advance' | 'balance') => {
+    const label = paymentType === 'advance' ? 'Release Advance Payment' : 'Release Balance Payment';
+    const amountPreview =
+      paymentType === 'advance'
+        ? Number(a.advanceAmountKes || 0)
+        : Math.max(0, Number(a.agreedAmountKes || 0) - Number(a.advancePaidKes || 0) - Number(a.finalPaidKes || 0));
+
+    setConfirmState({
+      open: true,
+      title: `${label} · KES ${amountPreview.toLocaleString()}`,
+      description: `Credit KES ${amountPreview.toLocaleString()} to ${
+        a.allocationType === 'team' ? `${a.teamName || 'team members'}` : a.workerName || a.workerUid
+      }'s verified wallet?`,
+      danger: false,
+      requireReason: true,
+      onConfirm: async (reason) => {
+        setFeedback(null);
+        try {
+          await releaseAssignmentPayment(a.assignmentId, {
+            paymentType,
+            provider: 'wallet_escrow',
+            note: reason,
+          });
+          setFeedback({
+            type: 'ok',
+            text: `${label} completed (KES ${amountPreview.toLocaleString()}) for ${
+              a.taskTitle || a.assignmentId
+            }.`,
+          });
+        } catch (err) {
+          setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Payment release failed.' });
+        } finally {
+          setConfirmState(null);
+        }
+      },
+    });
+  };
 
   const isBidView = [
     'all_bids',
@@ -111,7 +441,8 @@ export function BidsAssignmentsView({
       if (!q) return true;
       return (
         (a.taskTitle || a.taskId).toLowerCase().includes(q) ||
-        (a.workerName || a.workerUid).toLowerCase().includes(q)
+        (a.workerName || a.workerUid).toLowerCase().includes(q) ||
+        (a.teamName || '').toLowerCase().includes(q)
       );
     });
   }, [assignments, subId, search]);
@@ -273,12 +604,29 @@ export function BidsAssignmentsView({
   const handleExportReport = () => {
     exportRecordsToCsv(
       `swas-bids-assignments-${new Date().toISOString().slice(0, 10)}.csv`,
-      ['Assignment ID', 'Task Title', 'Worker', 'Agreed KES', 'Status', 'Created At'],
+      [
+        'Assignment ID',
+        'Task Title',
+        'Allocation Type',
+        'Worker / Team',
+        'Agreed KES',
+        'Payment Arrangement',
+        'Advance Paid KES',
+        'Final Paid KES',
+        'Supervision Status',
+        'Status',
+        'Created At',
+      ],
       assignments.map((a) => [
         a.assignmentId,
         a.taskTitle || a.taskId,
-        a.workerName || a.workerUid,
+        a.allocationType || 'client_bid',
+        a.teamName ? `${a.teamName} (${a.workerName || a.workerUid})` : a.workerName || a.workerUid,
         a.agreedAmountKes,
+        a.paymentArrangement || 'post_approval',
+        a.advancePaidKes || 0,
+        a.finalPaidKes || 0,
+        a.supervisionStatus || 'pending_start',
         a.status,
         a.createdAt,
       ])
@@ -290,22 +638,34 @@ export function BidsAssignmentsView({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="typo-page-heading text-[#172B46]">
-            Bids & Assignments
+            Job Allocation, Supervision &amp; Assignments
           </h1>
           <p className="mt-1 typo-body text-[#75869D]">
-            Workforce operations for bids, active assignments, work submissions, revisions, disputes, and worker performance.
+            Allocate individual or team jobs, monitor worker workloads, supervise deliverables, and manage bids and disputes.
           </p>
         </div>
-        {hasAction('export') ? (
-          <button
-            type="button"
-            onClick={handleExportReport}
-            className="inline-flex items-center gap-1.5 px-3 py-2 typo-button text-[#172B46] bg-white border border-slate-200 hover:bg-slate-50 rounded-md whitespace-nowrap self-start sm:self-auto"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Export Assignments CSV
-          </button>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {canAllocate ? (
+            <button
+              type="button"
+              onClick={() => onSelectSub('allocate_reassign')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md whitespace-nowrap"
+            >
+              <UserPlus className="w-4 h-4" />
+              Allocate Job
+            </button>
+          ) : null}
+          {hasAction('export') ? (
+            <button
+              type="button"
+              onClick={handleExportReport}
+              className="inline-flex items-center gap-1.5 px-3 py-2 typo-button text-[#172B46] bg-white border border-slate-200 hover:bg-slate-50 rounded-md whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export Assignments CSV
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -340,9 +700,7 @@ export function BidsAssignmentsView({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
           <p className="typo-meta text-[#75869D]">Total Bids</p>
-          <p className="mt-1 tabular-nums text-xl font-semibold text-[#172B46]">
-            {bids.length}
-          </p>
+          <p className="mt-1 tabular-nums text-xl font-semibold text-[#172B46]">{bids.length}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
           <p className="typo-meta text-[#75869D]">Active Assignments</p>
@@ -351,9 +709,13 @@ export function BidsAssignmentsView({
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <p className="typo-meta text-[#75869D]">Work Submissions</p>
+          <p className="typo-meta text-[#75869D]">Awaiting Supervision</p>
           <p className="mt-1 tabular-nums text-xl font-semibold text-[#E6A23C]">
-            {workSubmissions.length || assignments.filter((a) => a.status === 'submitted').length}
+            {
+              assignments.filter(
+                (a) => a.status === 'submitted' || a.status === 'revision_requested'
+              ).length
+            }
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
@@ -367,14 +729,529 @@ export function BidsAssignmentsView({
         </div>
       </div>
 
-      {subId === 'dashboard' ? (
+      {subId === 'allocate_reassign' ? (
+        <div className="space-y-6">
+          {canAllocate ? (
+            <form
+              onSubmit={handleAllocateSubmit}
+              className="bg-white border border-slate-200 rounded-lg p-6 space-y-5"
+            >
+              <div>
+                <h2 className="typo-card-heading text-[#172B46]">
+                  Allocate Job to Individual Worker or Team
+                </h2>
+                <p className="typo-meta text-[#75869D] mt-0.5">
+                  Assign a job directly, monitor current worker load, and confirm flexible payment terms.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">Select Job</label>
+                  <select
+                    required
+                    value={allocTaskId}
+                    onChange={(e) => handleSelectAllocTask(e.target.value)}
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="">Choose a job...</option>
+                    {allocatableTasks.map((t) => (
+                      <option key={t.taskId} value={t.taskId}>
+                        {t.title} — KES {Number(t.budgetKes).toLocaleString()} ({t.fundingStatus || 'unfunded'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">Allocation Type</label>
+                  <select
+                    value={allocType}
+                    onChange={(e) => setAllocType(e.target.value as 'individual' | 'team')}
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="individual">Individual Worker</option>
+                    <option value="team">Team Allocation (Multi-Worker Split)</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">
+                    {allocType === 'team' ? 'Team Lead Worker' : 'Assigned Worker'}
+                  </label>
+                  <select
+                    required
+                    value={allocWorkerUid}
+                    onChange={(e) => setAllocWorkerUid(e.target.value)}
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="">Select active worker...</option>
+                    {activeWorkers.map((w) => {
+                      const row = workloadRows.find((r) => r.uid === w.uid);
+                      return (
+                        <option key={w.uid} value={w.uid}>
+                          {w.fullName} — {row ? `${row.activeCount} active` : '0 active'} ({w.email})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">Agreed Amount (KES)</label>
+                  <input
+                    type="number"
+                    required
+                    min={50}
+                    value={allocAgreedKes}
+                    onChange={(e) => setAllocAgreedKes(e.target.value)}
+                    className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
+                  />
+                </div>
+
+                {allocType === 'team' ? (
+                  <div className="md:col-span-2 p-4 rounded-md bg-[#F3F6FA] border border-slate-200 space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block typo-label text-[#172B46] mb-1">Team Name</label>
+                        <input
+                          type="text"
+                          value={allocTeamName}
+                          onChange={(e) => setAllocTeamName(e.target.value)}
+                          placeholder="e.g. Delivery Squad Alpha"
+                          className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block typo-label text-[#172B46] mb-1">Add Team Member</label>
+                        <div className="flex gap-2">
+                          <select
+                            defaultValue=""
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                handleAddTeamMember(e.target.value);
+                                e.target.value = '';
+                              }
+                            }}
+                            className="flex-1 px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+                          >
+                            <option value="">+ Add worker to team...</option>
+                            {activeWorkers.map((w) => (
+                              <option key={w.uid} value={w.uid}>
+                                {w.fullName}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {allocTeamMembers.length > 0 ? (
+                      <div className="space-y-2">
+                        {allocTeamMembers.map((member, idx) => (
+                          <div
+                            key={member.uid}
+                            className="flex flex-wrap items-center gap-2 bg-white p-2 rounded border border-slate-200 typo-meta"
+                          >
+                            <span className="font-medium text-[#172B46] flex-1 min-w-[140px]">
+                              {member.name}
+                            </span>
+                            <input
+                              type="text"
+                              value={member.role || ''}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setAllocTeamMembers((prev) =>
+                                  prev.map((m, i) => (i === idx ? { ...m, role: val } : m))
+                                );
+                              }}
+                              placeholder="Role"
+                              className="px-2 py-1 border border-slate-300 rounded text-xs w-32"
+                            />
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="number"
+                                min={1}
+                                max={100}
+                                value={member.sharePercent ?? 50}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value || 1);
+                                  setAllocTeamMembers((prev) =>
+                                    prev.map((m, i) =>
+                                      i === idx ? { ...m, sharePercent: val } : m
+                                    )
+                                  );
+                                }}
+                                className="px-2 py-1 border border-slate-300 rounded text-xs w-16 tabular-nums"
+                              />
+                              <span className="text-xs text-[#75869D]">%</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setAllocTeamMembers((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="text-[#D34552] hover:opacity-80 p-1"
+                              aria-label="Remove member"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">Payment Arrangement</label>
+                  <select
+                    value={allocArrangement}
+                    onChange={(e) => {
+                      const next = e.target.value as PaymentArrangement;
+                      setAllocArrangement(next);
+                      const agreed = Math.round(Number(allocAgreedKes || 0));
+                      if (next === 'post_approval') setAllocAdvanceKes('0');
+                      else if (next === 'advance_before_work') setAllocAdvanceKes(String(agreed));
+                      else setAllocAdvanceKes(String(Math.round(agreed * 0.4)));
+                    }}
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="post_approval">Payment After Work Completion &amp; Approval</option>
+                    <option value="advance_before_work">Advance Payment Before Work Begins</option>
+                    <option value="advance_and_balance">Advance + Post-Approval Balance</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">Advance Amount (KES)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    disabled={allocArrangement === 'post_approval'}
+                    value={allocArrangement === 'post_approval' ? '0' : allocAdvanceKes}
+                    onChange={(e) => setAllocAdvanceKes(e.target.value)}
+                    className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md bg-white disabled:bg-slate-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">Target Deadline</label>
+                  <input
+                    type="date"
+                    value={allocDeadline}
+                    onChange={(e) => setAllocDeadline(e.target.value)}
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 pt-5 cursor-pointer typo-meta text-[#172B46]">
+                  <input
+                    type="checkbox"
+                    checked={allocApprovalReq}
+                    onChange={(e) => setAllocApprovalReq(e.target.checked)}
+                  />
+                  <span>Require work approval before final balance disbursement</span>
+                </label>
+
+                <div className="md:col-span-2">
+                  <label className="block typo-label text-[#172B46] mb-1">
+                    Payment &amp; Execution Conditions
+                  </label>
+                  <input
+                    type="text"
+                    value={allocConditions}
+                    onChange={(e) => setAllocConditions(e.target.value)}
+                    placeholder="Optional milestone criteria or kickoff terms..."
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-2 border-t border-slate-200">
+                <button
+                  type="submit"
+                  disabled={allocBusy || !allocTaskId || !allocWorkerUid}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60"
+                >
+                  <Plus className="w-4 h-4" />
+                  {allocBusy ? 'Allocating...' : 'Confirm Job Allocation'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="p-4 rounded-md bg-amber-50 border border-amber-200 typo-meta text-[#B7791F]">
+              Job allocation controls require <code>job.allocate</code> permission.
+            </div>
+          )}
+
+          {/* Managed Assignments Overview Table */}
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200">
+              <h2 className="typo-card-heading text-[#172B46]">
+                Active Allocations, Reassignment &amp; Supervision Tracking
+              </h2>
+            </div>
+            {assignmentsPagination.pagedItems.length === 0 ? (
+              <EmptyState
+                title="No Job Assignments Yet"
+                description="Allocate a job above or accept a bid to track worker execution, supervision, and payments."
+              />
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full typo-table">
+                    <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Job &amp; Allocation</th>
+                        <th className="px-4 py-3 font-medium">Payment &amp; Funding</th>
+                        <th className="px-4 py-3 font-medium">Supervision</th>
+                        <th className="px-4 py-3 font-medium">Status</th>
+                        <th className="px-4 py-3 font-medium text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {assignmentsPagination.pagedItems.map((a) => {
+                        const isSettled = a.status === 'completed' || Boolean(a.finalTxId);
+                        const canPayAdvance =
+                          canPay &&
+                          a.status !== 'cancelled' &&
+                          a.paymentArrangement !== 'post_approval' &&
+                          !a.advanceTxId &&
+                          Number(a.advanceAmountKes || 0) > 0;
+                        const isWorkApproved =
+                          a.supervisionStatus === 'approved' ||
+                          a.status === 'approved' ||
+                          a.status === 'completed';
+                        const canPayBalance =
+                          canPay &&
+                          a.status !== 'cancelled' &&
+                          !a.finalTxId &&
+                          (!a.approvalRequired || isWorkApproved) &&
+                          Number(a.agreedAmountKes || 0) -
+                            Number(a.advancePaidKes || 0) -
+                            Number(a.finalPaidKes || 0) >
+                            0;
+
+                        return (
+                          <tr key={a.assignmentId} className="hover:bg-slate-50">
+                            <td className="px-4 py-3">
+                              <p className="font-medium text-[#172B46]">
+                                {a.taskTitle || a.assignmentId}
+                              </p>
+                              <p className="typo-small text-[#75869D]">
+                                {a.allocationType === 'team' ? (
+                                  <span className="inline-flex items-center gap-1 text-[#1265C8] font-medium">
+                                    <Users className="w-3 h-3" />
+                                    {a.teamName || 'Team'} ({a.teamMembers?.length || 1}) · Lead:{' '}
+                                    {a.workerName}
+                                  </span>
+                                ) : (
+                                  a.workerName || a.workerUid
+                                )}
+                                {a.reassignmentCount ? ` · Reassigned ${a.reassignmentCount}x` : ''}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3 typo-meta">
+                              <p className="font-medium text-[#172B46] tabular-nums">
+                                KES {Number(a.agreedAmountKes).toLocaleString()} ·{' '}
+                                {formatArrangementLabel(a.paymentArrangement)}
+                              </p>
+                              <p className="typo-small text-[#75869D] tabular-nums">
+                                Adv Paid: KES {Number(a.advancePaidKes || 0).toLocaleString()} · Final Paid: KES{' '}
+                                {Number(a.finalPaidKes || 0).toLocaleString()}
+                              </p>
+                              <StatusText status={a.fundingStatus || 'unfunded'} />
+                            </td>
+                            <td className="px-4 py-3">
+                              <StatusText status={a.supervisionStatus || 'pending_start'} />
+                              {a.correctionNotes ? (
+                                <p className="typo-small text-[#75869D] max-w-[180px] truncate mt-0.5">
+                                  {a.correctionNotes}
+                                </p>
+                              ) : null}
+                            </td>
+                            <td className="px-4 py-3">
+                              <StatusText status={a.status} />
+                            </td>
+                            <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                              {canAllocate && !isSettled ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setReassignTarget(a);
+                                    setReassignType(a.allocationType === 'team' ? 'team' : 'individual');
+                                    setReassignWorkerUid(activeWorkers[0]?.uid || a.workerUid);
+                                    setReassignTeamName(a.teamName || '');
+                                  }}
+                                  className="text-xs font-medium text-[#1265C8] hover:underline"
+                                >
+                                  Reassign
+                                </button>
+                              ) : null}
+                              {(canSupervise || canApprove) && a.status !== 'cancelled' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSuperviseTarget(a);
+                                    setSuperviseDecision(
+                                      canApprove ? 'approved' : 'corrections_requested'
+                                    );
+                                    setSuperviseNote('');
+                                  }}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-[#102B50] hover:underline"
+                                >
+                                  <ClipboardCheck className="w-3 h-3" />
+                                  Supervise
+                                </button>
+                              ) : null}
+                              {canPayAdvance ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickPay(a, 'advance')}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-[#15966B] hover:underline"
+                                >
+                                  <Banknote className="w-3 h-3" />
+                                  Pay Advance
+                                </button>
+                              ) : null}
+                              {canPayBalance ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleQuickPay(a, 'balance')}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-[#15966B] hover:underline"
+                                >
+                                  <Banknote className="w-3 h-3" />
+                                  Pay Balance
+                                </button>
+                              ) : null}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <TablePagination
+                  page={assignmentsPagination.page}
+                  pageSize={assignmentsPagination.pageSize}
+                  totalItems={assignmentsPagination.totalItems}
+                  totalPages={assignmentsPagination.totalPages}
+                  onPageChange={assignmentsPagination.setPage}
+                  onPageSizeChange={assignmentsPagination.setPageSize}
+                />
+              </>
+            )}
+          </div>
+        </div>
+      ) : subId === 'workload_monitoring' ? (
+        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Activity className="w-5 h-5 text-[#1265C8]" />
+              <div>
+                <h2 className="typo-card-heading text-[#172B46]">
+                  Live Worker Workload &amp; Capacity Monitor
+                </h2>
+                <p className="typo-meta text-[#75869D]">
+                  Active assignments, pending corrections, active KES exposure, and available wallet balances.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadWorkload()}
+              disabled={workloadLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 typo-button text-[#172B46] bg-[#F3F6FA] border border-slate-200 hover:bg-[#E9F2FF] rounded-md"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${workloadLoading ? 'animate-spin' : ''}`} />
+              Refresh Load
+            </button>
+          </div>
+          {workloadRows.length === 0 ? (
+            <EmptyState
+              title="No Active Workers Registered"
+              description="Registered and active workers appear here with real-time assignment load."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full typo-table">
+                <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Worker</th>
+                    <th className="px-4 py-3 font-medium text-right">Active Jobs</th>
+                    <th className="px-4 py-3 font-medium text-right">Corrections</th>
+                    <th className="px-4 py-3 font-medium text-right">Completed</th>
+                    <th className="px-4 py-3 font-medium text-right">Active Value (KES)</th>
+                    <th className="px-4 py-3 font-medium text-right">Wallet Available</th>
+                    <th className="px-4 py-3 font-medium">Capacity</th>
+                    {canAllocate ? <th className="px-4 py-3 font-medium text-right">Assign</th> : null}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {workloadRows.map((row) => (
+                    <tr key={row.uid} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-[#172B46]">{row.fullName}</p>
+                        <p className="typo-small text-[#75869D]">{row.email}</p>
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums font-semibold text-[#172B46]">
+                        {row.activeCount}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-[#E6A23C]">
+                        {row.pendingCorrectionsCount}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-[#15966B]">
+                        {row.completedCount}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        KES {Number(row.activeValueKes).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-[#75869D]">
+                        KES {Number(row.walletAvailableKes).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusText status={row.workloadBand} />
+                      </td>
+                      {canAllocate ? (
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAllocWorkerUid(row.uid);
+                              onSelectSub('allocate_reassign');
+                            }}
+                            className="text-xs font-medium text-[#1265C8] hover:underline"
+                          >
+                            Allocate Job →
+                          </button>
+                        </td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      ) : subId === 'dashboard' ? (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-            <h2 className="typo-card-heading text-[#172B46]">
-              Workforce Operational Queues
-            </h2>
+            <h2 className="typo-card-heading text-[#172B46]">Workforce Operational Queues</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
+                {
+                  id: 'allocate_reassign',
+                  label: 'Allocate & Reassign Jobs',
+                  count: assignments.filter((a) => a.status === 'active').length,
+                  icon: UserPlus,
+                },
+                {
+                  id: 'workload_monitoring',
+                  label: 'Worker Workload Monitor',
+                  count: activeWorkers.length,
+                  icon: Activity,
+                },
                 {
                   id: 'pending_bids',
                   label: 'Pending Bids',
@@ -412,7 +1289,7 @@ export function BidsAssignmentsView({
                       <Icon className="w-4 h-4 text-[#1265C8]" />
                       <div>
                         <p className="typo-body font-medium text-[#172B46]">{card.label}</p>
-                        <p className="typo-meta text-[#75869D]">Open queue</p>
+                        <p className="typo-meta text-[#75869D]">Open workspace</p>
                       </div>
                     </div>
                     <span className="tabular-nums text-lg font-semibold text-[#172B46]">
@@ -426,9 +1303,7 @@ export function BidsAssignmentsView({
 
           <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="typo-card-heading text-[#172B46]">
-                Active Disputes Summary
-              </h2>
+              <h2 className="typo-card-heading text-[#172B46]">Active Disputes Summary</h2>
               <button
                 type="button"
                 onClick={() => onSelectSub('dispute_management')}
@@ -463,7 +1338,7 @@ export function BidsAssignmentsView({
               <FileBarChart2 className="w-5 h-5 text-[#1265C8]" />
               <div>
                 <h2 className="typo-card-heading text-[#172B46]">
-                  Workforce Completion & Dispute Report
+                  Workforce Completion &amp; Dispute Report
                 </h2>
                 <p className="typo-meta text-[#75869D]">
                   Calculated from verified Firestore bids, assignments, submissions, and disputes.
@@ -516,7 +1391,7 @@ export function BidsAssignmentsView({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by task title, worker name, or ID..."
+              placeholder="Search by task title, worker, team, or ID..."
               className="flex-1 typo-input text-[#172B46] focus:outline-none"
             />
           </div>
@@ -571,7 +1446,7 @@ export function BidsAssignmentsView({
             filteredSubmissions.length === 0 && filteredAssignments.length === 0 ? (
               <EmptyState
                 title="No Work Submissions Recorded"
-                description="Deliverables submitted by workers via the public website appear here for review."
+                description="Deliverables submitted by workers via the public website appear here for supervision and review."
               />
             ) : (
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -582,7 +1457,7 @@ export function BidsAssignmentsView({
                       <th className="px-4 py-3 font-medium">Worker</th>
                       <th className="px-4 py-3 font-medium">Deliverable</th>
                       <th className="px-4 py-3 font-medium">Status</th>
-                      <th className="px-4 py-3 font-medium text-right">Review</th>
+                      <th className="px-4 py-3 font-medium text-right">Supervision</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -590,7 +1465,9 @@ export function BidsAssignmentsView({
                       <tr key={s.submissionId} className="hover:bg-slate-50">
                         <td className="px-4 py-3">
                           <p className="font-medium text-[#172B46]">{s.taskTitle || s.assignmentId}</p>
-                          {s.summary ? <p className="text-xs text-[#75869D] line-clamp-1">{s.summary}</p> : null}
+                          {s.summary ? (
+                            <p className="text-xs text-[#75869D] line-clamp-1">{s.summary}</p>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3 text-[#75869D]">{s.workerName || s.workerUid}</td>
                         <td className="px-4 py-3 text-xs">
@@ -612,7 +1489,7 @@ export function BidsAssignmentsView({
                           <StatusText status={s.status} />
                         </td>
                         <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
-                          {hasAction('approve') && s.status !== 'approved' ? (
+                          {canApprove && s.status !== 'approved' ? (
                             <button
                               type="button"
                               onClick={() => handleSubmissionReview(s, 'approved', 'Approve Submission')}
@@ -621,21 +1498,23 @@ export function BidsAssignmentsView({
                               Approve
                             </button>
                           ) : null}
-                          {hasAction('edit') && s.status === 'submitted' ? (
+                          {canSupervise && s.status === 'submitted' ? (
                             <button
                               type="button"
                               onClick={() =>
-                                handleSubmissionReview(s, 'revision_requested', 'Request Revision')
+                                handleSubmissionReview(s, 'revision_requested', 'Request Corrections')
                               }
                               className="text-xs font-medium text-[#E6A23C] hover:underline"
                             >
-                              Request Revision
+                              Request Corrections
                             </button>
                           ) : null}
-                          {hasAction('reject') && s.status !== 'rejected' ? (
+                          {canSupervise && s.status !== 'rejected' ? (
                             <button
                               type="button"
-                              onClick={() => handleSubmissionReview(s, 'rejected', 'Reject Submission', true)}
+                              onClick={() =>
+                                handleSubmissionReview(s, 'rejected', 'Reject Submission', true)
+                              }
                               className="text-xs font-medium text-[#D34552] hover:underline"
                             >
                               Reject
@@ -658,13 +1537,18 @@ export function BidsAssignmentsView({
                             <StatusText status={a.status} />
                           </td>
                           <td className="px-4 py-3 text-right space-x-2">
-                            {hasAction('approve') ? (
+                            {canSupervise || canApprove ? (
                               <button
                                 type="button"
-                                onClick={() => handleAssignmentAction(a, 'approved', 'Approve Outcome')}
-                                className="text-xs font-medium text-[#15966B] hover:underline"
+                                onClick={() => {
+                                  setSuperviseTarget(a);
+                                  setSuperviseDecision(
+                                    canApprove ? 'approved' : 'corrections_requested'
+                                  );
+                                }}
+                                className="text-xs font-medium text-[#1265C8] hover:underline"
                               >
-                                Approve
+                                Supervise
                               </button>
                             ) : null}
                           </td>
@@ -751,33 +1635,39 @@ export function BidsAssignmentsView({
                               </button>
                             </>
                           ) : null}
-                          {canEmail ? (() => {
-                            const party =
-                              users.find((u) => u.uid === d.openedByUid) ||
-                              clients.find((c) => c.clientId === d.openedByUid || c.ownerUid === d.openedByUid);
-                            const partyEmail = party?.email;
-                            if (!partyEmail) return null;
-                            const partyName = 'fullName' in party ? party.fullName : party.name;
-                            return (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEmailSubjectDefault(`SWAS TASKS – Dispute Notice (${d.disputeId})`);
-                                  setEmailTarget({
-                                    name: partyName,
-                                    email: partyEmail,
-                                    uid: d.openedByUid,
-                                    recipientType: d.openedByRole === 'client' ? 'client' : 'worker',
-                                    sourceRecord: `disputes/${d.disputeId}`,
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
-                              >
-                                <Mail className="w-3 h-3" />
-                                Email
-                              </button>
-                            );
-                          })() : null}
+                          {canEmail
+                            ? (() => {
+                                const party =
+                                  users.find((u) => u.uid === d.openedByUid) ||
+                                  clients.find(
+                                    (c) => c.clientId === d.openedByUid || c.ownerUid === d.openedByUid
+                                  );
+                                const partyEmail = party?.email;
+                                if (!partyEmail) return null;
+                                const partyName = 'fullName' in party ? party.fullName : party.name;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEmailSubjectDefault(
+                                        `SWAS TASKS – Dispute Notice (${d.disputeId})`
+                                      );
+                                      setEmailTarget({
+                                        name: partyName,
+                                        email: partyEmail,
+                                        uid: d.openedByUid,
+                                        recipientType: d.openedByRole === 'client' ? 'client' : 'worker',
+                                        sourceRecord: `disputes/${d.disputeId}`,
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                                  >
+                                    <Mail className="w-3 h-3" />
+                                    Email
+                                  </button>
+                                );
+                              })()
+                            : null}
                         </td>
                       </tr>
                     ))}
@@ -847,29 +1737,33 @@ export function BidsAssignmentsView({
                               {new Date(b.createdAt).toLocaleDateString()}
                             </span>
                           )}
-                          {canEmail ? (() => {
-                            const worker = users.find((u) => u.uid === b.workerUid);
-                            if (!worker?.email) return null;
-                            return (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEmailSubjectDefault(`SWAS TASKS – Bid Update: ${b.taskTitle || b.taskId}`);
-                                  setEmailTarget({
-                                    name: worker.fullName,
-                                    email: worker.email,
-                                    uid: worker.uid,
-                                    recipientType: 'worker',
-                                    sourceRecord: `bids/${b.bidId}`,
-                                  });
-                                }}
-                                className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
-                              >
-                                <Mail className="w-3 h-3" />
-                                Email
-                              </button>
-                            );
-                          })() : null}
+                          {canEmail
+                            ? (() => {
+                                const worker = users.find((u) => u.uid === b.workerUid);
+                                if (!worker?.email) return null;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEmailSubjectDefault(
+                                        `SWAS TASKS – Bid Update: ${b.taskTitle || b.taskId}`
+                                      );
+                                      setEmailTarget({
+                                        name: worker.fullName,
+                                        email: worker.email,
+                                        uid: worker.uid,
+                                        recipientType: 'worker',
+                                        sourceRecord: `bids/${b.bidId}`,
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                                  >
+                                    <Mail className="w-3 h-3" />
+                                    Email
+                                  </button>
+                                );
+                              })()
+                            : null}
                         </td>
                       </tr>
                     ))}
@@ -888,7 +1782,7 @@ export function BidsAssignmentsView({
           ) : filteredAssignments.length === 0 ? (
             <EmptyState
               title="No Assignments in This View"
-              description="Awarded assignments, work submissions, and dispute resolutions stored in Firestore will appear here."
+              description="Awarded or allocated assignments, work submissions, and supervision outcomes stored in Firestore will appear here."
             />
           ) : (
             <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -896,86 +1790,121 @@ export function BidsAssignmentsView({
                 <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                   <tr>
                     <th className="px-4 py-3 font-medium">Assignment / Task</th>
-                    <th className="px-4 py-3 font-medium">Worker</th>
-                    <th className="px-4 py-3 font-medium text-right">Agreed Price</th>
-                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 font-medium">Worker / Team</th>
+                    <th className="px-4 py-3 font-medium">Payment Terms</th>
+                    <th className="px-4 py-3 font-medium">Supervision &amp; Status</th>
                     <th className="px-4 py-3 font-medium text-right">Governance</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {assignmentsPagination.pagedItems.map((a) => (
-                    <tr key={a.assignmentId} className="hover:bg-slate-50">
-                      <td className="px-4 py-3">
-                        <p className="font-medium text-[#172B46]">{a.taskTitle || a.assignmentId}</p>
-                        {a.disputeReason ? (
-                          <p className="typo-meta text-[#D34552] mt-0.5">{a.disputeReason}</p>
-                        ) : null}
-                      </td>
-                      <td className="px-4 py-3 text-[#75869D]">{a.workerName || a.workerUid}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">
-                        KES {Number(a.agreedAmountKes).toLocaleString()}
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusText status={a.status} />
-                      </td>
-                      <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
-                        {hasAction('approve') && (a.status === 'submitted' || a.status === 'disputed') ? (
-                          <button
-                            type="button"
-                            onClick={() => handleAssignmentAction(a, 'approved', 'Approve Outcome')}
-                            className="text-xs font-medium text-[#15966B] hover:underline"
-                          >
-                            Approve
-                          </button>
-                        ) : null}
-                        {hasAction('update') && a.status === 'submitted' ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleAssignmentAction(a, 'revision_requested', 'Request Revision')
-                            }
-                            className="text-xs font-medium text-[#E6A23C] hover:underline"
-                          >
-                            Request Revision
-                          </button>
-                        ) : null}
-                        {hasAction('update') && a.status === 'disputed' ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleAssignmentAction(a, 'cancelled', 'Resolve & Cancel', true)
-                            }
-                            className="text-xs font-medium text-[#D34552] hover:underline"
-                          >
-                            Cancel
-                          </button>
-                        ) : null}
-                        {canEmail ? (() => {
-                          const worker = users.find((u) => u.uid === a.workerUid);
-                          if (!worker?.email) return null;
-                          return (
+                  {assignmentsPagination.pagedItems.map((a) => {
+                    const isSettled = a.status === 'completed' || Boolean(a.finalTxId);
+                    return (
+                      <tr key={a.assignmentId} className="hover:bg-slate-50">
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#172B46]">{a.taskTitle || a.assignmentId}</p>
+                          {a.disputeReason ? (
+                            <p className="typo-meta text-[#D34552] mt-0.5">{a.disputeReason}</p>
+                          ) : null}
+                        </td>
+                        <td className="px-4 py-3 text-[#75869D]">
+                          {a.allocationType === 'team' ? (
+                            <span>
+                              {a.teamName || 'Team'} ({a.workerName || a.workerUid})
+                            </span>
+                          ) : (
+                            a.workerName || a.workerUid
+                          )}
+                        </td>
+                        <td className="px-4 py-3 tabular-nums typo-meta">
+                          <p className="font-medium text-[#172B46]">
+                            KES {Number(a.agreedAmountKes).toLocaleString()}
+                          </p>
+                          <p className="typo-small text-[#75869D]">
+                            {formatArrangementLabel(a.paymentArrangement)}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 space-y-1">
+                          <div>
+                            <StatusText status={a.status} />
+                          </div>
+                          {a.supervisionStatus ? (
+                            <div>
+                              <StatusText status={a.supervisionStatus} />
+                            </div>
+                          ) : null}
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                          {canAllocate && !isSettled ? (
                             <button
                               type="button"
                               onClick={() => {
-                                setEmailSubjectDefault(`SWAS TASKS – Assignment Update: ${a.taskTitle || a.assignmentId}`);
-                                setEmailTarget({
-                                  name: worker.fullName,
-                                  email: worker.email,
-                                  uid: worker.uid,
-                                  recipientType: 'worker',
-                                  sourceRecord: `assignments/${a.assignmentId}`,
-                                });
+                                setReassignTarget(a);
+                                setReassignType(a.allocationType === 'team' ? 'team' : 'individual');
+                                setReassignWorkerUid(activeWorkers[0]?.uid || a.workerUid);
+                                setReassignTeamName(a.teamName || '');
                               }}
-                              className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                              className="text-xs font-medium text-[#1265C8] hover:underline"
                             >
-                              <Mail className="w-3 h-3" />
-                              Email
+                              Reassign
                             </button>
-                          );
-                        })() : null}
-                      </td>
-                    </tr>
-                  ))}
+                          ) : null}
+                          {(canSupervise || canApprove) && a.status !== 'cancelled' ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSuperviseTarget(a);
+                                setSuperviseDecision(
+                                  canApprove ? 'approved' : 'corrections_requested'
+                                );
+                              }}
+                              className="text-xs font-medium text-[#15966B] hover:underline"
+                            >
+                              Supervise
+                            </button>
+                          ) : null}
+                          {hasAction('update') && a.status === 'disputed' ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleAssignmentAction(a, 'cancelled', 'Resolve & Cancel', true)
+                              }
+                              className="text-xs font-medium text-[#D34552] hover:underline"
+                            >
+                              Cancel
+                            </button>
+                          ) : null}
+                          {canEmail
+                            ? (() => {
+                                const worker = users.find((u) => u.uid === a.workerUid);
+                                if (!worker?.email) return null;
+                                return (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEmailSubjectDefault(
+                                        `SWAS TASKS – Assignment Update: ${a.taskTitle || a.assignmentId}`
+                                      );
+                                      setEmailTarget({
+                                        name: worker.fullName,
+                                        email: worker.email,
+                                        uid: worker.uid,
+                                        recipientType: 'worker',
+                                        sourceRecord: `assignments/${a.assignmentId}`,
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                                  >
+                                    <Mail className="w-3 h-3" />
+                                    Email
+                                  </button>
+                                );
+                              })()
+                            : null}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
               <TablePagination
@@ -990,6 +1919,238 @@ export function BidsAssignmentsView({
           )}
         </>
       )}
+
+      {/* Reassign Assignment Modal (job.allocate Only) */}
+      {reassignTarget && canAllocate ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleReassignSubmit}
+            className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="typo-section-heading text-[#172B46]">Reassign Job Assignment</h3>
+              <button
+                type="button"
+                onClick={() => setReassignTarget(null)}
+                className="text-[#75869D] hover:text-[#172B46]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3 rounded bg-[#F3F6FA] border border-slate-200 typo-meta space-y-0.5">
+              <p className="font-semibold text-[#172B46]">
+                {reassignTarget.taskTitle || reassignTarget.assignmentId}
+              </p>
+              <p className="text-[#75869D]">
+                Current Assignee: {reassignTarget.workerName || reassignTarget.workerUid}
+              </p>
+            </div>
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Allocation Mode</label>
+              <select
+                value={reassignType}
+                onChange={(e) => setReassignType(e.target.value as 'individual' | 'team')}
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+              >
+                <option value="individual">Individual Worker</option>
+                <option value="team">Team Allocation</option>
+              </select>
+            </div>
+            {reassignType === 'team' ? (
+              <div>
+                <label className="block typo-label text-[#172B46] mb-1">Team Name</label>
+                <input
+                  type="text"
+                  value={reassignTeamName}
+                  onChange={(e) => setReassignTeamName(e.target.value)}
+                  className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                />
+              </div>
+            ) : null}
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">New Assigned Worker / Lead</label>
+              <select
+                required
+                value={reassignWorkerUid}
+                onChange={(e) => setReassignWorkerUid(e.target.value)}
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+              >
+                {activeWorkers.map((w) => (
+                  <option key={w.uid} value={w.uid}>
+                    {w.fullName} ({w.email})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">
+                Mandatory Reassignment Reason
+              </label>
+              <textarea
+                rows={3}
+                required
+                minLength={3}
+                value={reassignReason}
+                onChange={(e) => setReassignReason(e.target.value)}
+                placeholder="Explain why this assignment is being transferred..."
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setReassignTarget(null)}
+                className="px-4 py-2 typo-button text-[#172B46] bg-slate-100 rounded-md"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={reassignBusy || reassignReason.trim().length < 3}
+                className="px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60"
+              >
+                {reassignBusy ? 'Reassigning...' : 'Confirm Reassignment'}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {/* Work Supervision & Review Modal */}
+      {superviseTarget && (canSupervise || canApprove) ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSuperviseSubmit}
+            className="bg-white border border-slate-200 rounded-lg max-w-lg w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="typo-section-heading text-[#172B46]">Work Supervision &amp; Review</h3>
+              <button
+                type="button"
+                onClick={() => setSuperviseTarget(null)}
+                className="text-[#75869D] hover:text-[#172B46]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {(() => {
+              const latestSub = [...workSubmissions]
+                .filter((s) => s.assignmentId === superviseTarget.assignmentId)
+                .sort((x, y) => y.createdAt.localeCompare(x.createdAt))[0];
+              return (
+                <div className="p-3.5 rounded bg-[#F3F6FA] border border-slate-200 typo-meta space-y-1.5">
+                  <p className="font-semibold text-[#172B46]">
+                    {superviseTarget.taskTitle || superviseTarget.assignmentId}
+                  </p>
+                  <p className="text-[#75869D]">
+                    Worker: {superviseTarget.workerName || superviseTarget.workerUid} · Agreed: KES{' '}
+                    {Number(superviseTarget.agreedAmountKes).toLocaleString()}
+                  </p>
+                  {latestSub ? (
+                    <div className="pt-1 border-t border-slate-200 space-y-1">
+                      <p className="text-[#172B46]">{latestSub.summary || 'Deliverable submitted.'}</p>
+                      {latestSub.deliverableUrl ? (
+                        <a
+                          href={latestSub.deliverableUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[#1265C8] hover:underline font-mono text-xs"
+                        >
+                          Open Deliverable Link <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#75869D]">
+                      {superviseTarget.submissionUrl
+                        ? `Submission URL: ${superviseTarget.submissionUrl}`
+                        : 'No formal deliverable attachment yet — supervisor review applies directly to assignment.'}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Supervision Decision</label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {canApprove ? (
+                  <button
+                    type="button"
+                    onClick={() => setSuperviseDecision('approved')}
+                    className={`p-2.5 rounded-md border text-xs font-semibold ${
+                      superviseDecision === 'approved'
+                        ? 'border-[#15966B] bg-emerald-50 text-[#15966B]'
+                        : 'border-slate-200 text-[#172B46]'
+                    }`}
+                  >
+                    Approve Work
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => setSuperviseDecision('corrections_requested')}
+                  className={`p-2.5 rounded-md border text-xs font-semibold ${
+                    superviseDecision === 'corrections_requested'
+                      ? 'border-[#B7791F] bg-amber-50 text-[#B7791F]'
+                      : 'border-slate-200 text-[#172B46]'
+                  }`}
+                >
+                  Request Corrections
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSuperviseDecision('rejected')}
+                  className={`p-2.5 rounded-md border text-xs font-semibold ${
+                    superviseDecision === 'rejected'
+                      ? 'border-[#D34552] bg-red-50 text-[#D34552]'
+                      : 'border-slate-200 text-[#172B46]'
+                  }`}
+                >
+                  Reject Work
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">
+                Supervisor Feedback{' '}
+                {superviseDecision === 'approved' ? '(Optional)' : '(Required)'}
+              </label>
+              <textarea
+                rows={3}
+                required={superviseDecision !== 'approved'}
+                minLength={superviseDecision !== 'approved' ? 3 : 0}
+                value={superviseNote}
+                onChange={(e) => setSuperviseNote(e.target.value)}
+                placeholder="Provide clear quality feedback, correction checklist, or sign-off notes..."
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setSuperviseTarget(null)}
+                className="px-4 py-2 typo-button text-[#172B46] bg-slate-100 rounded-md"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  superviseBusy ||
+                  (superviseDecision !== 'approved' && superviseNote.trim().length < 3)
+                }
+                className="px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60"
+              >
+                {superviseBusy ? 'Recording...' : 'Submit Supervision Decision'}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
 
       {confirmState ? (
         <ConfirmModal

@@ -52,6 +52,7 @@ export interface GmailAuthCheckResult {
   officialEmail: string;
   matchesOfficialEmail: boolean;
   hasGmailSendScope: boolean;
+  inboxReadSupported?: boolean;
   scopes: string[];
   expiresInSeconds?: number;
   messagesTotal?: number;
@@ -302,13 +303,28 @@ export async function inspectGmailOAuthToken(accessToken?: string): Promise<Gmai
     const hasGmailSendScope =
       scopes.includes('https://www.googleapis.com/auth/gmail.send') ||
       scopes.includes('https://mail.google.com/');
+    const hasProfileScope =
+      scopes.includes('https://mail.google.com/') ||
+      scopes.includes('https://www.googleapis.com/auth/gmail.readonly') ||
+      scopes.includes('https://www.googleapis.com/auth/gmail.metadata') ||
+      scopes.includes('https://www.googleapis.com/auth/gmail.modify');
 
     let connectedEmail = tokenInfo.email ? normalizeEmailAddress(tokenInfo.email) : '';
     let messagesTotal: number | undefined;
     let threadsTotal: number | undefined;
-    let profileErr: string | undefined;
 
-    if (hasGmailSendScope || !connectedEmail) {
+    if (!connectedEmail) {
+      const userinfoRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (userinfoRes.ok) {
+        const uinfo = (await userinfoRes.json().catch(() => ({}))) as { email?: string };
+        if (uinfo.email) connectedEmail = normalizeEmailAddress(uinfo.email);
+      }
+    }
+
+    // Gmail REST /users/me/profile requires readonly/metadata/modify/mail scopes and returns 403 for gmail.send-only tokens.
+    if (hasProfileScope) {
       const profileRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', {
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -318,26 +334,11 @@ export async function inspectGmailOAuthToken(accessToken?: string): Promise<Gmai
           messagesTotal?: number;
           threadsTotal?: number;
         };
-        if (profile.emailAddress) {
+        if (profile.emailAddress && !connectedEmail) {
           connectedEmail = normalizeEmailAddress(profile.emailAddress);
         }
         messagesTotal = profile.messagesTotal;
         threadsTotal = profile.threadsTotal;
-      } else {
-        const pErr = (await profileRes.json().catch(() => ({}))) as { error?: { message?: string } };
-        if (pErr?.error?.message) {
-          profileErr = pErr.error.message;
-        }
-      }
-    }
-
-    if (!connectedEmail) {
-      const userinfoRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (userinfoRes.ok) {
-        const uinfo = (await userinfoRes.json().catch(() => ({}))) as { email?: string };
-        if (uinfo.email) connectedEmail = normalizeEmailAddress(uinfo.email);
       }
     }
 
@@ -350,8 +351,6 @@ export async function inspectGmailOAuthToken(accessToken?: string): Promise<Gmai
       error = 'Gmail sending permission (gmail.send) was not granted. Reconnect and approve Gmail send access.';
     } else if (!matchesOfficialEmail) {
       error = `Connected Google account (${connectedEmail || 'unknown'}) does not match ${officialEmail}. Disconnect and sign in with ${officialEmail}.`;
-    } else if (profileErr) {
-      error = profileErr;
     }
 
     return {
@@ -360,6 +359,7 @@ export async function inspectGmailOAuthToken(accessToken?: string): Promise<Gmai
       officialEmail,
       matchesOfficialEmail,
       hasGmailSendScope,
+      inboxReadSupported: hasProfileScope,
       scopes,
       expiresInSeconds,
       messagesTotal,
@@ -376,6 +376,7 @@ export async function inspectGmailOAuthToken(accessToken?: string): Promise<Gmai
       officialEmail,
       matchesOfficialEmail: false,
       hasGmailSendScope: false,
+      inboxReadSupported: false,
       scopes: [],
       smtpConfigured: status.emailConfigured,
       smtpProvider: status.emailProvider,
@@ -815,6 +816,7 @@ export async function sendPlatformEmail(params: {
   triggeredByEmail?: string;
   idToken?: string;
   gmailAccessToken?: string;
+  contentMode?: 'html' | 'plain';
   persistLog?: boolean;
   skipDuplicateGuard?: boolean;
 }): Promise<{ delivery: DeliveryResult; emailLog: EmailLogEntry | null }> {
@@ -920,23 +922,26 @@ export async function sendPlatformEmail(params: {
     };
   }
 
+  const isPlainMode = params.contentMode === 'plain';
   const renderedBodyHtml =
     rawSanitizedHtml ||
     `<p style="margin:0;">${escapeHtml(effectiveBodyText).replace(/\n/g, '<br />')}</p>`;
 
-  const html = buildSwasBrandedHtml({
-    title: params.title || effectiveSubject,
-    greeting: params.greeting,
-    bodyHtml: renderedBodyHtml,
-    ctaLabel: params.ctaLabel,
-    ctaUrl: params.ctaUrl,
-    signatureHtml: params.includeSignature !== false ? cfg.signatureHtml : undefined,
-    footerText: cfg.footerText,
-    logoUrl: cfg.logoUrl,
-    replyToEmail,
-    officialEmail,
-    senderDisplayName: safeSenderName,
-  });
+  const html = isPlainMode
+    ? undefined
+    : buildSwasBrandedHtml({
+        title: params.title || effectiveSubject,
+        greeting: params.greeting,
+        bodyHtml: renderedBodyHtml,
+        ctaLabel: params.ctaLabel,
+        ctaUrl: params.ctaUrl,
+        signatureHtml: params.includeSignature !== false ? cfg.signatureHtml : undefined,
+        footerText: cfg.footerText,
+        logoUrl: cfg.logoUrl,
+        replyToEmail,
+        officialEmail,
+        senderDisplayName: safeSenderName,
+      });
 
   const ccParsed = dedupeEmailList(params.ccEmails, normalizedToEmail, 20);
   const bccParsed = dedupeEmailList(params.bccEmails, normalizedToEmail, 50);
@@ -1193,9 +1198,9 @@ export async function sendPlatformEmail(params: {
         to: [normalizedToEmail],
         reply_to: replyToEmail,
         subject: effectiveSubject,
-        html,
         text: effectiveBodyText,
       };
+      if (html) resendPayload.html = html;
       if (safeCc.length > 0) resendPayload.cc = safeCc;
       if (safeBcc.length > 0) resendPayload.bcc = safeBcc;
       if (resolvedAttachments.length > 0) {
@@ -1275,7 +1280,7 @@ export async function sendPlatformEmail(params: {
       ...(safeBcc.length > 0 ? { bccEmails: safeBcc } : {}),
       subject: effectiveSubject.slice(0, 240),
       bodyPreview: effectiveBodyText.slice(0, 4000),
-      htmlBody: renderedBodyHtml.slice(0, 32000),
+      ...(isPlainMode ? {} : { htmlBody: renderedBodyHtml.slice(0, 32000) }),
       ...(params.ctaLabel ? { ctaLabel: params.ctaLabel.slice(0, 80) } : {}),
       ...(params.ctaUrl ? { ctaUrl: params.ctaUrl.slice(0, 500) } : {}),
       ...(params.attachments && params.attachments.length > 0

@@ -3,6 +3,7 @@ import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
   updateProfile,
 } from 'firebase/auth';
@@ -21,7 +22,11 @@ import {
 } from 'lucide-react';
 import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
-import { auth } from '../../lib/firebase';
+import {
+  auth,
+  createBasicGoogleAuthProvider,
+  formatGoogleAuthError,
+} from '../../lib/firebase';
 import type { EightDepartmentId, InvitationType, MessagingStatus } from '../../types/admin';
 
 interface ValidatedInvitation {
@@ -263,8 +268,54 @@ export function InviteRegisterView({
           'Email/Password sign-in is disabled in Firebase Console (Authentication → Sign-in method). Ask the Super Administrator to enable Email/Password authentication.'
         );
       } else {
-        setFormError(msg);
+      setFormError(msg);
       }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleInviteAuth = async () => {
+    if (!invite) return;
+    setFormError(null);
+    if (invite.requiresPhone && phone.trim().length < 6) {
+      setFormError('Enter your phone number above first (required for this invitation).');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const provider = createBasicGoogleAuthProvider(normalizedEmail || undefined);
+      const cred = await signInWithPopup(auth, provider);
+      const gUser = cred.user;
+      await gUser.reload().catch(() => undefined);
+
+      const gEmail = (gUser.email || '').trim().toLowerCase();
+      if (!gEmail) {
+        await signOut(auth).catch(() => undefined);
+        throw new Error('Your Google account did not return an email address.');
+      }
+
+      if (invite.emailRestricted && normalizedEmail && gEmail !== normalizedEmail) {
+        await signOut(auth).catch(() => undefined);
+        throw new Error(
+          `Private invitation email mismatch: signed in as ${gEmail}, expected ${normalizedEmail}.`
+        );
+      }
+
+      setEmail(gEmail);
+      if (!fullName.trim() && gUser.displayName) {
+        setFullName(gUser.displayName);
+      }
+      setEmailVerified(Boolean(gUser.emailVerified));
+      setEmailNotice(
+        gUser.emailVerified
+          ? `Email verified automatically via Google Sign-In (${gEmail}).`
+          : `Google sign-in completed for ${gEmail}. Verify email to finish.`
+      );
+      setStep('verify');
+    } catch (err) {
+      setFormError(formatGoogleAuthError(err));
     } finally {
       setSubmitting(false);
     }
@@ -891,6 +942,39 @@ export function InviteRegisterView({
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
+
+              <div className="my-4 flex items-center gap-3">
+                <div className="h-px flex-1 bg-slate-200" />
+                <span className="text-[11px] font-medium text-[#75869D]">or</span>
+                <div className="h-px flex-1 bg-slate-200" />
+              </div>
+
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleGoogleInviteAuth()}
+                className="w-full inline-flex items-center justify-center gap-2.5 px-4 py-2.5 typo-button text-[#172B46] bg-white hover:bg-slate-50 border border-slate-300 rounded-md transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#4285F4"
+                    d="M23.49 12.27c0-.79-.07-1.55-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24Z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.28 14.29A7.18 7.18 0 0 1 4.91 12c0-.79.14-1.56.37-2.29V6.61H1.28A12 12 0 0 0 0 12c0 1.94.46 3.77 1.28 5.39l4-3.1Z"
+                  />
+                  <path
+                    fill="#EA4335"
+                    d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1C6.23 6.88 8.88 4.77 12 4.77Z"
+                  />
+                </svg>
+                <span>Continue with Google</span>
+              </button>
 
               <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between typo-meta text-[#75869D]">
                 <button

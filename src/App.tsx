@@ -60,6 +60,7 @@ import type {
   EmailDraftRecord,
   EmailLogRecord,
   EmailTemplateRecord,
+  JobFundingRecord,
   PlatformSetting,
   SecurityEvent,
   StaffInvitation,
@@ -165,6 +166,7 @@ function ControlCentreWorkspace({ pathname }: { pathname: string }) {
     hasAction,
     hasDepartment,
     hasEmailPermission,
+    hasJobPermission,
   } = useAuth();
 
   const [route, setRoute] = useState<{ dept: DepartmentId; subId: string }>(() => {
@@ -205,6 +207,7 @@ function ControlCentreWorkspace({ pathname }: { pathname: string }) {
   const [wallets, setWallets] = useState<WalletRecord[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRequest[]>([]);
+  const [jobFundingRecords, setJobFundingRecords] = useState<JobFundingRecord[]>([]);
   const [apiKeys, setApiKeys] = useState<ApiKeyRecord[]>([]);
   const [connectedApps, setConnectedApps] = useState<ConnectedApp[]>([]);
   const [webhooks, setWebhooks] = useState<WebhookConfig[]>([]);
@@ -422,17 +425,61 @@ function ControlCentreWorkspace({ pathname }: { pathname: string }) {
       isSuper ||
         hasDepartment('task_monitoring') ||
         hasDepartment('bids_assignments') ||
-        hasDepartment('client_management'),
+        hasDepartment('client_management') ||
+        hasDepartment('finance_control') ||
+        hasJobPermission('job.create') ||
+        hasJobPermission('job.edit') ||
+        hasJobPermission('job.fund') ||
+        hasJobPermission('job.allocate') ||
+        hasJobPermission('job.pay'),
       'tasks',
       setTasks
     );
     safeSub(true, 'task_categories', setCategories);
     safeSub(isSuper || hasDepartment('bids_assignments') || hasDepartment('task_monitoring'), 'bids', setBids);
-    safeSub(isSuper || hasDepartment('bids_assignments') || hasDepartment('finance_control'), 'assignments', setAssignments);
-    safeSub(isSuper || hasDepartment('bids_assignments') || hasDepartment('finance_control'), 'work_submissions', setWorkSubmissions);
+    safeSub(
+      isSuper ||
+        hasDepartment('bids_assignments') ||
+        hasDepartment('finance_control') ||
+        hasDepartment('task_monitoring') ||
+        hasJobPermission('job.allocate') ||
+        hasJobPermission('job.supervise') ||
+        hasJobPermission('job.approve') ||
+        hasJobPermission('job.pay') ||
+        hasJobPermission('job.fund'),
+      'assignments',
+      setAssignments
+    );
+    safeSub(
+      isSuper ||
+        hasDepartment('bids_assignments') ||
+        hasDepartment('finance_control') ||
+        hasJobPermission('job.supervise') ||
+        hasJobPermission('job.approve'),
+      'work_submissions',
+      setWorkSubmissions
+    );
     safeSub(isSuper || hasDepartment('bids_assignments') || hasDepartment('finance_control'), 'disputes', setDisputes);
-    safeSub(isSuper || hasDepartment('finance_control'), 'wallets', setWallets);
-    safeSub(isSuper || hasDepartment('finance_control'), 'transactions', setTransactions);
+    safeSub(
+      isSuper || hasDepartment('finance_control') || hasJobPermission('job.fund') || hasJobPermission('job.pay'),
+      'wallets',
+      setWallets
+    );
+    safeSub(
+      isSuper || hasDepartment('finance_control') || hasJobPermission('job.fund') || hasJobPermission('job.pay'),
+      'transactions',
+      setTransactions
+    );
+    safeSub(
+      isSuper ||
+        hasDepartment('finance_control') ||
+        hasDepartment('task_monitoring') ||
+        hasDepartment('bids_assignments') ||
+        hasJobPermission('job.fund') ||
+        hasJobPermission('job.pay'),
+      'job_funding_records',
+      setJobFundingRecords
+    );
     safeSub(isSuper || hasDepartment('finance_control'), 'withdrawals', setWithdrawals);
     safeSub(isSuper || hasDepartment('api_management'), 'api_keys', setApiKeys);
     safeSub(isSuper || hasDepartment('api_management'), 'connected_apps', setConnectedApps);
@@ -537,7 +584,11 @@ function ControlCentreWorkspace({ pathname }: { pathname: string }) {
     }
 
     let schedulerTimer: number | undefined;
-    if (canViewEmail || hasEmailPermission('email.schedule')) {
+    if (
+      hasEmailPermission('email.schedule') ||
+      hasEmailPermission('email.send') ||
+      hasEmailPermission('email.retry_failed')
+    ) {
       schedulerTimer = window.setInterval(() => {
         void processDueScheduledEmailsNow().catch(() => undefined);
       }, 30_000);
@@ -549,7 +600,7 @@ function ControlCentreWorkspace({ pathname }: { pathname: string }) {
         unsub();
       }
     };
-  }, [firebaseUser, adminProfile, isSuperAdmin, canManageStaff, primaryDepartment, hasAction, hasDepartment, hasEmailPermission, refreshStatus]);
+  }, [firebaseUser, adminProfile, isSuperAdmin, canManageStaff, primaryDepartment, hasAction, hasDepartment, hasEmailPermission, hasJobPermission, refreshStatus]);
 
   if (!firebaseUser || !adminProfile) {
     return null;
@@ -689,6 +740,9 @@ function ControlCentreWorkspace({ pathname }: { pathname: string }) {
               categories={categories}
               activityLogs={activityLogs}
               clients={clients}
+              users={users}
+              assignments={assignments}
+              jobFundingRecords={jobFundingRecords}
               emailTemplates={emailTemplates}
             />
           )
@@ -704,6 +758,10 @@ function ControlCentreWorkspace({ pathname }: { pathname: string }) {
               assignments={assignments}
               workSubmissions={workSubmissions}
               disputes={disputes}
+              tasks={tasks}
+              jobFundingRecords={jobFundingRecords}
+              wallets={wallets}
+              transactions={transactions}
               users={users}
               clients={clients}
               emailTemplates={emailTemplates}
@@ -720,6 +778,10 @@ function ControlCentreWorkspace({ pathname }: { pathname: string }) {
               wallets={wallets}
               transactions={transactions}
               withdrawals={withdrawals}
+              tasks={tasks}
+              assignments={assignments}
+              jobFundingRecords={jobFundingRecords}
+              clients={clients}
               activityLogs={activityLogs}
               users={users}
               emailTemplates={emailTemplates}

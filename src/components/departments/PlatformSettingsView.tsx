@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bell,
+  CheckCircle2,
   Download,
   Globe,
   HardDrive,
@@ -11,6 +12,8 @@ import {
   Settings,
   ShieldAlert,
   Upload,
+  UserCheck,
+  XCircle,
 } from 'lucide-react';
 import { EIGHT_DEPARTMENTS } from '../../config/navigation';
 import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
@@ -22,6 +25,7 @@ import {
 import {
   apiFetch,
   savePlatformSettingsSection,
+  updateRegistrationPortalStatus,
   uploadPlatformLogo,
 } from '../../services/firestoreService';
 import { uploadDriveTextFile } from '../../services/googleDriveService';
@@ -68,6 +72,16 @@ export function PlatformSettingsView({
   const [minWithdrawalKes, setMinWithdrawalKes] = useState('500');
   const [allowWorkerRegistration, setAllowWorkerRegistration] = useState(true);
   const [allowClientRegistration, setAllowClientRegistration] = useState(true);
+  const [registrationOpen, setRegistrationOpen] = useState(true);
+  const [registrationClosedMessage, setRegistrationClosedMessage] = useState(
+    'Public account registration is currently closed by SWAS TASKS administration. Existing users, clients, workers, and staff can still sign in.'
+  );
+  const [registrationStatusChangedAt, setRegistrationStatusChangedAt] = useState<string | null>(
+    null
+  );
+  const [registrationStatusChangedByUid, setRegistrationStatusChangedByUid] = useState<
+    string | null
+  >(null);
   const [requireTaskModeration, setRequireTaskModeration] = useState(true);
   const [termsText, setTermsText] = useState('');
   const [privacyText, setPrivacyText] = useState('');
@@ -89,6 +103,10 @@ export function PlatformSettingsView({
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmMaintenance, setConfirmMaintenance] = useState(false);
+  const [confirmRegistrationAction, setConfirmRegistrationAction] = useState<
+    'open' | 'close' | null
+  >(null);
+  const [togglingRegistration, setTogglingRegistration] = useState(false);
 
   useEffect(() => {
     if (subId === 'email_configuration' || subId === 'notification_settings' || subId === 'dashboard') {
@@ -119,6 +137,18 @@ export function PlatformSettingsView({
     }
     if (typeof publicDoc.allowClientRegistration === 'boolean') {
       setAllowClientRegistration(publicDoc.allowClientRegistration);
+    }
+    if (typeof publicDoc.registrationOpen === 'boolean') {
+      setRegistrationOpen(publicDoc.registrationOpen);
+    }
+    if (typeof publicDoc.registrationClosedMessage === 'string' && publicDoc.registrationClosedMessage.trim()) {
+      setRegistrationClosedMessage(publicDoc.registrationClosedMessage);
+    }
+    if (typeof publicDoc.registrationStatusChangedAt === 'string') {
+      setRegistrationStatusChangedAt(publicDoc.registrationStatusChangedAt);
+    }
+    if (typeof publicDoc.registrationStatusChangedByUid === 'string') {
+      setRegistrationStatusChangedByUid(publicDoc.registrationStatusChangedByUid);
     }
     if (typeof publicDoc.requireTaskModeration === 'boolean') {
       setRequireTaskModeration(publicDoc.requireTaskModeration);
@@ -155,6 +185,8 @@ export function PlatformSettingsView({
         maintenanceMode,
         platformFeePercent: Number(platformFeePercent || 10),
         minWithdrawalKes: Number(minWithdrawalKes || 500),
+        registrationOpen,
+        registrationClosedMessage: registrationClosedMessage.trim().slice(0, 500),
         allowWorkerRegistration,
         allowClientRegistration,
         requireTaskModeration,
@@ -170,6 +202,38 @@ export function PlatformSettingsView({
         type: 'err',
         text: err instanceof Error ? err.message : 'Failed to save settings',
       });
+    }
+  };
+
+  const handleConfirmRegistrationToggle = async () => {
+    if (!confirmRegistrationAction) return;
+    const nextOpen = confirmRegistrationAction === 'open';
+    setTogglingRegistration(true);
+    setFeedback(null);
+    try {
+      const res = await updateRegistrationPortalStatus({
+        registrationOpen: nextOpen,
+        allowWorkerRegistration,
+        allowClientRegistration,
+        registrationClosedMessage: registrationClosedMessage.trim(),
+      });
+      setRegistrationOpen(res.registrationPortal.registrationOpen);
+      setRegistrationStatusChangedAt(res.registrationPortal.registrationStatusChangedAt);
+      setRegistrationStatusChangedByUid(res.registrationPortal.registrationStatusChangedByUid);
+      setFeedback({
+        type: 'ok',
+        text: nextOpen
+          ? 'Public Registration Portal is now OPEN. New clients and workers can sign up at /register.'
+          : 'Public Registration Portal is now CLOSED. New account registrations are blocked while existing users can still sign in.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to update registration portal status',
+      });
+    } finally {
+      setTogglingRegistration(false);
+      setConfirmRegistrationAction(null);
     }
   };
 
@@ -253,6 +317,9 @@ export function PlatformSettingsView({
   const recentConfigLogs = activityLogs
     .filter((l) => l.affectedRecord.startsWith('platform_settings/'))
     .slice(0, 5);
+  const recentRegistrationLogs = activityLogs
+    .filter((l) => l.action === 'UPDATE_REGISTRATION_PORTAL_STATUS')
+    .slice(0, 5);
 
   return (
     <div className="space-y-6">
@@ -302,6 +369,12 @@ export function PlatformSettingsView({
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
+                {
+                  id: 'user_registration',
+                  label: 'Public Registration Portal',
+                  sub: registrationOpen ? 'REGISTRATION OPEN' : 'REGISTRATION CLOSED',
+                  icon: UserCheck,
+                },
                 { id: 'website_branding', label: 'Website Branding & Logo', sub: platformName, icon: Palette },
                 { id: 'finance_settings', label: 'Commission & Withdrawals', sub: `${platformFeePercent}% fee · Min KES ${minWithdrawalKes}`, icon: Settings },
                 { id: 'maintenance_mode', label: 'Maintenance Mode', sub: maintenanceMode ? 'Active' : 'Publicly Live', icon: ShieldAlert },
@@ -655,72 +728,179 @@ export function PlatformSettingsView({
         subId === 'client_settings' ||
         subId === 'task_settings' ||
         subId === 'finance_settings' ? (
-        <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-5 max-w-2xl">
-          <h2 className="typo-card-heading text-[#172B46]">
-            Registration, Task & KES Finance Rules
-          </h2>
-          <div className="space-y-3 typo-body">
-            <label className="flex items-center justify-between p-3 rounded border border-slate-200">
-              <span>Allow Public Worker Registration</span>
-              <input
-                type="checkbox"
-                checked={allowWorkerRegistration}
-                onChange={(e) => setAllowWorkerRegistration(e.target.checked)}
-              />
-            </label>
-            <label className="flex items-center justify-between p-3 rounded border border-slate-200">
-              <span>Allow Public Client Registration</span>
-              <input
-                type="checkbox"
-                checked={allowClientRegistration}
-                onChange={(e) => setAllowClientRegistration(e.target.checked)}
-              />
-            </label>
-            <label className="flex items-center justify-between p-3 rounded border border-slate-200">
-              <span>Require Task Moderation Before Publishing</span>
-              <input
-                type="checkbox"
-                checked={requireTaskModeration}
-                onChange={(e) => setRequireTaskModeration(e.target.checked)}
-              />
-            </label>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="space-y-6 max-w-3xl">
+          <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-4">
+              <div>
+                <h2 className="typo-card-heading text-[#172B46]">
+                  Public Registration Portal Control
+                </h2>
+                <p className="mt-1 typo-meta text-[#75869D]">
+                  Open or close new self-service Client &amp; Worker registrations across the public
+                  website and API. Closing registration never blocks login for existing users, clients,
+                  workers, or administrators.
+                </p>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12px] font-bold tracking-wide whitespace-nowrap self-start sm:self-center ${
+                  registrationOpen
+                    ? 'bg-emerald-50 border border-emerald-200 text-[#15966B]'
+                    : 'bg-red-50 border border-red-200 text-[#D34552]'
+                }`}
+              >
+                {registrationOpen ? (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                ) : (
+                  <XCircle className="w-3.5 h-3.5" />
+                )}
+                {registrationOpen ? 'REGISTRATION OPEN' : 'REGISTRATION CLOSED'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px] bg-[#F8FAFC] border border-slate-200 rounded-md p-3.5">
+              <div>
+                <span className="block text-[#75869D]">Last Status Change</span>
+                <span className="font-medium text-[#172B46] tabular-nums">
+                  {registrationStatusChangedAt
+                    ? new Date(registrationStatusChangedAt).toLocaleString()
+                    : 'Default open configuration'}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[#75869D]">Responsible Administrator UID</span>
+                <span className="font-mono font-medium text-[#172B46]">
+                  {registrationStatusChangedByUid || 'System default'}
+                </span>
+              </div>
+            </div>
+
             <div>
               <label className="block typo-label text-[#172B46] mb-1">
-                Platform Commission (%)
+                Notice Shown When Registration Is Closed
               </label>
-              <input
-                type="number"
-                min={0}
-                max={50}
-                value={platformFeePercent}
-                onChange={(e) => setPlatformFeePercent(e.target.value)}
-                className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
+              <textarea
+                rows={2}
+                maxLength={500}
+                value={registrationClosedMessage}
+                onChange={(e) => setRegistrationClosedMessage(e.target.value)}
+                placeholder="Public account registration is currently closed by SWAS TASKS administration."
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
               />
             </div>
-            <div>
-              <label className="block typo-label text-[#172B46] mb-1">
-                Minimum Withdrawal (KES)
-              </label>
-              <input
-                type="number"
-                min={100}
-                value={minWithdrawalKes}
-                onChange={(e) => setMinWithdrawalKes(e.target.value)}
-                className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
-              />
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={!hasAction('update') || registrationOpen || togglingRegistration}
+                onClick={() => setConfirmRegistrationAction('open')}
+                className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#15966B] hover:bg-[#117a57] rounded-md disabled:opacity-45 cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                Open Registration
+              </button>
+              <button
+                type="button"
+                disabled={!hasAction('update') || !registrationOpen || togglingRegistration}
+                onClick={() => setConfirmRegistrationAction('close')}
+                className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#D34552] hover:bg-[#b53743] rounded-md disabled:opacity-45 cursor-pointer"
+              >
+                <XCircle className="w-4 h-4" />
+                Close Registration
+              </button>
             </div>
+
+            {recentRegistrationLogs.length > 0 ? (
+              <div className="border-t border-slate-200 pt-3">
+                <p className="typo-label text-[#172B46] mb-2">
+                  Registration Portal Audit History
+                </p>
+                <div className="divide-y divide-slate-100">
+                  {recentRegistrationLogs.map((log) => (
+                    <div
+                      key={log.eventId}
+                      className="py-1.5 flex flex-wrap items-center justify-between gap-2 typo-meta"
+                    >
+                      <span className="font-mono text-[#172B46]">
+                        {log.actorEmail || log.actorId} &rarr;{' '}
+                        {log.metadata?.nextRegistrationOpen === false ? 'CLOSED' : 'OPEN'}
+                      </span>
+                      <span className="text-[#75869D] tabular-nums">
+                        {new Date(log.createdAt).toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
           </div>
-          <button
-            type="button"
-            disabled={!hasAction('update')}
-            onClick={() => void handleSavePublicConfig()}
-            className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-50"
-          >
-            <Save className="w-4 h-4" />
-            Save Operational Rules
-          </button>
+
+          <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+            <h2 className="typo-card-heading text-[#172B46]">
+              Registration, Task &amp; KES Finance Rules
+            </h2>
+            <div className="space-y-3 typo-body">
+              <label className="flex items-center justify-between p-3 rounded border border-slate-200">
+                <span>Allow Public Worker Registration</span>
+                <input
+                  type="checkbox"
+                  checked={allowWorkerRegistration}
+                  onChange={(e) => setAllowWorkerRegistration(e.target.checked)}
+                />
+              </label>
+              <label className="flex items-center justify-between p-3 rounded border border-slate-200">
+                <span>Allow Public Client Registration</span>
+                <input
+                  type="checkbox"
+                  checked={allowClientRegistration}
+                  onChange={(e) => setAllowClientRegistration(e.target.checked)}
+                />
+              </label>
+              <label className="flex items-center justify-between p-3 rounded border border-slate-200">
+                <span>Require Task Moderation Before Publishing</span>
+                <input
+                  type="checkbox"
+                  checked={requireTaskModeration}
+                  onChange={(e) => setRequireTaskModeration(e.target.checked)}
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block typo-label text-[#172B46] mb-1">
+                  Platform Commission (%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={platformFeePercent}
+                  onChange={(e) => setPlatformFeePercent(e.target.value)}
+                  className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block typo-label text-[#172B46] mb-1">
+                  Minimum Withdrawal (KES)
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  value={minWithdrawalKes}
+                  onChange={(e) => setMinWithdrawalKes(e.target.value)}
+                  className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={!hasAction('update')}
+              onClick={() => void handleSavePublicConfig()}
+              className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-50"
+            >
+              <Save className="w-4 h-4" />
+              Save Operational Rules
+            </button>
+          </div>
         </div>
       ) : subId === 'maintenance_mode' ? (
         <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4 max-w-2xl">
@@ -836,6 +1016,32 @@ export function PlatformSettingsView({
           }
           setConfirmMaintenance(false);
         }}
+      />
+
+      <ConfirmModal
+        open={confirmRegistrationAction !== null}
+        title={
+          confirmRegistrationAction === 'open'
+            ? 'Open Public Registration Portal?'
+            : 'Close Public Registration Portal?'
+        }
+        description={
+          confirmRegistrationAction === 'open'
+            ? 'New clients and workers will immediately be allowed to create accounts on /register and via /api/v1/public/register.'
+            : 'New public account registrations will immediately be blocked across both the website and backend API. Existing clients, workers, staff, and administrators can continue signing in normally.'
+        }
+        danger={confirmRegistrationAction === 'close'}
+        confirmLabel={
+          togglingRegistration
+            ? 'Updating...'
+            : confirmRegistrationAction === 'open'
+            ? 'Confirm Open Registration'
+            : 'Confirm Close Registration'
+        }
+        onCancel={() => {
+          if (!togglingRegistration) setConfirmRegistrationAction(null);
+        }}
+        onConfirm={() => void handleConfirmRegistrationToggle()}
       />
     </div>
   );

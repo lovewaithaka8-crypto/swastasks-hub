@@ -40,6 +40,37 @@ export type EmailPermission =
   | 'email.retry_failed'
   | 'email.manage_settings';
 
+export type JobPermission =
+  | 'job.create'
+  | 'job.edit'
+  | 'job.fund'
+  | 'job.allocate'
+  | 'job.supervise'
+  | 'job.approve'
+  | 'job.pay';
+
+export type PaymentArrangement =
+  | 'advance_before_work'
+  | 'post_approval'
+  | 'advance_and_balance';
+
+export type JobFundingStatus = 'unfunded' | 'partially_funded' | 'funded' | 'settled';
+
+export type AssignmentFundingStatus =
+  | 'unfunded'
+  | 'advance_funded'
+  | 'advance_paid'
+  | 'fully_funded'
+  | 'settled';
+
+export type SupervisionStatus =
+  | 'pending_start'
+  | 'in_progress'
+  | 'submitted'
+  | 'corrections_requested'
+  | 'approved'
+  | 'rejected';
+
 export type AdminAction =
   | 'view'
   | 'read'
@@ -52,7 +83,8 @@ export type AdminAction =
   | 'revoke'
   | 'export'
   | 'manage'
-  | EmailPermission;
+  | EmailPermission
+  | JobPermission;
 
 export type InvitationType =
   | 'staff_account'
@@ -190,6 +222,7 @@ export interface GmailAuthCheckResult {
   officialEmail: string;
   matchesOfficialEmail: boolean;
   hasGmailSendScope: boolean;
+  inboxReadSupported?: boolean;
   scopes: string[];
   expiresInSeconds?: number;
   messagesTotal?: number;
@@ -359,7 +392,9 @@ export interface EmailRecipientOption {
   phone?: string;
   companyName?: string;
   recipientType: 'user' | 'worker' | 'client' | 'admin';
+  role?: string;
   department: 'all' | EightDepartmentId;
+  isFinanceLinked?: boolean;
   status: string;
   accountStatus?: string;
   registrationDate?: string;
@@ -424,10 +459,27 @@ export interface TaskRecord {
   category: string;
   skills?: string[];
   budgetKes: number;
-  status: 'pending' | 'published' | 'active' | 'completed' | 'rejected' | 'reported' | 'removed';
+  status: 'draft' | 'pending' | 'published' | 'active' | 'completed' | 'rejected' | 'reported' | 'removed';
   deadline?: string;
   reportReason?: string;
   moderationNotes?: string;
+  jobSource?: 'client' | 'admin_staff';
+  fundingStatus?: JobFundingStatus;
+  fundedAmountKes?: number;
+  paymentArrangement?: PaymentArrangement;
+  advanceAmountKes?: number;
+  remainingBalanceKes?: number;
+  paymentConditions?: string;
+  approvalRequired?: boolean;
+  allocationMode?: 'open_bidding' | 'individual' | 'team';
+  assignedTeamName?: string;
+  createdByUid?: string;
+  createdByEmail?: string;
+  fundedByUid?: string;
+  fundedAt?: string;
+  fundingReference?: string;
+  publishedByUid?: string;
+  publishedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -457,6 +509,13 @@ export interface BidRecord {
   updatedAt: string;
 }
 
+export interface TeamMemberAllocation {
+  uid: string;
+  name: string;
+  role?: string;
+  sharePercent?: number;
+}
+
 export interface AssignmentRecord {
   assignmentId: string;
   taskId: string;
@@ -465,6 +524,7 @@ export interface AssignmentRecord {
   workerUid: string;
   workerName?: string;
   clientId: string;
+  clientName?: string;
   agreedAmountKes: number;
   status:
     | 'active'
@@ -478,6 +538,37 @@ export interface AssignmentRecord {
   submissionUrl?: string;
   disputeReason?: string;
   adminResolutionNote?: string;
+  allocationType?: 'individual' | 'team' | 'client_bid';
+  teamName?: string;
+  teamMemberUids?: string[];
+  teamMembers?: TeamMemberAllocation[];
+  paymentArrangement?: PaymentArrangement;
+  advanceAmountKes?: number;
+  remainingBalanceKes?: number;
+  advancePaidKes?: number;
+  advancePaidAt?: string;
+  advancePaidByUid?: string;
+  advanceTxId?: string;
+  finalPaidKes?: number;
+  finalPaidAt?: string;
+  finalPaidByUid?: string;
+  finalTxId?: string;
+  paymentConditions?: string;
+  approvalRequired?: boolean;
+  fundingStatus?: AssignmentFundingStatus;
+  fundedAmountKes?: number;
+  supervisionStatus?: SupervisionStatus;
+  correctionNotes?: string;
+  allocatedByUid?: string;
+  allocatedByEmail?: string;
+  allocatedAt?: string;
+  reassignmentCount?: number;
+  lastReassignedByUid?: string;
+  lastReassignmentReason?: string;
+  reviewedByUid?: string;
+  reviewedAt?: string;
+  approvedByUid?: string;
+  approvedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -543,15 +634,45 @@ export interface TransactionRecord {
     | 'escrow_release'
     | 'platform_fee'
     | 'withdrawal_payout'
-    | 'refund';
+    | 'refund'
+    | 'job_funding'
+    | 'advance_payment'
+    | 'balance_payment';
   amountKes: number;
   platformFeeKes?: number;
   currency: 'KES';
   provider?: string;
   providerRef?: string;
+  taskId?: string;
+  assignmentId?: string;
+  fundingRecordId?: string;
+  processedByUid?: string;
+  processedByEmail?: string;
+  note?: string;
   status: 'pending' | 'verified' | 'failed' | 'reversed';
   reconciled?: boolean;
   createdAt: string;
+}
+
+export interface JobFundingRecord {
+  fundingId: string;
+  taskId: string;
+  taskTitle: string;
+  assignmentId?: string;
+  clientId?: string;
+  payerName: string;
+  fundingSource: 'platform_reserve' | 'client_wallet' | 'mpesa' | 'bank_transfer';
+  amountKes: number;
+  paymentArrangement: PaymentArrangement;
+  advanceAllocatedKes: number;
+  balanceReservedKes: number;
+  providerRef: string;
+  status: 'verified' | 'allocated' | 'settled' | 'refunded';
+  fundedByUid: string;
+  fundedByEmail?: string;
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface WithdrawalRequest {
@@ -666,6 +787,10 @@ export interface PlatformSetting {
   minWithdrawalKes?: number;
   allowWorkerRegistration?: boolean;
   allowClientRegistration?: boolean;
+  registrationOpen?: boolean;
+  registrationStatusChangedAt?: string;
+  registrationStatusChangedByUid?: string;
+  registrationClosedMessage?: string;
   requireTaskModeration?: boolean;
   termsText?: string;
   privacyText?: string;
@@ -719,7 +844,9 @@ export interface AdminNotification {
     | 'staff_verification'
     | 'bid_update'
     | 'assignment_update'
-    | 'message';
+    | 'message'
+    | 'job_funding'
+    | 'payment_release';
   department?: string;
   title: string;
   message: string;

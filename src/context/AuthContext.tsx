@@ -3,7 +3,6 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
   createUserWithEmailAndPassword,
-  GoogleAuthProvider,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -14,7 +13,12 @@ import {
   type User,
 } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
-import { auth, db } from '../lib/firebase';
+import {
+  auth,
+  createBasicGoogleAuthProvider,
+  db,
+  formatGoogleAuthError,
+} from '../lib/firebase';
 import {
   apiFetch,
   resolveAccountBackend,
@@ -35,6 +39,7 @@ import type {
   DepartmentId,
   EightDepartmentId,
   EmailPermission,
+  JobPermission,
   UnifiedRole,
   UserAccount,
 } from '../types/admin';
@@ -78,6 +83,7 @@ interface AuthContextValue {
   hasDepartment: (dept: DepartmentId) => boolean;
   hasAction: (action: AdminAction) => boolean;
   hasEmailPermission: (perm: EmailPermission) => boolean;
+  hasJobPermission: (perm: JobPermission) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -353,15 +359,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         rememberMe ? browserLocalPersistence : browserSessionPersistence
       ).catch(() => undefined);
 
-      const provider = new GoogleAuthProvider();
-      provider.setCustomParameters({ prompt: 'select_account' });
+      const provider = createBasicGoogleAuthProvider();
       try {
         const cred = await signInWithPopup(auth, provider);
         return await verifyUnifiedAccount(cred.user);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-        setAuthError(msg);
-        throw err;
+        const friendly = formatGoogleAuthError(err);
+        setAuthError(friendly);
+        throw new Error(friendly);
       }
     },
     [verifyUnifiedAccount]
@@ -412,7 +417,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setAuthError(guidance);
           throw new Error(guidance);
         }
-        if (raw.includes('auth/invalid-credential') || raw.includes('auth/wrong-password')) {
+        if (raw.includes('auth/user-disabled')) {
+          const friendly =
+            'This account has been disabled in Firebase Authentication. Contact SWAS TASKS support for assistance.';
+          setAuthError(friendly);
+          throw new Error(friendly);
+        }
+        if (raw.includes('auth/too-many-requests')) {
+          const friendly =
+            'Too many sign-in attempts. Please wait a few minutes or reset your password.';
+          setAuthError(friendly);
+          throw new Error(friendly);
+        }
+        if (
+          raw.includes('auth/invalid-credential') ||
+          raw.includes('auth/wrong-password') ||
+          raw.includes('auth/user-not-found')
+        ) {
           const friendly = 'Invalid email address or password. Please verify your credentials.';
           setAuthError(friendly);
           throw new Error(friendly);
@@ -441,6 +462,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (raw.includes('auth/email-already-in-use')) {
         const friendly =
           'This email address is already registered. Please sign in on the Login portal.';
+        setAuthError(friendly);
+        throw new Error(friendly);
+      }
+      if (raw.includes('auth/weak-password')) {
+        const friendly = 'Password is too weak. Please enter at least 8 characters.';
+        setAuthError(friendly);
+        throw new Error(friendly);
+      }
+      if (raw.includes('auth/invalid-email')) {
+        const friendly = 'Please enter a valid email address.';
+        setAuthError(friendly);
+        throw new Error(friendly);
+      }
+      if (raw.includes('auth/too-many-requests')) {
+        const friendly = 'Too many registration requests. Please wait a few minutes and try again.';
         setAuthError(friendly);
         throw new Error(friendly);
       }
@@ -584,12 +620,63 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [adminProfile, primaryDepartment, hasEmailPermission]
   );
 
+  const hasJobPermission = useCallback(
+    (perm: JobPermission) => {
+      if (!adminProfile || !isProfileAccessActive(adminProfile)) return false;
+      if (adminProfile.role === 'SUPER_ADMIN') return true;
+      const acts = adminProfile.actions || [];
+      if (acts.includes(perm)) return true;
+
+      if (perm === 'job.create') {
+        return (
+          primaryDepartment === 'task_monitoring' &&
+          (acts.includes('create') || acts.includes('manage'))
+        );
+      }
+      if (perm === 'job.edit') {
+        return (
+          primaryDepartment === 'task_monitoring' &&
+          (acts.includes('edit') || acts.includes('update') || acts.includes('approve') || acts.includes('manage'))
+        );
+      }
+      if (perm === 'job.fund' || perm === 'job.pay') {
+        return (
+          primaryDepartment === 'finance_control' &&
+          (acts.includes('approve') || acts.includes('manage'))
+        );
+      }
+      if (perm === 'job.allocate') {
+        return (
+          primaryDepartment === 'bids_assignments' &&
+          (acts.includes('create') || acts.includes('edit') || acts.includes('update') || acts.includes('manage'))
+        );
+      }
+      if (perm === 'job.supervise') {
+        return (
+          primaryDepartment === 'bids_assignments' &&
+          (acts.includes('edit') || acts.includes('update') || acts.includes('approve') || acts.includes('manage'))
+        );
+      }
+      if (perm === 'job.approve') {
+        return (
+          primaryDepartment === 'bids_assignments' &&
+          (acts.includes('approve') || acts.includes('manage'))
+        );
+      }
+      return false;
+    },
+    [adminProfile, primaryDepartment]
+  );
+
   const hasAction = useCallback(
     (action: AdminAction) => {
       if (!adminProfile || !isProfileAccessActive(adminProfile)) return false;
       if (adminProfile.role === 'SUPER_ADMIN') return true;
       if (String(action).startsWith('email.')) {
         return hasEmailPermission(action as EmailPermission);
+      }
+      if (String(action).startsWith('job.')) {
+        return hasJobPermission(action as JobPermission);
       }
       const acts = adminProfile.actions || [];
       if (acts.includes('manage')) return true;
@@ -601,7 +688,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       return acts.includes(action);
     },
-    [adminProfile, hasEmailPermission]
+    [adminProfile, hasEmailPermission, hasJobPermission]
   );
 
   const canManageStaff = Boolean(
@@ -638,6 +725,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         hasDepartment,
         hasAction,
         hasEmailPermission,
+        hasJobPermission,
       }}
     >
       {children}

@@ -55,6 +55,18 @@ export const EMAIL_PERMISSIONS = [
 
 export type EmailPermissionKey = (typeof EMAIL_PERMISSIONS)[number];
 
+export const JOB_PERMISSIONS = [
+  'job.create',
+  'job.edit',
+  'job.fund',
+  'job.allocate',
+  'job.supervise',
+  'job.approve',
+  'job.pay',
+] as const;
+
+export type JobPermissionKey = (typeof JOB_PERMISSIONS)[number];
+
 const ALL_ACTIONS = [
   'view',
   'read',
@@ -68,6 +80,7 @@ const ALL_ACTIONS = [
   'export',
   'manage',
   ...EMAIL_PERMISSIONS,
+  ...JOB_PERMISSIONS,
 ];
 
 interface AttemptState {
@@ -408,6 +421,79 @@ export function requireEmailPermission(...permissions: EmailPermissionKey[]) {
     if (!allowed) {
       res.status(403).json({
         error: `Insufficient Email Centre permissions: requires ${permissions.join(' or ')}.`,
+      });
+      return;
+    }
+    next();
+  };
+}
+
+export function hasJobPermission(admin: AdminPrincipal, permission: JobPermissionKey): boolean {
+  if (admin.role === 'SUPER_ADMIN') return true;
+  if (admin.actions.includes(permission)) return true;
+
+  if (permission === 'job.create') {
+    return (
+      admin.departments.includes('task_monitoring') &&
+      (hasNormalizedAction(admin.actions, 'create') || admin.actions.includes('manage'))
+    );
+  }
+  if (permission === 'job.edit') {
+    return (
+      admin.departments.includes('task_monitoring') &&
+      (hasNormalizedAction(admin.actions, 'edit') ||
+        hasNormalizedAction(admin.actions, 'approve') ||
+        admin.actions.includes('manage'))
+    );
+  }
+  if (permission === 'job.fund') {
+    return (
+      admin.departments.includes('finance_control') &&
+      (hasNormalizedAction(admin.actions, 'approve') || admin.actions.includes('manage'))
+    );
+  }
+  if (permission === 'job.allocate') {
+    return (
+      admin.departments.includes('bids_assignments') &&
+      (hasNormalizedAction(admin.actions, 'create') ||
+        hasNormalizedAction(admin.actions, 'edit') ||
+        admin.actions.includes('manage'))
+    );
+  }
+  if (permission === 'job.supervise') {
+    return (
+      admin.departments.includes('bids_assignments') &&
+      (hasNormalizedAction(admin.actions, 'edit') ||
+        hasNormalizedAction(admin.actions, 'approve') ||
+        admin.actions.includes('manage'))
+    );
+  }
+  if (permission === 'job.approve') {
+    return (
+      admin.departments.includes('bids_assignments') &&
+      (hasNormalizedAction(admin.actions, 'approve') || admin.actions.includes('manage'))
+    );
+  }
+  if (permission === 'job.pay') {
+    return (
+      admin.departments.includes('finance_control') &&
+      (hasNormalizedAction(admin.actions, 'approve') || admin.actions.includes('manage'))
+    );
+  }
+  return false;
+}
+
+export function requireJobPermission(...permissions: JobPermissionKey[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    const admin = req.admin;
+    if (!admin) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const allowed = permissions.some((p) => hasJobPermission(admin, p));
+    if (!allowed) {
+      res.status(403).json({
+        error: `Insufficient job management permissions: requires ${permissions.join(' or ')}.`,
       });
       return;
     }

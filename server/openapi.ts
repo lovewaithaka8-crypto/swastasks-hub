@@ -185,12 +185,35 @@ export const openApiSpec = {
         },
       },
     },
+    '/auth/registration-status': {
+      get: {
+        tags: ['Unified Authentication', 'Public Marketplace'],
+        summary: 'Read real-time public Registration Portal availability status (open/closed) and closed notice message',
+        responses: {
+          '200': { description: 'Current registration portal open/closed status' },
+        },
+      },
+    },
+    '/admin/registration-settings': {
+      patch: {
+        tags: ['Platform Settings', 'Unified Authentication'],
+        summary: 'Open or close public account registration with administrator UID, timestamp, and immutable audit logging',
+        security: [{ FirebaseBearerAuth: [] }],
+        responses: {
+          '200': { description: 'Registration portal status updated and logged' },
+          '403': { description: 'Insufficient platform settings edit permission' },
+        },
+      },
+    },
     '/public/register': {
       post: {
         tags: ['Public Marketplace'],
-        summary: 'Register a public Client or Worker account (rejects staff/admin role attempts)',
+        summary: 'Register a public Client or Worker account (enforces registrationOpen toggle; rejects staff/admin role attempts)',
         security: [{ FirebaseBearerAuth: [] }],
-        responses: { '201': { description: 'Client or Worker account created with KES wallet' } },
+        responses: {
+          '201': { description: 'Client or Worker account created with KES wallet' },
+          '403': { description: 'Registration portal closed or role disallowed' },
+        },
       },
     },
     '/public/tasks': {

@@ -31,11 +31,16 @@ import type {
   EmailRecipientOption,
   EmailTemplateCategory,
   EmailTemplateRecord,
+  JobFundingRecord,
   MarketplaceMessage,
+  PaymentArrangement,
   SupportTicket,
   TaskCategory,
   TaskRecord,
+  TeamMemberAllocation,
+  TransactionRecord,
   UserAccount,
+  WalletRecord,
   WithdrawalRequest,
   WorkSubmission,
 } from '../types/admin';
@@ -1047,6 +1052,7 @@ export interface DispatchEmailPayload {
   ctaUrl?: string;
   attachments?: EmailAttachmentMeta[];
   includeSignature?: boolean;
+  contentMode?: 'html' | 'plain';
   templateId?: string;
   sourceRecord?: string;
   personalizationVars?: Record<string, string>;
@@ -1193,7 +1199,7 @@ export async function retryEmailLog(emailLogId: string): Promise<{
 
 export interface FilterClause {
   field: string;
-  op: '==' | 'in';
+  op: '==' | 'in' | 'array-contains';
   value: unknown;
 }
 
@@ -1257,6 +1263,37 @@ export interface PublicRegisterPayload {
   specialization?: string;
   portfolioUrl?: string;
   acceptedTerms: true;
+}
+
+export interface RegistrationPortalStatusResponse {
+  open: boolean;
+  registrationOpen: boolean;
+  allowWorkerRegistration: boolean;
+  allowClientRegistration: boolean;
+  maintenanceMode: boolean;
+  registrationStatusChangedAt: string | null;
+  registrationStatusChangedByUid: string | null;
+  closedMessage: string;
+  checkedAt: string;
+}
+
+export async function fetchRegistrationStatus(): Promise<RegistrationPortalStatusResponse> {
+  return apiFetch<RegistrationPortalStatusResponse>('/api/v1/auth/registration-status');
+}
+
+export async function updateRegistrationPortalStatus(payload: {
+  registrationOpen?: boolean;
+  allowWorkerRegistration?: boolean;
+  allowClientRegistration?: boolean;
+  registrationClosedMessage?: string;
+}): Promise<{
+  section: Record<string, unknown>;
+  registrationPortal: RegistrationPortalStatusResponse;
+}> {
+  return apiFetch('/api/v1/admin/registration-settings', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function registerPublicAccount(payload: PublicRegisterPayload): Promise<{
@@ -1394,4 +1431,178 @@ export async function openMarketplaceDispute(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+// --- Advanced Job Management, Funding, Allocation, Supervision & Payment Control ---
+
+export interface WorkerWorkloadRow {
+  uid: string;
+  fullName: string;
+  email: string;
+  status: string;
+  verificationStatus: string;
+  skills: string[];
+  activeCount: number;
+  pendingCorrectionsCount: number;
+  completedCount: number;
+  activeValueKes: number;
+  advancePaidTotal: number;
+  walletAvailableKes: number;
+  workloadBand: 'available' | 'balanced' | 'high';
+}
+
+export async function createAdminJob(payload: {
+  title: string;
+  description: string;
+  category: string;
+  skills?: string[];
+  budgetKes: number;
+  clientId?: string;
+  clientName?: string;
+  deadline?: string;
+  status?: 'draft' | 'pending' | 'published' | 'active';
+  paymentArrangement: PaymentArrangement;
+  advanceAmountKes?: number;
+  paymentConditions?: string;
+  approvalRequired?: boolean;
+  allocationMode?: 'open_bidding' | 'individual' | 'team';
+  assignedTeamName?: string;
+  fundImmediately?: boolean;
+  fundedAmountKes?: number;
+  fundingSource?: 'platform_reserve' | 'client_wallet' | 'mpesa' | 'bank_transfer';
+  fundingReference?: string;
+}): Promise<{
+  task: TaskRecord;
+  fundingRecord: JobFundingRecord | null;
+  transaction: TransactionRecord | null;
+}> {
+  return apiFetch('/api/v1/admin/jobs', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminJob(
+  taskId: string,
+  payload: {
+    title?: string;
+    description?: string;
+    category?: string;
+    skills?: string[];
+    budgetKes?: number;
+    clientId?: string;
+    clientName?: string;
+    deadline?: string;
+    status?: TaskRecord['status'];
+    paymentArrangement?: PaymentArrangement;
+    advanceAmountKes?: number;
+    paymentConditions?: string;
+    approvalRequired?: boolean;
+    allocationMode?: 'open_bidding' | 'individual' | 'team';
+    assignedTeamName?: string;
+    moderationNotes?: string;
+  }
+): Promise<{ task: TaskRecord }> {
+  return apiFetch(`/api/v1/admin/jobs/${taskId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fundAdminJob(
+  taskId: string,
+  payload: {
+    amountKes: number;
+    fundingSource: 'platform_reserve' | 'client_wallet' | 'mpesa' | 'bank_transfer';
+    payerName?: string;
+    providerRef: string;
+    assignmentId?: string;
+    note?: string;
+  }
+): Promise<{
+  task: TaskRecord;
+  fundingRecord: JobFundingRecord;
+  transaction: TransactionRecord;
+}> {
+  return apiFetch(`/api/v1/admin/jobs/${taskId}/fund`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function allocateAdminJob(
+  taskId: string,
+  payload: {
+    allocationType: 'individual' | 'team';
+    workerUid: string;
+    teamName?: string;
+    teamMembers?: TeamMemberAllocation[];
+    agreedAmountKes?: number;
+    paymentArrangement?: PaymentArrangement;
+    advanceAmountKes?: number;
+    paymentConditions?: string;
+    approvalRequired?: boolean;
+    deadline?: string;
+    note?: string;
+  }
+): Promise<{ assignment: AssignmentRecord; task: TaskRecord }> {
+  return apiFetch(`/api/v1/admin/jobs/${taskId}/allocate`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reassignAdminAssignment(
+  assignmentId: string,
+  payload: {
+    workerUid: string;
+    allocationType?: 'individual' | 'team';
+    teamName?: string;
+    teamMembers?: TeamMemberAllocation[];
+    reason: string;
+  }
+): Promise<{ assignment: AssignmentRecord }> {
+  return apiFetch(`/api/v1/admin/assignments/${assignmentId}/reassign`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function superviseAdminAssignment(
+  assignmentId: string,
+  payload: {
+    decision: 'approved' | 'rejected' | 'corrections_requested';
+    note?: string;
+  }
+): Promise<{ assignment: AssignmentRecord }> {
+  return apiFetch(`/api/v1/admin/assignments/${assignmentId}/supervise`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function releaseAssignmentPayment(
+  assignmentId: string,
+  payload: {
+    paymentType: 'advance' | 'balance' | 'full';
+    amountKes?: number;
+    provider?: 'wallet_escrow' | 'mpesa' | 'bank_transfer';
+    providerRef?: string;
+    note?: string;
+  }
+): Promise<{
+  assignment: AssignmentRecord;
+  transactions: TransactionRecord[];
+  wallets: WalletRecord[];
+}> {
+  return apiFetch(`/api/v1/admin/assignments/${assignmentId}/release-payment`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchWorkerWorkload(): Promise<WorkerWorkloadRow[]> {
+  const data = await apiFetch<{ workload: WorkerWorkloadRow[] }>('/api/v1/admin/jobs/workload');
+  return Array.isArray(data.workload) ? data.workload : [];
+}
+
 

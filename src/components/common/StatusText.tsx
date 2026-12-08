@@ -67,6 +67,19 @@ const STATUS_TONE_MAP: Record<string, Tone> = {
   unverified: 'neutral',
   closed: 'neutral',
   paused: 'neutral',
+  unfunded: 'warning',
+  partially_funded: 'info',
+  funded: 'success',
+  settled: 'success',
+  allocated: 'info',
+  advance_funded: 'info',
+  advance_paid: 'info',
+  fully_funded: 'success',
+  pending_start: 'neutral',
+  corrections_requested: 'warning',
+  available: 'success',
+  balanced: 'info',
+  high: 'warning',
 };
 
 export function StatusText({ status, label }: { status: string; label?: string }) {

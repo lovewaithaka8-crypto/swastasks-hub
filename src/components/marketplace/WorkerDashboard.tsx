@@ -53,6 +53,7 @@ import type {
   BidRecord,
   DisputeRecord,
   MarketplaceMessage,
+  PaymentArrangement,
   SupportTicket,
   TaskCategory,
   TaskRecord,
@@ -190,16 +191,56 @@ function formatDateTime(val?: string): string {
 
 function statusPillClass(status: string): string {
   const s = status.toLowerCase();
-  if (['published', 'active', 'approved', 'completed', 'verified', 'settled', 'accepted', 'resolved'].includes(s)) {
+  if (
+    [
+      'published',
+      'active',
+      'approved',
+      'completed',
+      'verified',
+      'settled',
+      'accepted',
+      'resolved',
+      'funded',
+      'fully_funded',
+    ].includes(s)
+  ) {
     return 'text-[#15966b] bg-[#eaf8f2] border-[#bce8d4]';
   }
-  if (['pending', 'submitted', 'in_progress', 'under_review', 'revision_requested'].includes(s)) {
+  if (
+    [
+      'pending',
+      'submitted',
+      'in_progress',
+      'under_review',
+      'revision_requested',
+      'partially_funded',
+      'advance_funded',
+      'advance_paid',
+      'pending_start',
+      'corrections_requested',
+      'allocated',
+    ].includes(s)
+  ) {
     return 'text-[#9a6700] bg-[#fff8e6] border-[#f0d590]';
   }
   if (['rejected', 'disputed', 'suspended', 'banned', 'failed', 'cancelled', 'withdrawn'].includes(s)) {
     return 'text-[#d34552] bg-[#fff0f0] border-[#f1c7c7]';
   }
   return 'text-[#42556f] bg-[#f3f6fa] border-[#dce5f0]';
+}
+
+function formatPaymentArrangement(arrangement?: PaymentArrangement): string {
+  if (arrangement === 'advance_before_work') return 'Advance Before Work';
+  if (arrangement === 'advance_and_balance') return 'Advance + Post-Approval Balance';
+  return 'After Completion & Approval';
+}
+
+function formatTxType(type: string): string {
+  if (type === 'advance_payment') return 'Advance Payment';
+  if (type === 'balance_payment') return 'Final Balance Payment';
+  if (type === 'job_funding') return 'Job Funding';
+  return type.replace(/_/g, ' ');
 }
 
 export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerDashboardProps) {
@@ -215,7 +256,8 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   const [publishedTasks, setPublishedTasks] = useState<TaskRecord[]>([]);
   const [categories, setCategories] = useState<TaskCategory[]>([]);
   const [bids, setBids] = useState<BidRecord[]>([]);
-  const [assignments, setAssignments] = useState<AssignmentRecord[]>([]);
+  const [leadAssignments, setLeadAssignments] = useState<AssignmentRecord[]>([]);
+  const [teamAssignments, setTeamAssignments] = useState<AssignmentRecord[]>([]);
   const [submissions, setSubmissions] = useState<WorkSubmission[]>([]);
   const [wallets, setWallets] = useState<WalletRecord[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
@@ -332,7 +374,8 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
       subscribeFilteredCollection<TaskRecord>('tasks', [{ field: 'status', op: '==', value: 'published' }], setPublishedTasks, warn('tasks')),
       subscribeFilteredCollection<TaskCategory>('task_categories', [{ field: 'active', op: '==', value: true }], setCategories, warn('task_categories')),
       subscribeFilteredCollection<BidRecord>('bids', [{ field: 'workerUid', op: '==', value: uid }], setBids, warn('bids')),
-      subscribeFilteredCollection<AssignmentRecord>('assignments', [{ field: 'workerUid', op: '==', value: uid }], setAssignments, warn('assignments')),
+      subscribeFilteredCollection<AssignmentRecord>('assignments', [{ field: 'workerUid', op: '==', value: uid }], setLeadAssignments, warn('assignments')),
+      subscribeFilteredCollection<AssignmentRecord>('assignments', [{ field: 'teamMemberUids', op: 'array-contains', value: uid }], setTeamAssignments, warn('assignments_team')),
       subscribeFilteredCollection<WorkSubmission>('work_submissions', [{ field: 'workerUid', op: '==', value: uid }], setSubmissions, warn('work_submissions')),
       subscribeFilteredCollection<WalletRecord>('wallets', [{ field: 'ownerUid', op: '==', value: uid }], setWallets, warn('wallets')),
       subscribeFilteredCollection<TransactionRecord>('transactions', [{ field: 'userId', op: '==', value: uid }], setTransactions, warn('transactions')),
@@ -349,6 +392,14 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
       for (const u of unsubs) u();
     };
   }, [uid]);
+
+  const assignments = useMemo(() => {
+    const map = new Map<string, AssignmentRecord>();
+    for (const a of [...leadAssignments, ...teamAssignments]) {
+      map.set(a.assignmentId, a);
+    }
+    return Array.from(map.values());
+  }, [leadAssignments, teamAssignments]);
 
   useEffect(() => {
     if (!selectedAssignmentId && assignments.length > 0) {
@@ -1263,6 +1314,26 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                             Skills: <span className="text-[#172b46]">{task.skills.join(' · ')}</span>
                           </p>
                         ) : null}
+                        <div className="mt-3 rounded-[9px] bg-[#f9fbfe] border border-[#dce5f0] px-3 py-2 text-[12px] text-[#42556f] flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            Terms:{' '}
+                            <strong className="text-[#172b46]">
+                              {formatPaymentArrangement(task.paymentArrangement)}
+                            </strong>
+                            {(task.advanceAmountKes ?? 0) > 0
+                              ? ` · Advance ${formatKes(task.advanceAmountKes)}`
+                              : ''}
+                          </span>
+                          {task.fundingStatus && task.fundingStatus !== 'unfunded' ? (
+                            <span
+                              className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                task.fundingStatus
+                              )}`}
+                            >
+                              {task.fundingStatus.replace(/_/g, ' ')}
+                            </span>
+                          ) : null}
+                        </div>
                       </div>
 
                       <div className="mt-4 pt-3 border-t border-[#e1e8f2] flex items-center justify-between gap-2">
@@ -1353,65 +1424,153 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                   {activeTab === 'completed' ? 'No completed tasks yet.' : 'No active assignments yet.'}
                 </div>
               ) : (
-                (activeTab === 'completed' ? completedAssignments : sortedAssignments).map((a) => (
-                  <div key={a.assignmentId} className="swas-card rounded-[13px] p-5 space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="swas-heading-section">{a.taskTitle}</h3>
-                          <span
-                            className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
-                              a.status
-                            )}`}
-                          >
-                            {a.status.replace(/_/g, ' ')}
-                          </span>
+                (activeTab === 'completed' ? completedAssignments : sortedAssignments).map((a) => {
+                  const advTarget = a.advanceAmountKes ?? 0;
+                  const balTarget = a.remainingBalanceKes ?? Math.max(0, a.agreedAmountKes - advTarget);
+                  const advPaid = a.advancePaidKes ?? 0;
+                  const balPaid = a.finalPaidKes ?? 0;
+                  const myMember = a.teamMembers?.find((m) => m.uid === uid);
+                  const clientDisplay =
+                    a.clientName ||
+                    publishedTasks.find((t) => t.taskId === a.taskId)?.clientName ||
+                    'SWAS TASKS Client';
+                  return (
+                    <div key={a.assignmentId} className="swas-card rounded-[13px] p-5 space-y-3.5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="swas-heading-section">{a.taskTitle}</h3>
+                            <span
+                              className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                a.status
+                              )}`}
+                            >
+                              {a.status.replace(/_/g, ' ')}
+                            </span>
+                            {a.supervisionStatus ? (
+                              <span
+                                className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                  a.supervisionStatus
+                                )}`}
+                              >
+                                Review: {a.supervisionStatus.replace(/_/g, ' ')}
+                              </span>
+                            ) : null}
+                            {a.fundingStatus ? (
+                              <span
+                                className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                  a.fundingStatus
+                                )}`}
+                              >
+                                {a.fundingStatus.replace(/_/g, ' ')}
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="swas-meta mt-1">
+                            Client: <strong className="text-[#172b46]">{clientDisplay}</strong> &middot; Agreed{' '}
+                            <strong className="font-mono text-[#172b46]">{formatKes(a.agreedAmountKes)}</strong>
+                            {a.deadline ? ` · Due ${formatDate(a.deadline)}` : ''}
+                            {a.allocationType === 'team' ? (
+                              <>
+                                {' '}
+                                &middot; Team:{' '}
+                                <strong className="text-[#1265c8]">{a.teamName || 'Assigned Team'}</strong>
+                                {myMember ? ` (Your share: ${myMember.sharePercent}%)` : ''}
+                              </>
+                            ) : null}
+                          </p>
                         </div>
-                        <p className="swas-meta mt-1">
-                          Client:{' '}
-                          <strong className="text-[#172b46]">
-                            {publishedTasks.find((t) => t.taskId === a.taskId)?.clientName || 'Client'}
-                          </strong>{' '}
-                          &middot; Agreed{' '}
-                          <strong className="font-mono text-[#172b46]">{formatKes(a.agreedAmountKes)}</strong>
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedAssignmentId(a.assignmentId);
-                            switchTab('messages');
-                          }}
-                          className="px-3.5 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <MessageSquare className="w-3.5 h-3.5" />
-                          <span>Message Client</span>
-                        </button>
-                        {(a.status === 'active' || a.status === 'revision_requested') ? (
+                        <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
-                            onClick={() => setSubmitAssignment(a)}
-                            className="px-3.5 py-1.5 rounded-[8px] swas-btn-primary text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            onClick={() => {
+                              setSelectedAssignmentId(a.assignmentId);
+                              switchTab('messages');
+                            }}
+                            className="px-3.5 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                           >
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>Submit Deliverable</span>
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>Message Client</span>
                           </button>
+                          {(a.status === 'active' || a.status === 'revision_requested') ? (
+                            <button
+                              type="button"
+                              onClick={() => setSubmitAssignment(a)}
+                              className="px-3.5 py-1.5 rounded-[8px] swas-btn-primary text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>Submit Deliverable</span>
+                            </button>
+                          ) : null}
+                          {a.status !== 'completed' && a.status !== 'disputed' ? (
+                            <button
+                              type="button"
+                              onClick={() => setDisputeAssignment(a)}
+                              className="px-3.5 py-1.5 rounded-[8px] bg-white border border-[#f1c7c7] text-[#d34552] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>Dispute</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      <div className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-3.5 grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[12px]">
+                        <div>
+                          <p className="text-[#5b6d85]">Payment Arrangement</p>
+                          <p className="font-semibold text-[#172b46] mt-0.5">
+                            {formatPaymentArrangement(a.paymentArrangement)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[#5b6d85]">Advance Allocation</p>
+                          <p className="font-mono font-semibold text-[#102b50] mt-0.5">
+                            {formatKes(advTarget)} <span className="text-[#15966b]">(Paid {formatKes(advPaid)})</span>
+                          </p>
+                          {a.advancePaidAt ? (
+                            <p className="text-[11px] text-[#15966b]">Released {formatDate(a.advancePaidAt)}</p>
+                          ) : null}
+                        </div>
+                        <div>
+                          <p className="text-[#5b6d85]">Post-Approval Balance</p>
+                          <p className="font-mono font-semibold text-[#102b50] mt-0.5">
+                            {formatKes(balTarget)} <span className="text-[#15966b]">(Paid {formatKes(balPaid)})</span>
+                          </p>
+                          {a.finalPaidAt ? (
+                            <p className="text-[11px] text-[#15966b]">Released {formatDate(a.finalPaidAt)}</p>
+                          ) : null}
+                        </div>
+                        <div>
+                          <p className="text-[#5b6d85]">Funding &amp; Approval Gate</p>
+                          <p className="font-semibold text-[#172b46] mt-0.5">
+                            <span className="font-mono">{formatKes(a.fundedAmountKes ?? 0)}</span> funded &middot;{' '}
+                            {a.approvalRequired === false ? 'Approval optional' : 'Approval required'}
+                          </p>
+                        </div>
+                        {a.teamMembers && a.teamMembers.length > 0 ? (
+                          <div className="sm:col-span-2 lg:col-span-4 border-t border-[#e8eef7] pt-2 text-[#42556f]">
+                            <span className="font-semibold text-[#172b46]">Team Members &amp; Split:</span>{' '}
+                            {a.teamMembers
+                              .map((m) => `${m.name} (${m.sharePercent ?? 0}%${m.role ? ` · ${m.role}` : ''})`)
+                              .join(', ')}
+                          </div>
                         ) : null}
-                        {a.status !== 'completed' && a.status !== 'disputed' ? (
-                          <button
-                            type="button"
-                            onClick={() => setDisputeAssignment(a)}
-                            className="px-3.5 py-1.5 rounded-[8px] bg-white border border-[#f1c7c7] text-[#d34552] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            <AlertTriangle className="w-3.5 h-3.5" />
-                            <span>Dispute</span>
-                          </button>
+                        {a.paymentConditions ? (
+                          <div className="sm:col-span-2 lg:col-span-4 border-t border-[#e8eef7] pt-2 text-[#42556f]">
+                            <span className="font-semibold text-[#172b46]">Payment Conditions:</span>{' '}
+                            {a.paymentConditions}
+                          </div>
                         ) : null}
                       </div>
+
+                      {a.correctionNotes ? (
+                        <div className="rounded-[9px] bg-[#fff8e6] border border-[#f0d590] p-3 text-[12px] text-[#9a6700]">
+                          <strong>Supervision / Correction Feedback:</strong> {a.correctionNotes}
+                        </div>
+                      ) : null}
                     </div>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           ) : null}
@@ -1563,9 +1722,12 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                         <div key={tx.transactionId} className="p-4 flex items-center justify-between gap-3">
                           <div>
                             <p className="text-[14px] font-semibold text-[#172b46] capitalize">
-                              {tx.type.replace(/_/g, ' ')}
+                              {formatTxType(tx.type)}
                             </p>
-                            <p className="swas-meta">{formatDateTime(tx.createdAt)}</p>
+                            <p className="swas-meta">
+                              {formatDateTime(tx.createdAt)}
+                              {tx.note ? ` · ${tx.note}` : ''}
+                            </p>
                           </div>
                           <div className="text-right">
                             <p className="font-mono font-bold text-[#15966b]">{formatKes(tx.amountKes)}</p>
@@ -1606,7 +1768,9 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                       }`}
                     >
                       <p className="text-[14px] font-semibold text-[#172b46] truncate">
-                        {publishedTasks.find((t) => t.taskId === a.taskId)?.clientName || 'Client'}
+                        {a.clientName ||
+                          publishedTasks.find((t) => t.taskId === a.taskId)?.clientName ||
+                          'Client'}
                       </p>
                       <p className="text-[12px] font-medium text-[#1265c8] truncate mt-0.5">{a.taskTitle}</p>
                     </button>
@@ -1919,7 +2083,11 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
               </button>
             </div>
             <p className="swas-desc">
-              Task: <strong>{bidTask.title}</strong> (Client budget {formatKes(bidTask.budgetKes)})
+              Task: <strong>{bidTask.title}</strong> (Client budget {formatKes(bidTask.budgetKes)}) &middot; Payment:{' '}
+              <strong>{formatPaymentArrangement(bidTask.paymentArrangement)}</strong>
+              {(bidTask.advanceAmountKes ?? 0) > 0
+                ? ` (Advance ${formatKes(bidTask.advanceAmountKes)})`
+                : ''}
             </p>
             <form onSubmit={handleSubmitBid} className="space-y-4">
               <div>

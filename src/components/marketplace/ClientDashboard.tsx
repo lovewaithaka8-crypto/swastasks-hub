@@ -61,6 +61,7 @@ import type {
   BidRecord,
   DisputeRecord,
   MarketplaceMessage,
+  PaymentArrangement,
   SupportTicket,
   TaskCategory,
   TaskRecord,
@@ -220,16 +221,56 @@ function formatDateTime(val?: string): string {
 
 function statusPillClass(status: string): string {
   const s = status.toLowerCase();
-  if (['published', 'active', 'approved', 'completed', 'verified', 'settled', 'accepted', 'resolved'].includes(s)) {
+  if (
+    [
+      'published',
+      'active',
+      'approved',
+      'completed',
+      'verified',
+      'settled',
+      'accepted',
+      'resolved',
+      'funded',
+      'fully_funded',
+    ].includes(s)
+  ) {
     return 'text-[#15966b] bg-[#eaf8f2] border-[#bce8d4]';
   }
-  if (['pending', 'submitted', 'in_progress', 'under_review', 'revision_requested'].includes(s)) {
+  if (
+    [
+      'pending',
+      'submitted',
+      'in_progress',
+      'under_review',
+      'revision_requested',
+      'partially_funded',
+      'advance_funded',
+      'advance_paid',
+      'pending_start',
+      'corrections_requested',
+      'allocated',
+    ].includes(s)
+  ) {
     return 'text-[#9a6700] bg-[#fff8e6] border-[#f0d590]';
   }
   if (['rejected', 'disputed', 'suspended', 'banned', 'failed', 'cancelled', 'withdrawn'].includes(s)) {
     return 'text-[#d34552] bg-[#fff0f0] border-[#f1c7c7]';
   }
   return 'text-[#42556f] bg-[#f3f6fa] border-[#dce5f0]';
+}
+
+function formatPaymentArrangement(arrangement?: PaymentArrangement): string {
+  if (arrangement === 'advance_before_work') return 'Advance Before Work';
+  if (arrangement === 'advance_and_balance') return 'Advance + Post-Approval Balance';
+  return 'After Completion & Approval';
+}
+
+function formatTxType(type: string): string {
+  if (type === 'advance_payment') return 'Advance Payment';
+  if (type === 'balance_payment') return 'Final Balance Payment';
+  if (type === 'job_funding') return 'Job Funding';
+  return type.replace(/_/g, ' ');
 }
 
 export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientDashboardProps) {
@@ -1561,6 +1602,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                 <div className="grid gap-4">
                   {filteredTasks.map((t) => {
                     const taskBidCount = bids.filter((b) => b.taskId === t.taskId).length;
+                    const fundingBadge = t.fundingStatus || 'unfunded';
                     return (
                       <div key={t.taskId} className="swas-card rounded-[13px] p-5">
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1574,6 +1616,13 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                               >
                                 {t.status}
                               </span>
+                              <span
+                                className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                  fundingBadge
+                                )}`}
+                              >
+                                {fundingBadge.replace(/_/g, ' ')}
+                              </span>
                             </div>
                             <h3 className="swas-heading-section mt-1">{t.title}</h3>
                           </div>
@@ -1583,8 +1632,39 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                           </div>
                         </div>
                         <p className="mt-2.5 swas-body line-clamp-2">{t.description}</p>
+                        <div className="mt-3 rounded-[9px] bg-[#f9fbfe] border border-[#dce5f0] p-3 grid sm:grid-cols-3 gap-2 text-[12px]">
+                          <div>
+                            <span className="text-[#5b6d85]">Payment Terms:</span>{' '}
+                            <span className="font-semibold text-[#172b46]">
+                              {formatPaymentArrangement(t.paymentArrangement)}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[#5b6d85]">Advance / Balance:</span>{' '}
+                            <span className="font-mono font-semibold text-[#102b50]">
+                              {formatKes(t.advanceAmountKes ?? 0)} /{' '}
+                              {formatKes(t.remainingBalanceKes ?? Math.max(0, t.budgetKes - (t.advanceAmountKes ?? 0)))}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[#5b6d85]">Funded:</span>{' '}
+                            <span className="font-mono font-semibold text-[#15966b]">
+                              {formatKes(t.fundedAmountKes ?? 0)}
+                            </span>
+                            {t.assignedTeamName ? ` · Team: ${t.assignedTeamName}` : ''}
+                          </div>
+                          {t.paymentConditions ? (
+                            <div className="sm:col-span-3 text-[#42556f] border-t border-[#e8eef7] pt-1.5">
+                              <span className="font-semibold text-[#172b46]">Conditions:</span> {t.paymentConditions}
+                            </div>
+                          ) : null}
+                        </div>
                         <div className="mt-4 pt-3 border-t border-[#e1e8f2] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#5b6d85]">
-                          <span>Posted {formatDate(t.createdAt)}{t.deadline ? ` · Due ${formatDate(t.deadline)}` : ''}</span>
+                          <span>
+                            Posted {formatDate(t.createdAt)}
+                            {t.deadline ? ` · Due ${formatDate(t.deadline)}` : ''}
+                            {t.approvalRequired === false ? ' · Approval optional' : ' · Approval gate active'}
+                          </span>
                           <button
                             type="button"
                             onClick={() => switchTab('bids')}
@@ -1865,6 +1945,10 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
               ) : (
                 (activeTab === 'completed' ? completedAssignments : sortedAssignments).map((asg) => {
                   const asgSubs = sortedSubmissions.filter((s) => s.assignmentId === asg.assignmentId);
+                  const advTarget = asg.advanceAmountKes ?? 0;
+                  const balTarget = asg.remainingBalanceKes ?? Math.max(0, asg.agreedAmountKes - advTarget);
+                  const advPaid = asg.advancePaidKes ?? 0;
+                  const balPaid = asg.finalPaidKes ?? 0;
                   return (
                     <div key={asg.assignmentId} className="swas-card rounded-[13px] p-5 space-y-4">
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1878,9 +1962,37 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                             >
                               {asg.status.replace(/_/g, ' ')}
                             </span>
+                            {asg.supervisionStatus ? (
+                              <span
+                                className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                  asg.supervisionStatus
+                                )}`}
+                              >
+                                Supervision: {asg.supervisionStatus.replace(/_/g, ' ')}
+                              </span>
+                            ) : null}
+                            {asg.fundingStatus ? (
+                              <span
+                                className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                  asg.fundingStatus
+                                )}`}
+                              >
+                                {asg.fundingStatus.replace(/_/g, ' ')}
+                              </span>
+                            ) : null}
                           </div>
                           <p className="swas-meta mt-1">
-                            Worker: <strong className="text-[#172b46]">{asg.workerName}</strong> &middot; Agreed{' '}
+                            {asg.allocationType === 'team' ? (
+                              <>
+                                Team: <strong className="text-[#172b46]">{asg.teamName || 'Assigned Team'}</strong> (Lead:{' '}
+                                {asg.workerName})
+                              </>
+                            ) : (
+                              <>
+                                Worker: <strong className="text-[#172b46]">{asg.workerName}</strong>
+                              </>
+                            )}{' '}
+                            &middot; Agreed{' '}
                             <strong className="font-mono text-[#172b46]">{formatKes(asg.agreedAmountKes)}</strong>
                             {asg.deadline ? ` · Due ${formatDate(asg.deadline)}` : ''}
                           </p>
@@ -1909,6 +2021,53 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                             </button>
                           ) : null}
                         </div>
+                      </div>
+
+                      <div className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-3.5 grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[12px]">
+                        <div>
+                          <p className="text-[#5b6d85]">Payment Arrangement</p>
+                          <p className="font-semibold text-[#172b46] mt-0.5">
+                            {formatPaymentArrangement(asg.paymentArrangement)}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[#5b6d85]">Advance Payment</p>
+                          <p className="font-mono font-semibold text-[#102b50] mt-0.5">
+                            {formatKes(advTarget)} <span className="text-[#15966b]">(Paid {formatKes(advPaid)})</span>
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[#5b6d85]">Post-Approval Balance</p>
+                          <p className="font-mono font-semibold text-[#102b50] mt-0.5">
+                            {formatKes(balTarget)} <span className="text-[#15966b]">(Paid {formatKes(balPaid)})</span>
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[#5b6d85]">Escrow Funded / Gate</p>
+                          <p className="font-semibold text-[#172b46] mt-0.5">
+                            <span className="font-mono">{formatKes(asg.fundedAmountKes ?? 0)}</span> &middot;{' '}
+                            {asg.approvalRequired === false ? 'Approval optional' : 'Approval required'}
+                          </p>
+                        </div>
+                        {asg.teamMembers && asg.teamMembers.length > 0 ? (
+                          <div className="sm:col-span-2 lg:col-span-4 border-t border-[#e8eef7] pt-2 text-[#42556f]">
+                            <span className="font-semibold text-[#172b46]">Team Split:</span>{' '}
+                            {asg.teamMembers
+                              .map((m) => `${m.name} (${m.sharePercent ?? 0}%${m.role ? ` · ${m.role}` : ''})`)
+                              .join(', ')}
+                          </div>
+                        ) : null}
+                        {asg.paymentConditions ? (
+                          <div className="sm:col-span-2 lg:col-span-4 border-t border-[#e8eef7] pt-2 text-[#42556f]">
+                            <span className="font-semibold text-[#172b46]">Payment Conditions:</span>{' '}
+                            {asg.paymentConditions}
+                          </div>
+                        ) : null}
+                        {asg.correctionNotes ? (
+                          <div className="sm:col-span-2 lg:col-span-4 rounded-[8px] bg-[#fff8e6] border border-[#f0d590] p-2.5 text-[#9a6700]">
+                            <strong>Supervision / Correction Note:</strong> {asg.correctionNotes}
+                          </div>
+                        ) : null}
                       </div>
 
                       {asgSubs.length > 0 ? (
@@ -2129,7 +2288,12 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                         <tr key={tx.transactionId} className="hover:bg-[#f9fbfe]">
                           <td className="px-5 py-3.5 text-[#42556f]">{formatDate(tx.createdAt)}</td>
                           <td className="px-5 py-3.5 font-medium text-[#172b46] capitalize">
-                            {tx.type.replace(/_/g, ' ')}
+                            <span>{formatTxType(tx.type)}</span>
+                            {tx.note ? (
+                              <span className="block text-[11px] font-normal normal-case text-[#5b6d85]">
+                                {tx.note}
+                              </span>
+                            ) : null}
                           </td>
                           <td className="px-5 py-3.5 font-mono font-semibold text-[#102b50]">
                             {formatKes(tx.amountKes)}
@@ -2679,7 +2843,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
               </div>
               <div className="flex justify-between">
                 <span className="text-[#5b6d85]">Transaction Type</span>
-                <span className="font-semibold capitalize">{receiptTx.type.replace(/_/g, ' ')}</span>
+                <span className="font-semibold capitalize">{formatTxType(receiptTx.type)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#5b6d85]">Amount</span>

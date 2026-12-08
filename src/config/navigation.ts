@@ -4,6 +4,7 @@ import type {
   DepartmentId,
   EightDepartmentId,
   EmailPermission,
+  JobPermission,
 } from '../types/admin';
 
 export interface SubDepartmentItem {
@@ -86,6 +87,20 @@ export const EMAIL_GRANULAR_PERMISSIONS: {
   { id: 'email.manage_settings', label: 'email.manage_settings', description: 'Manage official sender identity, DNS checks, and test emails' },
 ];
 
+export const JOB_GRANULAR_PERMISSIONS: {
+  id: JobPermission;
+  label: string;
+  description: string;
+}[] = [
+  { id: 'job.create', label: 'job.create', description: 'Create new managed or client-linked jobs with payment terms' },
+  { id: 'job.edit', label: 'job.edit', description: 'Edit job scope, budgets, deadlines, conditions, and publish state' },
+  { id: 'job.fund', label: 'job.fund', description: 'Fund jobs and record verified funding reserves or deposits' },
+  { id: 'job.allocate', label: 'job.allocate', description: 'Allocate or reassign jobs to individual workers or teams' },
+  { id: 'job.supervise', label: 'job.supervise', description: 'Review submissions, request corrections, and reject work' },
+  { id: 'job.approve', label: 'job.approve', description: 'Grant final work completion approval for balance release' },
+  { id: 'job.pay', label: 'job.pay', description: 'Release worker advance and post-approval balance payouts' },
+];
+
 export const DEPARTMENT_ROLE_PRESETS: Record<EightDepartmentId, string[]> = {
   user_management: ['User Operations Officer', 'Verification Specialist', 'Trust & Safety Reviewer', 'User Management Admin'],
   client_management: ['Client Onboarding Officer', 'Enterprise Client Manager', 'Client Support Lead', 'Client Management Admin'],
@@ -153,6 +168,7 @@ export const EIGHT_DEPARTMENTS: DepartmentNavConfig[] = [
     iconName: 'ClipboardList',
     subdepartments: [
       { id: 'dashboard', label: 'Dashboard' },
+      { id: 'create_manage_jobs', label: 'Create & Fund Jobs' },
       { id: 'all_tasks', label: 'All Tasks' },
       { id: 'published_tasks', label: 'Published Tasks' },
       { id: 'pending_tasks', label: 'Pending Tasks' },
@@ -176,6 +192,8 @@ export const EIGHT_DEPARTMENTS: DepartmentNavConfig[] = [
     iconName: 'Briefcase',
     subdepartments: [
       { id: 'dashboard', label: 'Dashboard' },
+      { id: 'allocate_reassign', label: 'Allocate & Reassign' },
+      { id: 'workload_monitoring', label: 'Workload Monitor' },
       { id: 'all_bids', label: 'All Bids' },
       { id: 'pending_bids', label: 'Pending Bids' },
       { id: 'accepted_bids', label: 'Accepted Bids' },
@@ -201,6 +219,8 @@ export const EIGHT_DEPARTMENTS: DepartmentNavConfig[] = [
     iconName: 'Wallet',
     subdepartments: [
       { id: 'dashboard', label: 'Dashboard' },
+      { id: 'job_funding', label: 'Job Funding & Terms' },
+      { id: 'advance_balance_payouts', label: 'Advance & Balance Payouts' },
       { id: 'financial_overview', label: 'Financial Overview' },
       { id: 'worker_wallets', label: 'Worker Wallets' },
       { id: 'client_payments', label: 'Client Payments' },
@@ -340,6 +360,13 @@ export const ROLE_DEFINITIONS: Record<string, RoleDefinition> = {
       'email.view_reports',
       'email.retry_failed',
       'email.manage_settings',
+      'job.create',
+      'job.edit',
+      'job.fund',
+      'job.allocate',
+      'job.supervise',
+      'job.approve',
+      'job.pay',
     ],
   },
   USER_MANAGEMENT_ADMIN: {

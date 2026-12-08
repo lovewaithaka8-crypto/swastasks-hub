@@ -38,10 +38,19 @@ export interface PublicConfigData {
     officialEmail?: string;
     logoUrl?: string;
     maintenanceMode?: boolean;
+    registrationOpen?: boolean;
+    registrationClosedMessage?: string;
     allowWorkerRegistration?: boolean;
     allowClientRegistration?: boolean;
     platformFeePercent?: number;
     minWithdrawalKes?: number;
+  };
+  registrationPortal?: {
+    open?: boolean;
+    registrationOpen?: boolean;
+    allowWorkerRegistration?: boolean;
+    allowClientRegistration?: boolean;
+    closedMessage?: string;
   };
   emailIdentity?: {
     platformName?: string;
@@ -203,6 +212,16 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
   const replyToEmail =
     (publicConfig?.emailIdentity?.replyToEmail || officialEmail).trim() || officialEmail;
   const maintenanceMode = publicConfig?.settings?.maintenanceMode === true;
+  const registrationClosed =
+    publicConfig?.registrationPortal?.registrationOpen === false ||
+    publicConfig?.settings?.registrationOpen === false;
+  const registrationClosedNotice =
+    (
+      publicConfig?.registrationPortal?.closedMessage ||
+      publicConfig?.settings?.registrationClosedMessage ||
+      ''
+    ).trim() ||
+    'New public registrations are currently closed. Existing clients, workers, and staff can still sign in.';
 
   const isSignedIn = Boolean(firebaseUser);
   const workspacePath =
@@ -298,6 +317,24 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
             </span>
           </div>
         </div>
+      ) : registrationClosed ? (
+        <div className="bg-[#fff8e6] border-b border-[#f0d590] px-5 py-2.5 text-[13px] text-[#8a5d00]">
+          <div className="max-w-[1160px] mx-auto flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{registrationClosedNotice}</span>
+            </div>
+            {!isSignedIn ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('/login')}
+                className="font-semibold text-[#1265c8] hover:underline cursor-pointer"
+              >
+                Sign In &rarr;
+              </button>
+            ) : null}
+          </div>
+        </div>
       ) : null}
 
       <main className="flex-1">
@@ -339,10 +376,16 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => onNavigate(isSignedIn ? workspacePath : '/register')}
+                    onClick={() =>
+                      onNavigate(isSignedIn ? workspacePath : registrationClosed ? '/login' : '/register')
+                    }
                     className="px-5 py-3 bg-white/12 border border-white/25 text-white swas-btn-text rounded-[9px] hover:bg-white/20 transition whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {isSignedIn ? 'Enter Workspace' : 'Create Account'}
+                    {isSignedIn
+                      ? 'Enter Workspace'
+                      : registrationClosed
+                      ? 'Sign In'
+                      : 'Create Account'}
                   </button>
                 </div>
               </div>
@@ -461,11 +504,17 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     <button
                       type="button"
                       onClick={() =>
-                        onNavigate(isSignedIn ? workspacePath : '/register?role=client')
+                        onNavigate(
+                          isSignedIn
+                            ? workspacePath
+                            : registrationClosed
+                            ? '/login'
+                            : '/register?role=client'
+                        )
                       }
                       className="px-4 py-2 swas-btn-text text-[#1265c8] hover:text-[#0d4fa5] bg-[#e9f2ff] rounded-[9px] hover:bg-[#dcebff] transition whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Start as a Client
+                      {registrationClosed && !isSignedIn ? 'Sign In as Client' : 'Start as a Client'}
                     </button>
                   </div>
                 </div>
@@ -497,11 +546,17 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     <button
                       type="button"
                       onClick={() =>
-                        onNavigate(isSignedIn ? workspacePath : '/register?role=worker')
+                        onNavigate(
+                          isSignedIn
+                            ? workspacePath
+                            : registrationClosed
+                            ? '/login'
+                            : '/register?role=worker'
+                        )
                       }
                       className="px-4 py-2 swas-btn-text text-[#1265c8] hover:text-[#0d4fa5] bg-[#e9f2ff] rounded-[9px] hover:bg-[#dcebff] transition whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      Start as a Worker
+                      {registrationClosed && !isSignedIn ? 'Sign In as Worker' : 'Start as a Worker'}
                     </button>
                   </div>
                 </div>
@@ -669,10 +724,10 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => onNavigate('/register')}
+                onClick={() => onNavigate(registrationClosed ? '/login' : '/register')}
                 className="px-5 py-2.5 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#e9f2ff] cursor-pointer"
               >
-                Create Account
+                {registrationClosed ? 'Sign In to Existing Account' : 'Create Account'}
               </button>
             </div>
           </div>
@@ -695,12 +750,18 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                       ? resolvedRole === 'client'
                         ? '/client/post-task'
                         : workspacePath
+                      : registrationClosed
+                      ? '/login'
                       : '/register'
                   )
                 }
                 className="px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] whitespace-nowrap shrink-0 self-start md:self-auto cursor-pointer"
               >
-                {isSignedIn ? 'Go to Workspace' : 'Register to Bid or Post'}
+                {isSignedIn
+                  ? 'Go to Workspace'
+                  : registrationClosed
+                  ? 'Sign In to Bid or Post'
+                  : 'Register to Bid or Post'}
               </button>
             </div>
 

@@ -534,12 +534,14 @@ export function CentralEmailSettingsPanel({
             </span>
           </div>
           <div className="p-3 rounded-md bg-[#F3F6FA] border border-slate-200 space-y-1">
-            <span className="text-[#75869D] block">Gmail Send Scope</span>
+            <span className="text-[#75869D] block">Gmail Scope & Session</span>
             <StatusText
               status={gmailConn.hasGmailSendScope ? 'verified' : gmailConn.connectedEmail ? 'failed' : 'pending'}
               label={
                 gmailConn.hasGmailSendScope
-                  ? 'gmail.send Authorized'
+                  ? gmailConn.remainingMinutes !== null
+                    ? `gmail.send (${gmailConn.remainingMinutes}m left)`
+                    : 'gmail.send Authorized'
                   : gmailConn.connectedEmail
                   ? 'Missing Permission'
                   : 'Awaiting OAuth'
@@ -554,6 +556,28 @@ export function CentralEmailSettingsPanel({
             />
           </div>
         </div>
+
+        <p className="typo-small text-[#75869D]">
+          Least-privilege scope: SWAS TASKS requests <span className="font-mono text-[#172B46]">gmail.send</span> and{' '}
+          <span className="font-mono text-[#172B46]">userinfo.email</span> only—direct Gmail Inbox reading is intentionally omitted to protect organizational privacy, while all platform-dispatched mail is audited in <span className="font-mono text-[#172B46]">email_logs</span>.
+        </p>
+
+        {gmailConn.connected && gmailConn.expiresSoon ? (
+          <div className="p-3.5 rounded-md bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 typo-meta">
+            <span className="text-[#8A5D00]">
+              Gmail OAuth session expires in ~{gmailConn.remainingMinutes} minute(s). Reconnect{' '}
+              <span className="font-mono font-semibold">{OFFICIAL_PLATFORM_EMAIL}</span> to prevent sending interruption.
+            </span>
+            <button
+              type="button"
+              disabled={!canEdit || connectingGmail}
+              onClick={() => void handleConnectGmail()}
+              className="px-3 py-1.5 typo-small font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md shrink-0"
+            >
+              Refresh Gmail Session
+            </button>
+          </div>
+        ) : null}
 
         {gmailConn.lastError || recentFailedLogs.length > 0 ? (
           <div className="p-3.5 rounded-md bg-red-50/70 border border-red-200 space-y-1.5 typo-meta">

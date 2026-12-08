@@ -18,6 +18,7 @@ import {
   EIGHT_DEPARTMENTS,
   EMAIL_GRANULAR_PERMISSIONS,
   GRANULAR_PERMISSIONS,
+  JOB_GRANULAR_PERMISSIONS,
 } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../services/firestoreService';
@@ -710,6 +711,46 @@ export function DepartmentInvitationsPanel({
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 {EMAIL_GRANULAR_PERMISSIONS.map((perm) => {
+                  const checked = invPermissions.includes(perm.id);
+                  return (
+                    <label
+                      key={perm.id}
+                      className={`flex items-start gap-2 p-2.5 rounded-md border typo-meta cursor-pointer ${
+                        checked
+                          ? 'bg-[#E9F2FF]/60 border-[#1265C8] text-[#172B46]'
+                          : 'bg-white border-slate-200 text-[#75869D]'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          setInvPermissions((prev) =>
+                            e.target.checked
+                              ? [...prev, perm.id]
+                              : prev.filter((p) => p !== perm.id)
+                          );
+                        }}
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <span className="font-mono text-xs font-semibold text-[#172B46] block">
+                          {perm.label}
+                        </span>
+                        <span className="typo-small text-[#75869D]">{perm.description}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block typo-label text-[#172B46] mb-2">
+                Job Management, Funding &amp; Payment Control Permissions
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                {JOB_GRANULAR_PERMISSIONS.map((perm) => {
                   const checked = invPermissions.includes(perm.id);
                   return (
                     <label

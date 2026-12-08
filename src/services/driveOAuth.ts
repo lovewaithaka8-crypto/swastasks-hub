@@ -9,7 +9,7 @@ import {
   signOut,
   type Auth,
 } from 'firebase/auth';
-import { firebaseRuntimeConfig } from '../lib/firebase';
+import { firebaseRuntimeConfig, formatGoogleAuthError } from '../lib/firebase';
 
 const DRIVE_CONNECTOR_APP_NAME = 'swas-drive-connector';
 
@@ -258,12 +258,7 @@ export async function connectGoogleDriveAccount(): Promise<DriveConnectionSnapsh
 
     return await refreshDriveConnectionProfile(accessToken);
   } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : 'Failed to connect Google Drive.';
-    const friendly = rawMsg.includes('popup-closed-by-user')
-      ? 'Google sign-in popup was closed before completing authorization.'
-      : rawMsg.includes('popup-blocked')
-      ? 'Browser blocked the Google sign-in popup. Allow popups for this site and try again.'
-      : rawMsg;
+    const friendly = formatGoogleAuthError(err);
     setState({
       checking: false,
       connected: false,

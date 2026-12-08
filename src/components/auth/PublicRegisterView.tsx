@@ -10,11 +10,19 @@ import {
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
-import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { signInWithPopup } from 'firebase/auth';
 import { useAuth } from '../../context/AuthContext';
 import { POLICIES, findPolicyBySlug, type PolicyDocument } from '../../data/policies';
-import { auth } from '../../lib/firebase';
-import { registerPublicAccount } from '../../services/firestoreService';
+import {
+  auth,
+  createBasicGoogleAuthProvider,
+  formatGoogleAuthError,
+} from '../../lib/firebase';
+import {
+  fetchRegistrationStatus,
+  registerPublicAccount,
+  type RegistrationPortalStatusResponse,
+} from '../../services/firestoreService';
 import type { PlatformSetting } from '../../types/admin';
 import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
 import { PublicFooter } from '../public/PublicFooter';
@@ -63,6 +71,8 @@ export function PublicRegisterView({
 
   const [accountType, setAccountType] = useState<'client' | 'worker'>(initialRole);
   const [settings, setSettings] = useState<Partial<PlatformSetting>>({});
+  const [portalStatus, setPortalStatus] = useState<RegistrationPortalStatusResponse | null>(null);
+  const [statusLoading, setStatusLoading] = useState(true);
 
   // Identity & Contact
   const [fullName, setFullName] = useState('');
@@ -107,12 +117,26 @@ export function PublicRegisterView({
   }, [initialRole]);
 
   useEffect(() => {
-    fetch('/api/v1/config/public')
-      .then((r) => (r.ok ? r.json() : {}))
-      .then((data: { settings?: Partial<PlatformSetting> }) => {
-        if (data.settings) setSettings(data.settings);
+    let active = true;
+    setStatusLoading(true);
+    Promise.all([
+      fetch('/api/v1/config/public')
+        .then((r) => (r.ok ? r.json() : {}))
+        .catch(() => ({})),
+      fetchRegistrationStatus().catch(() => null),
+    ])
+      .then(([cfgData, statusData]) => {
+        if (!active) return;
+        const typedCfg = cfgData as { settings?: Partial<PlatformSetting> };
+        if (typedCfg.settings) setSettings(typedCfg.settings);
+        if (statusData) setPortalStatus(statusData);
       })
-      .catch(() => undefined);
+      .finally(() => {
+        if (active) setStatusLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -124,10 +148,21 @@ export function PublicRegisterView({
     }
   }, [isPreAuthenticatedUnregistered, firebaseUser, email, fullName]);
 
+  const portalClosed =
+    portalStatus?.registrationOpen === false || settings.registrationOpen === false;
+  const closedBannerMessage =
+    (portalStatus?.closedMessage || settings.registrationClosedMessage || '').trim() ||
+    'Public account registration is currently closed by SWAS TASKS administration.';
+
   const registrationDisabled =
-    Boolean(settings.maintenanceMode) ||
-    (accountType === 'client' && settings.allowClientRegistration === false) ||
-    (accountType === 'worker' && settings.allowWorkerRegistration === false);
+    portalClosed ||
+    Boolean(portalStatus?.maintenanceMode ?? settings.maintenanceMode) ||
+    (accountType === 'client' &&
+      (portalStatus?.allowClientRegistration === false ||
+        settings.allowClientRegistration === false)) ||
+    (accountType === 'worker' &&
+      (portalStatus?.allowWorkerRegistration === false ||
+        settings.allowWorkerRegistration === false));
 
   const openPolicySlug = (slug: string) => {
     const found = findPolicyBySlug(POLICIES, slug);
@@ -168,13 +203,24 @@ export function PublicRegisterView({
   };
 
   const validateForm = (): string | null => {
-    if (settings.maintenanceMode) {
+    if (portalClosed) {
+      return closedBannerMessage;
+    }
+    if (portalStatus?.maintenanceMode || settings.maintenanceMode) {
       return 'New public registrations are currently paused during platform maintenance.';
     }
-    if (accountType === 'client' && settings.allowClientRegistration === false) {
+    if (
+      accountType === 'client' &&
+      (portalStatus?.allowClientRegistration === false ||
+        settings.allowClientRegistration === false)
+    ) {
       return 'Client registrations are currently paused. Choose Worker if available.';
     }
-    if (accountType === 'worker' && settings.allowWorkerRegistration === false) {
+    if (
+      accountType === 'worker' &&
+      (portalStatus?.allowWorkerRegistration === false ||
+        settings.allowWorkerRegistration === false)
+    ) {
       return 'Worker registrations are currently paused. Choose Client if available.';
     }
     const { firstName, lastName } = splitFullName(fullName);
@@ -187,8 +233,41 @@ export function PublicRegisterView({
     if (!region.trim() || !town.trim()) {
       return 'Please enter both your county/region and town/city.';
     }
+    if (accountType === 'worker') {
+      if (!professionalTitle.trim()) {
+        return 'Please enter your professional title (e.g. Data Analyst, Content Writer).';
+      }
+      if (portfolioUrl.trim() && !/^https?:\/\/\S+/i.test(portfolioUrl.trim())) {
+        return 'Portfolio URL must start with https:// or http://.';
+      }
+    }
     if (!acceptLegalConduct || !acceptEarningsWithdrawal) {
       return 'Please read and actively accept both the SWAS TASKS Legal & Conduct Policies and the Earnings & Withdrawals Policies before creating an account.';
+    }
+    return null;
+  };
+
+  const ensurePortalStillOpen = async (): Promise<string | null> => {
+    try {
+      const latest = await fetchRegistrationStatus();
+      setPortalStatus(latest);
+      if (latest.registrationOpen === false) {
+        return (
+          latest.closedMessage ||
+          'Public account registration is currently closed by SWAS TASKS administration.'
+        );
+      }
+      if (latest.maintenanceMode) {
+        return 'New public registrations are currently paused during platform maintenance.';
+      }
+      if (accountType === 'client' && latest.allowClientRegistration === false) {
+        return 'Client registrations are currently paused by administration.';
+      }
+      if (accountType === 'worker' && latest.allowWorkerRegistration === false) {
+        return 'Worker registrations are currently paused by administration.';
+      }
+    } catch {
+      // Backend /public/register enforces registration status authoritatively as fallback
     }
     return null;
   };
@@ -204,9 +283,10 @@ export function PublicRegisterView({
       return;
     }
 
+    const normalizedEmail = email.trim();
     if (!isPreAuthenticatedUnregistered) {
-      if (!email.trim()) {
-        setError('Please enter your email address.');
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizedEmail)) {
+        setError('Please enter a valid email address.');
         return;
       }
       if (password.length < 8) {
@@ -221,13 +301,19 @@ export function PublicRegisterView({
 
     setBusy(true);
     try {
+      const liveClosedErr = await ensurePortalStillOpen();
+      if (liveClosedErr) {
+        setError(liveClosedErr);
+        return;
+      }
+
       const sameExistingEmailUser = Boolean(
         auth.currentUser &&
           auth.currentUser.email &&
-          auth.currentUser.email.toLowerCase() === email.trim().toLowerCase()
+          auth.currentUser.email.toLowerCase() === normalizedEmail.toLowerCase()
       );
       if (!isPreAuthenticatedUnregistered && !sameExistingEmailUser) {
-        await registerFirebaseEmail(email, password);
+        await registerFirebaseEmail(normalizedEmail, password);
       }
       const res = await registerPublicAccount(buildPayload());
       await auth.currentUser?.reload().catch(() => undefined);
@@ -261,18 +347,22 @@ export function PublicRegisterView({
 
     setBusy(true);
     try {
+      const liveClosedErr = await ensurePortalStillOpen();
+      if (liveClosedErr) {
+        setError(liveClosedErr);
+        return;
+      }
+
       if (!firebaseUser) {
-        const provider = new GoogleAuthProvider();
-        provider.setCustomParameters({ prompt: 'select_account' });
+        const provider = createBasicGoogleAuthProvider(email || undefined);
         await signInWithPopup(auth, provider);
       }
       const res = await registerPublicAccount(buildPayload());
-      await refreshProfile();
+      const resolved = await refreshProfile();
       setSuccessMsg('Account created successfully. Redirecting to your workspace...');
-      onRegistered(res.redirectTo);
+      onRegistered(resolved?.redirectTo || res.redirectTo);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to register with Google.';
-      setError(msg);
+      setError(formatGoogleAuthError(err));
     } finally {
       setBusy(false);
     }
@@ -372,24 +462,71 @@ export function PublicRegisterView({
               </button>
             </div>
 
-            {registrationDisabled ? (
-              <div className="mt-6 rounded-[12px] bg-[#fff8e6] border border-[#f0d590] p-6 text-center">
-                <AlertCircle className="w-6 h-6 text-[#d99527] mx-auto mb-2" />
-                <p className="text-[15px] font-bold text-[#102b50]">
-                  {settings.maintenanceMode
+            {statusLoading ? (
+              <div className="mt-6 rounded-[12px] bg-[#f8fbff] border border-[#dce5f0] p-6 text-center text-[13px] text-[#5b6d85]">
+                Checking registration availability...
+              </div>
+            ) : registrationDisabled ? (
+              <div className="mt-6 rounded-[12px] bg-[#fff8e6] border border-[#f0d590] p-6 text-center space-y-3">
+                <AlertCircle className="w-6 h-6 text-[#d99527] mx-auto" />
+                <p className="text-[16px] font-bold text-[#102b50]">
+                  {portalClosed
+                    ? 'Public Registration Closed'
+                    : portalStatus?.maintenanceMode || settings.maintenanceMode
                     ? 'Platform Maintenance Mode Active'
                     : `${accountType === 'client' ? 'Client' : 'Worker'} Registration Temporarily Paused`}
                 </p>
-                <p className="text-[13px] text-[#5c430d] mt-1">
-                  Existing members can still sign in via the Login portal.
+                <p className="text-[13px] text-[#5c430d] max-w-md mx-auto leading-relaxed">
+                  {portalClosed
+                    ? closedBannerMessage
+                    : 'Existing registered clients, workers, staff, and administrators can continue signing in normally.'}
                 </p>
+                <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/login')}
+                    className="px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <span>Sign In to Existing Account</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/')}
+                    className="px-4 py-2.5 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#e9f2ff] cursor-pointer"
+                  >
+                    Return Home
+                  </button>
+                  {isPreAuthenticatedUnregistered ? (
+                    <button
+                      type="button"
+                      onClick={() => void logout()}
+                      className="px-4 py-2.5 bg-white border border-[#dce5f0] text-[#42556f] swas-btn-text rounded-[9px] hover:bg-[#f3f6fa] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Sign Out</span>
+                    </button>
+                  ) : null}
+                </div>
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="mt-6 space-y-4">
                 {error ? (
-                  <div className="p-3.5 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552] leading-relaxed flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    <span>{error}</span>
+                  <div className="p-3.5 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552] leading-relaxed flex flex-col gap-2">
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{error}</span>
+                    </div>
+                    {error.toLowerCase().includes('already registered') ||
+                    error.toLowerCase().includes('already exists') ? (
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('/login')}
+                        className="self-start ml-6 text-[12px] font-semibold text-[#1265c8] hover:underline cursor-pointer"
+                      >
+                        Go to Sign In &rarr;
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
 

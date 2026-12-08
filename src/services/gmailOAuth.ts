@@ -10,7 +10,7 @@ import {
   type Auth,
 } from 'firebase/auth';
 import { OFFICIAL_PLATFORM_EMAIL } from '../config/platformIdentity';
-import { auth, firebaseRuntimeConfig } from '../lib/firebase';
+import { auth, firebaseRuntimeConfig, formatGoogleAuthError } from '../lib/firebase';
 import type { GmailAuthCheckResult } from '../types/admin';
 
 const GMAIL_CONNECTOR_APP_NAME = 'swas-gmail-connector';
@@ -25,6 +25,8 @@ export interface GmailConnectionSnapshot {
   hasGmailSendScope: boolean;
   grantedAtMs: number | null;
   expiresAtMs: number | null;
+  expiresSoon: boolean;
+  remainingMinutes: number | null;
   lastCheck: GmailAuthCheckResult | null;
   lastError: string | null;
   checking: boolean;
@@ -38,6 +40,8 @@ const INITIAL_STATE: GmailConnectionSnapshot = {
   hasGmailSendScope: false,
   grantedAtMs: null,
   expiresAtMs: null,
+  expiresSoon: false,
+  remainingMinutes: null,
   lastCheck: null,
   lastError: null,
   checking: false,
@@ -65,6 +69,20 @@ function getConnectorAuth(): Auth {
   return connectorAuth;
 }
 
+function computeExpiryFields(expiresAtMs: number | null, connected: boolean): {
+  expiresSoon: boolean;
+  remainingMinutes: number | null;
+} {
+  if (!connected || !expiresAtMs) {
+    return { expiresSoon: false, remainingMinutes: null };
+  }
+  const remainingMs = Math.max(0, expiresAtMs - Date.now());
+  return {
+    expiresSoon: remainingMs > 0 && remainingMs <= 10 * 60 * 1000,
+    remainingMinutes: Math.max(0, Math.ceil(remainingMs / 60000)),
+  };
+}
+
 function emit(): void {
   const snapshot = getGmailConnectionSnapshot();
   for (const listener of listeners) {
@@ -83,10 +101,13 @@ export function getGmailConnectionSnapshot(): GmailConnectionSnapshot {
       ...state,
       connected: false,
       accessToken: null,
+      expiresSoon: false,
+      remainingMinutes: 0,
       lastError: 'Gmail authorization session expired. Reconnect sswastasksorg@gmail.com to continue sending via Gmail.',
     };
   }
-  return { ...state };
+  const { expiresSoon, remainingMinutes } = computeExpiryFields(state.expiresAtMs, state.connected);
+  return { ...state, expiresSoon, remainingMinutes };
 }
 
 export function getActiveGmailAccessToken(): string | null {
@@ -154,6 +175,8 @@ export async function verifyGmailConnectionWithBackend(
       derivedError = `Connected Google account (${data.connectedEmail || 'unknown'}) does not match the official organization email (${OFFICIAL_PLATFORM_EMAIL}). Reconnect and choose ${OFFICIAL_PLATFORM_EMAIL}.`;
     } else if (token && data.authorized && !data.hasGmailSendScope) {
       derivedError = 'Gmail sending permission was not granted during sign-in. Reconnect and allow Gmail send access.';
+    } else if (validForSending) {
+      derivedError = null;
     }
 
     setState({
@@ -212,13 +235,7 @@ export async function connectOfficialGmailAccount(): Promise<GmailConnectionSnap
     await verifyGmailConnectionWithBackend(accessToken);
     return getGmailConnectionSnapshot();
   } catch (err) {
-    const rawMsg = err instanceof Error ? err.message : 'Failed to connect Gmail account.';
-    const friendly =
-      rawMsg.includes('popup-closed-by-user')
-        ? 'Google sign-in popup was closed before completing authorization.'
-        : rawMsg.includes('popup-blocked')
-        ? 'Browser blocked the Google sign-in popup. Allow popups for this site and try again.'
-        : rawMsg;
+    const friendly = formatGoogleAuthError(err);
     setState({
       checking: false,
       connected: false,

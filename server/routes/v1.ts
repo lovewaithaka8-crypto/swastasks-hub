@@ -18,7 +18,9 @@ import {
 } from '../firestoreRest.ts';
 import {
   EMAIL_PERMISSIONS,
+  JOB_PERMISSIONS,
   hasEmailPermission,
+  hasJobPermission,
   hashApiKey,
   hashInvitationToken,
   isEmailLocked,
@@ -26,6 +28,7 @@ import {
   requireAdminAuth,
   requireDeptInvitationManager,
   requireEmailPermission,
+  requireJobPermission,
   requirePermission,
   requireStaffManager,
   requireSuperAdmin,
@@ -105,6 +108,7 @@ const VALID_PERMISSIONS = [
   'export',
   'manage',
   ...EMAIL_PERMISSIONS,
+  ...JOB_PERMISSIONS,
 ] as const;
 
 const SHORT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
@@ -456,8 +460,32 @@ v1Router.get('/config/public', async (_req, res: Response) => {
         ? (emailCfg.notificationRules as Record<string, boolean>)
         : {};
 
+    const registrationOpen = publicSettings?.registrationOpen !== false;
+    const allowWorkerRegistration = publicSettings?.allowWorkerRegistration !== false;
+    const allowClientRegistration = publicSettings?.allowClientRegistration !== false;
+    const maintenanceMode = publicSettings?.maintenanceMode === true;
+
     res.json({
       configured: Boolean(publicSettings),
+      registrationPortal: {
+        open: registrationOpen && !maintenanceMode,
+        registrationOpen,
+        allowWorkerRegistration,
+        allowClientRegistration,
+        maintenanceMode,
+        registrationStatusChangedAt:
+          typeof publicSettings?.registrationStatusChangedAt === 'string'
+            ? publicSettings.registrationStatusChangedAt
+            : null,
+        registrationStatusChangedByUid:
+          typeof publicSettings?.registrationStatusChangedByUid === 'string'
+            ? publicSettings.registrationStatusChangedByUid
+            : null,
+        closedMessage:
+          typeof publicSettings?.registrationClosedMessage === 'string'
+            ? publicSettings.registrationClosedMessage
+            : '',
+      },
       emailIdentity: {
         platformName: senderIdentity.platformName,
         officialEmail: senderIdentity.officialEmail,
@@ -496,6 +524,7 @@ v1Router.get('/config/public', async (_req, res: Response) => {
         tagline: 'Skilled Workforce & Task Marketplace',
         officialEmail: senderIdentity.officialEmail,
         maintenanceMode: false,
+        registrationOpen: true,
         allowWorkerRegistration: true,
         allowClientRegistration: true,
       },
@@ -503,6 +532,42 @@ v1Router.get('/config/public', async (_req, res: Response) => {
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to fetch public settings';
     res.status(500).json({ error: message });
+  }
+});
+
+// Public Registration Portal Status Endpoint (used by /register, homepage, and verification checks)
+v1Router.get('/auth/registration-status', async (_req, res: Response) => {
+  try {
+    const publicSettings = await firestoreGetDoc('platform_settings', 'public').catch(() => null);
+    const registrationOpen = publicSettings?.registrationOpen !== false;
+    const allowWorkerRegistration = publicSettings?.allowWorkerRegistration !== false;
+    const allowClientRegistration = publicSettings?.allowClientRegistration !== false;
+    const maintenanceMode = publicSettings?.maintenanceMode === true;
+
+    res.json({
+      open: registrationOpen && !maintenanceMode,
+      registrationOpen,
+      allowWorkerRegistration,
+      allowClientRegistration,
+      maintenanceMode,
+      registrationStatusChangedAt:
+        typeof publicSettings?.registrationStatusChangedAt === 'string'
+          ? publicSettings.registrationStatusChangedAt
+          : null,
+      registrationStatusChangedByUid:
+        typeof publicSettings?.registrationStatusChangedByUid === 'string'
+          ? publicSettings.registrationStatusChangedByUid
+          : null,
+      closedMessage:
+        typeof publicSettings?.registrationClosedMessage === 'string'
+          ? publicSettings.registrationClosedMessage
+          : '',
+      checkedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to check registration portal status',
+    });
   }
 });
 
@@ -1156,7 +1221,7 @@ const createInvitationSchema = z.object({
   phone: z.string().max(32).optional().default(''),
   department: z.enum(VALID_DEPARTMENTS),
   departmentRole: z.string().min(2).max(80),
-  permissions: z.array(z.enum(VALID_PERMISSIONS)).min(1).max(24),
+  permissions: z.array(z.enum(VALID_PERMISSIONS)).min(1).max(48),
   expiryHours: z.number().int().min(1).max(720).default(48),
   singleUse: z.boolean().default(true),
   requiresPhone: z.boolean().default(false),
@@ -1693,7 +1758,7 @@ v1Router.delete(
 const approveStaffSchema = z.object({
   department: z.enum(VALID_DEPARTMENTS).optional(),
   role: z.string().min(2).max(80).optional(),
-  actions: z.array(z.enum(VALID_PERMISSIONS)).min(1).max(24).optional(),
+  actions: z.array(z.enum(VALID_PERMISSIONS)).min(1).max(48).optional(),
   note: z.string().max(400).optional(),
 });
 
@@ -1952,7 +2017,7 @@ v1Router.post(
 const updateStaffSchema = z.object({
   primaryDepartment: z.enum(VALID_DEPARTMENTS).optional(),
   role: z.string().min(2).max(80).optional(),
-  actions: z.array(z.enum(VALID_PERMISSIONS)).min(1).max(24).optional(),
+  actions: z.array(z.enum(VALID_PERMISSIONS)).min(1).max(48).optional(),
   status: z
     .enum(['pending_verification', 'active', 'rejected', 'suspended', 'deactivated', 'revoked'])
     .optional(),
@@ -2729,6 +2794,1523 @@ v1Router.post(
   }
 );
 
+// --- Advanced Job Management, Funding, Allocation, Supervision & Payment Control ---
+
+const PAYMENT_ARRANGEMENTS = [
+  'advance_before_work',
+  'post_approval',
+  'advance_and_balance',
+] as const;
+
+function computePaymentTerms(
+  totalKes: number,
+  arrangement: (typeof PAYMENT_ARRANGEMENTS)[number],
+  requestedAdvanceKes?: number
+): { advanceAmountKes: number; remainingBalanceKes: number } {
+  const safeTotal = Math.max(0, Math.round(totalKes));
+  if (arrangement === 'post_approval') {
+    return { advanceAmountKes: 0, remainingBalanceKes: safeTotal };
+  }
+  if (arrangement === 'advance_before_work') {
+    const adv =
+      requestedAdvanceKes !== undefined && Number.isFinite(requestedAdvanceKes)
+        ? Math.min(safeTotal, Math.max(0, Math.round(requestedAdvanceKes)))
+        : safeTotal;
+    return { advanceAmountKes: adv, remainingBalanceKes: Math.max(0, safeTotal - adv) };
+  }
+  const defaultAdv = Math.round(safeTotal * 0.4);
+  const adv =
+    requestedAdvanceKes !== undefined && Number.isFinite(requestedAdvanceKes)
+      ? Math.min(safeTotal, Math.max(0, Math.round(requestedAdvanceKes)))
+      : defaultAdv;
+  return { advanceAmountKes: adv, remainingBalanceKes: Math.max(0, safeTotal - adv) };
+}
+
+function deriveTaskFundingStatus(
+  fundedAmountKes: number,
+  budgetKes: number
+): 'unfunded' | 'partially_funded' | 'funded' {
+  if (fundedAmountKes <= 0) return 'unfunded';
+  if (fundedAmountKes >= budgetKes) return 'funded';
+  return 'partially_funded';
+}
+
+const inFlightJobPaymentKeys = new Set<string>();
+
+async function recordJobFundingOperation(params: {
+  req: AuthenticatedRequest;
+  taskDoc: Record<string, unknown>;
+  amountKes: number;
+  fundingSource: 'platform_reserve' | 'client_wallet' | 'mpesa' | 'bank_transfer';
+  payerName: string;
+  providerRef: string;
+  note?: string;
+  assignmentId?: string;
+}): Promise<{
+  task: Record<string, unknown>;
+  fundingRecord: Record<string, unknown>;
+  transaction: Record<string, unknown>;
+}> {
+  const { req, taskDoc, amountKes, fundingSource, payerName, providerRef, note, assignmentId } = params;
+  const admin = req.admin!;
+  const taskId = String(taskDoc.taskId);
+  const now = new Date().toISOString();
+  const safeAmount = Math.round(amountKes);
+  const budgetKes = Math.max(0, Number(taskDoc.budgetKes || 0));
+  const prevFunded = Math.max(0, Number(taskDoc.fundedAmountKes || 0));
+  const newFundedTotal = prevFunded + safeAmount;
+  const arrangement = (
+    PAYMENT_ARRANGEMENTS.includes(String(taskDoc.paymentArrangement) as (typeof PAYMENT_ARRANGEMENTS)[number])
+      ? String(taskDoc.paymentArrangement)
+      : 'post_approval'
+  ) as (typeof PAYMENT_ARRANGEMENTS)[number];
+
+  const advanceTarget = Math.max(0, Number(taskDoc.advanceAmountKes || 0));
+  const advanceAllocatedKes = Math.min(safeAmount, advanceTarget);
+  const balanceReservedKes = Math.max(0, safeAmount - advanceAllocatedKes);
+
+  const fundingId = `fnd_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const transactionId = `tx_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+  const fundingRecord = await firestoreSetDoc(
+    'job_funding_records',
+    fundingId,
+    {
+      fundingId,
+      taskId,
+      taskTitle: String(taskDoc.title || 'Managed Job'),
+      ...(assignmentId ? { assignmentId } : {}),
+      ...(taskDoc.clientId ? { clientId: String(taskDoc.clientId) } : {}),
+      payerName: payerName.trim(),
+      fundingSource,
+      amountKes: safeAmount,
+      paymentArrangement: arrangement,
+      advanceAllocatedKes,
+      balanceReservedKes,
+      providerRef: providerRef.trim(),
+      status: 'verified',
+      fundedByUid: admin.uid,
+      fundedByEmail: admin.email,
+      ...(note ? { note: note.trim().slice(0, 500) } : {}),
+      createdAt: now,
+      updatedAt: now,
+    },
+    admin.idToken
+  );
+
+  const transaction = await firestoreSetDoc(
+    'transactions',
+    transactionId,
+    {
+      transactionId,
+      userId: String(taskDoc.clientId || admin.uid),
+      type: 'job_funding',
+      amountKes: safeAmount,
+      platformFeeKes: 0,
+      currency: 'KES',
+      provider: fundingSource,
+      providerRef: providerRef.trim(),
+      taskId,
+      ...(assignmentId ? { assignmentId } : {}),
+      fundingRecordId: fundingId,
+      processedByUid: admin.uid,
+      processedByEmail: admin.email,
+      note: `Job funding recorded for "${String(taskDoc.title || taskId)}" (${fundingSource})`,
+      status: 'verified',
+      reconciled: true,
+      createdAt: now,
+    },
+    admin.idToken
+  );
+
+  const nextTaskFundingStatus = deriveTaskFundingStatus(newFundedTotal, budgetKes);
+  const updatedTask = await firestorePatchFields(
+    'tasks',
+    taskId,
+    {
+      fundedAmountKes: newFundedTotal,
+      fundingStatus: nextTaskFundingStatus,
+      fundedByUid: admin.uid,
+      fundedAt: now,
+      fundingReference: providerRef.trim(),
+      updatedAt: now,
+    },
+    admin.idToken
+  );
+
+  if (assignmentId) {
+    const asgDoc = await firestoreGetDoc('assignments', assignmentId, admin.idToken).catch(() => null);
+    if (asgDoc) {
+      const agreed = Math.max(0, Number(asgDoc.agreedAmountKes || 0));
+      const adv = Math.max(0, Number(asgDoc.advanceAmountKes || 0));
+      const asgFundingStatus =
+        asgDoc.finalTxId
+          ? 'settled'
+          : newFundedTotal >= agreed
+          ? 'fully_funded'
+          : adv > 0 && newFundedTotal >= adv
+          ? 'advance_funded'
+          : 'unfunded';
+      await firestorePatchFields(
+        'assignments',
+        assignmentId,
+        {
+          fundedAmountKes: newFundedTotal,
+          fundingStatus: asgFundingStatus,
+          updatedAt: now,
+        },
+        admin.idToken
+      ).catch(() => undefined);
+    }
+  }
+
+  await appendAuditLog(
+    req,
+    'financial',
+    'ADMIN_JOB_FUNDED',
+    `tasks/${taskId}`,
+    'success',
+    {
+      fundingId,
+      transactionId,
+      amountKes: safeAmount,
+      newFundedTotal,
+      fundingSource,
+      providerRef: providerRef.trim(),
+    }
+  );
+
+  const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  await firestoreSetDoc(
+    'notifications',
+    notifId,
+    {
+      notificationId: notifId,
+      department: 'bids_assignments',
+      type: 'job_funding',
+      title: `Job Funded: KES ${safeAmount.toLocaleString()}`,
+      message: `${admin.displayName} funded "${String(taskDoc.title || taskId)}" via ${fundingSource.replace('_', ' ')} (Total funded: KES ${newFundedTotal.toLocaleString()}).`,
+      read: false,
+      createdAt: now,
+    },
+    admin.idToken
+  ).catch(() => undefined);
+
+  return { task: updatedTask, fundingRecord, transaction };
+}
+
+const adminCreateJobSchema = z.object({
+  title: z.string().trim().min(3).max(200),
+  description: z.string().trim().min(5).max(5000),
+  category: z.string().trim().min(2).max(80),
+  skills: z.array(z.string().trim().min(1).max(60)).max(20).optional().default([]),
+  budgetKes: z.number().min(50).max(50000000),
+  clientId: z.string().trim().max(128).optional().default('platform_swas'),
+  clientName: z.string().trim().max(140).optional().default('SWAS TASKS Managed Operations'),
+  deadline: z.string().trim().max(64).optional().default(''),
+  status: z.enum(['draft', 'pending', 'published', 'active']).default('published'),
+  paymentArrangement: z.enum(PAYMENT_ARRANGEMENTS).default('post_approval'),
+  advanceAmountKes: z.number().min(0).max(50000000).optional(),
+  paymentConditions: z.string().trim().max(1000).optional().default(''),
+  approvalRequired: z.boolean().default(true),
+  allocationMode: z.enum(['open_bidding', 'individual', 'team']).default('open_bidding'),
+  assignedTeamName: z.string().trim().max(140).optional().default(''),
+  fundImmediately: z.boolean().optional().default(false),
+  fundedAmountKes: z.number().min(0).max(50000000).optional().default(0),
+  fundingSource: z
+    .enum(['platform_reserve', 'client_wallet', 'mpesa', 'bank_transfer'])
+    .optional()
+    .default('platform_reserve'),
+  fundingReference: z.string().trim().max(128).optional().default(''),
+});
+
+v1Router.post(
+  '/admin/jobs',
+  requireAdminAuth,
+  requireJobPermission('job.create'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = adminCreateJobSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid job creation payload.', details: parsed.error.flatten() });
+      return;
+    }
+
+    const d = parsed.data;
+    const safeClientId = d.clientId && validateSafeId(d.clientId) ? d.clientId : 'platform_swas';
+
+    if (d.fundImmediately && d.fundedAmountKes > 0 && !hasJobPermission(req.admin!, 'job.fund')) {
+      res.status(403).json({
+        error: "You have permission to create jobs, but funding requires 'job.fund' or Finance Control approval access.",
+      });
+      return;
+    }
+
+    try {
+      let resolvedClientName = d.clientName;
+      if (safeClientId !== 'platform_swas') {
+        const clientDoc = await firestoreGetDoc('clients', safeClientId, req.admin!.idToken).catch(() => null);
+        if (clientDoc) {
+          resolvedClientName = String(clientDoc.companyName || clientDoc.name || resolvedClientName);
+        }
+      }
+
+      const budgetKes = Math.round(d.budgetKes);
+      const { advanceAmountKes, remainingBalanceKes } = computePaymentTerms(
+        budgetKes,
+        d.paymentArrangement,
+        d.advanceAmountKes
+      );
+
+      const now = new Date().toISOString();
+      const taskId = `tsk_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+
+      const taskDoc = await firestoreSetDoc(
+        'tasks',
+        taskId,
+        {
+          taskId,
+          clientId: safeClientId,
+          clientName: resolvedClientName,
+          title: d.title,
+          description: d.description,
+          category: d.category,
+          skills: d.skills,
+          budgetKes,
+          status: d.status,
+          ...(d.deadline ? { deadline: d.deadline } : {}),
+          jobSource: 'admin_staff',
+          fundingStatus: 'unfunded',
+          fundedAmountKes: 0,
+          paymentArrangement: d.paymentArrangement,
+          advanceAmountKes,
+          remainingBalanceKes,
+          ...(d.paymentConditions ? { paymentConditions: d.paymentConditions } : {}),
+          approvalRequired: d.approvalRequired,
+          allocationMode: d.allocationMode,
+          ...(d.assignedTeamName ? { assignedTeamName: d.assignedTeamName } : {}),
+          createdByUid: req.admin!.uid,
+          createdByEmail: req.admin!.email,
+          ...(d.status === 'published' ? { publishedByUid: req.admin!.uid, publishedAt: now } : {}),
+          createdAt: now,
+          updatedAt: now,
+        },
+        req.admin!.idToken
+      );
+
+      await appendAuditLog(req, 'admin', 'ADMIN_JOB_CREATED', `tasks/${taskId}`, 'success', {
+        title: d.title,
+        budgetKes,
+        paymentArrangement: d.paymentArrangement,
+        advanceAmountKes,
+        remainingBalanceKes,
+        status: d.status,
+        allocationMode: d.allocationMode,
+      });
+
+      let fundingResult: {
+        task: Record<string, unknown>;
+        fundingRecord: Record<string, unknown>;
+        transaction: Record<string, unknown>;
+      } | null = null;
+
+      if (d.fundImmediately && d.fundedAmountKes > 0) {
+        fundingResult = await recordJobFundingOperation({
+          req,
+          taskDoc,
+          amountKes: d.fundedAmountKes,
+          fundingSource: d.fundingSource,
+          payerName: resolvedClientName,
+          providerRef: d.fundingReference || `FND-${Date.now()}`,
+          note: 'Initial funding recorded during job creation',
+        });
+      }
+
+      res.status(201).json({
+        task: fundingResult ? fundingResult.task : taskDoc,
+        fundingRecord: fundingResult?.fundingRecord || null,
+        transaction: fundingResult?.transaction || null,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create job.' });
+    }
+  }
+);
+
+const adminUpdateJobSchema = z.object({
+  title: z.string().trim().min(3).max(200).optional(),
+  description: z.string().trim().min(3).max(5000).optional(),
+  category: z.string().trim().min(2).max(80).optional(),
+  skills: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+  budgetKes: z.number().min(50).max(50000000).optional(),
+  clientId: z.string().trim().max(128).optional(),
+  clientName: z.string().trim().max(140).optional(),
+  deadline: z.string().trim().max(64).optional(),
+  status: z
+    .enum(['draft', 'pending', 'published', 'active', 'completed', 'rejected', 'reported', 'removed'])
+    .optional(),
+  paymentArrangement: z.enum(PAYMENT_ARRANGEMENTS).optional(),
+  advanceAmountKes: z.number().min(0).max(50000000).optional(),
+  paymentConditions: z.string().trim().max(1000).optional(),
+  approvalRequired: z.boolean().optional(),
+  allocationMode: z.enum(['open_bidding', 'individual', 'team']).optional(),
+  assignedTeamName: z.string().trim().max(140).optional(),
+  moderationNotes: z.string().trim().max(1000).optional(),
+});
+
+v1Router.patch(
+  '/admin/jobs/:taskId',
+  requireAdminAuth,
+  requireJobPermission('job.edit', 'job.create'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const taskId = String(req.params.taskId || '');
+    if (!validateSafeId(taskId)) {
+      res.status(400).json({ error: 'Invalid job ID.' });
+      return;
+    }
+    const parsed = adminUpdateJobSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid job update payload.', details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const existing = await firestoreGetDoc('tasks', taskId, req.admin!.idToken);
+      if (!existing) {
+        res.status(404).json({ error: 'Job not found.' });
+        return;
+      }
+
+      const d = parsed.data;
+      const now = new Date().toISOString();
+      const targetBudget =
+        d.budgetKes !== undefined ? Math.round(d.budgetKes) : Math.round(Number(existing.budgetKes || 0));
+
+      const linkedAssignments = await firestoreQueryByField(
+        'assignments',
+        'taskId',
+        'EQUAL',
+        taskId,
+        req.admin!.idToken,
+        50
+      ).catch(() => []);
+      const totalDisbursed = linkedAssignments.reduce(
+        (acc, a) => acc + Number(a.advancePaidKes || 0) + Number(a.finalPaidKes || 0),
+        0
+      );
+      if (targetBudget < totalDisbursed) {
+        res.status(400).json({
+          error: `Job budget (KES ${targetBudget.toLocaleString()}) cannot be reduced below already disbursed worker payments (KES ${totalDisbursed.toLocaleString()}).`,
+        });
+        return;
+      }
+
+      const targetArrangement = (d.paymentArrangement ||
+        existing.paymentArrangement ||
+        'post_approval') as (typeof PAYMENT_ARRANGEMENTS)[number];
+      const requestedAdv =
+        d.advanceAmountKes !== undefined
+          ? d.advanceAmountKes
+          : existing.advanceAmountKes !== undefined
+          ? Number(existing.advanceAmountKes)
+          : undefined;
+
+      const { advanceAmountKes, remainingBalanceKes } = computePaymentTerms(
+        targetBudget,
+        targetArrangement,
+        requestedAdv
+      );
+
+      const fundedKes = Math.max(0, Number(existing.fundedAmountKes || 0));
+      const updates: Record<string, unknown> = {
+        budgetKes: targetBudget,
+        paymentArrangement: targetArrangement,
+        advanceAmountKes,
+        remainingBalanceKes,
+        fundingStatus: deriveTaskFundingStatus(fundedKes, targetBudget),
+        updatedAt: now,
+      };
+
+      if (d.title !== undefined) updates.title = d.title;
+      if (d.description !== undefined) updates.description = d.description;
+      if (d.category !== undefined) updates.category = d.category;
+      if (d.skills !== undefined) updates.skills = d.skills;
+      if (d.clientId !== undefined && validateSafeId(d.clientId)) updates.clientId = d.clientId;
+      if (d.clientName !== undefined) updates.clientName = d.clientName;
+      if (d.deadline !== undefined) updates.deadline = d.deadline;
+      if (d.status !== undefined) {
+        updates.status = d.status;
+        if (d.status === 'published' && !existing.publishedAt) {
+          updates.publishedByUid = req.admin!.uid;
+          updates.publishedAt = now;
+        }
+      }
+      if (d.paymentConditions !== undefined) updates.paymentConditions = d.paymentConditions;
+      if (d.approvalRequired !== undefined) updates.approvalRequired = d.approvalRequired;
+      if (d.allocationMode !== undefined) updates.allocationMode = d.allocationMode;
+      if (d.assignedTeamName !== undefined) updates.assignedTeamName = d.assignedTeamName;
+      if (d.moderationNotes !== undefined) updates.moderationNotes = d.moderationNotes;
+
+      const updated = await firestorePatchFields('tasks', taskId, updates, req.admin!.idToken);
+
+      await appendAuditLog(req, 'admin', 'ADMIN_JOB_UPDATED', `tasks/${taskId}`, 'success', {
+        updatedFields: Object.keys(updates),
+        budgetKes: targetBudget,
+        paymentArrangement: targetArrangement,
+        advanceAmountKes,
+        remainingBalanceKes,
+      });
+
+      res.json({ task: updated });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update job.' });
+    }
+  }
+);
+
+const fundJobSchema = z.object({
+  amountKes: z.number().min(1).max(50000000),
+  fundingSource: z
+    .enum(['platform_reserve', 'client_wallet', 'mpesa', 'bank_transfer'])
+    .default('platform_reserve'),
+  payerName: z.string().trim().min(2).max(140).optional(),
+  providerRef: z.string().trim().min(2).max(128),
+  assignmentId: z.string().trim().max(128).optional(),
+  note: z.string().trim().max(500).optional(),
+});
+
+v1Router.post(
+  '/admin/jobs/:taskId/fund',
+  requireAdminAuth,
+  requireJobPermission('job.fund'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const taskId = String(req.params.taskId || '');
+    if (!validateSafeId(taskId)) {
+      res.status(400).json({ error: 'Invalid job ID.' });
+      return;
+    }
+    const parsed = fundJobSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid job funding payload.', details: parsed.error.flatten() });
+      return;
+    }
+
+    const refKey = `fund_${taskId}_${parsed.data.providerRef.trim().toLowerCase()}`;
+    if (inFlightJobPaymentKeys.has(refKey)) {
+      res.status(409).json({ error: 'Duplicate job funding submission blocked.' });
+      return;
+    }
+    inFlightJobPaymentKeys.add(refKey);
+
+    try {
+      const taskDoc = await firestoreGetDoc('tasks', taskId, req.admin!.idToken);
+      if (!taskDoc) {
+        res.status(404).json({ error: 'Job not found.' });
+        return;
+      }
+
+      const existingFundings = await firestoreQueryByField(
+        'job_funding_records',
+        'taskId',
+        'EQUAL',
+        taskId,
+        req.admin!.idToken,
+        50
+      ).catch(() => []);
+      if (
+        existingFundings.some(
+          (f) => String(f.providerRef || '').toLowerCase() === parsed.data.providerRef.trim().toLowerCase()
+        )
+      ) {
+        res.status(409).json({
+          error: `Funding reference '${parsed.data.providerRef.trim()}' has already been recorded for this job.`,
+        });
+        return;
+      }
+
+      const result = await recordJobFundingOperation({
+        req,
+        taskDoc,
+        amountKes: parsed.data.amountKes,
+        fundingSource: parsed.data.fundingSource,
+        payerName: parsed.data.payerName || String(taskDoc.clientName || req.admin!.displayName),
+        providerRef: parsed.data.providerRef,
+        note: parsed.data.note,
+        assignmentId:
+          parsed.data.assignmentId && validateSafeId(parsed.data.assignmentId)
+            ? parsed.data.assignmentId
+            : undefined,
+      });
+
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to record job funding.' });
+    } finally {
+      inFlightJobPaymentKeys.delete(refKey);
+    }
+  }
+);
+
+const teamMemberSchema = z.object({
+  uid: z.string().trim().min(1).max(128),
+  name: z.string().trim().min(1).max(140),
+  role: z.string().trim().max(80).optional(),
+  sharePercent: z.number().min(1).max(100).optional(),
+});
+
+const allocateJobSchema = z.object({
+  allocationType: z.enum(['individual', 'team']).default('individual'),
+  workerUid: z.string().trim().min(1).max(128),
+  teamName: z.string().trim().max(140).optional().default(''),
+  teamMembers: z.array(teamMemberSchema).max(20).optional().default([]),
+  agreedAmountKes: z.number().min(50).max(50000000).optional(),
+  paymentArrangement: z.enum(PAYMENT_ARRANGEMENTS).optional(),
+  advanceAmountKes: z.number().min(0).max(50000000).optional(),
+  paymentConditions: z.string().trim().max(1000).optional(),
+  approvalRequired: z.boolean().optional(),
+  deadline: z.string().trim().max(64).optional(),
+  note: z.string().trim().max(500).optional(),
+});
+
+v1Router.post(
+  '/admin/jobs/:taskId/allocate',
+  requireAdminAuth,
+  requireJobPermission('job.allocate'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const taskId = String(req.params.taskId || '');
+    if (!validateSafeId(taskId)) {
+      res.status(400).json({ error: 'Invalid job ID.' });
+      return;
+    }
+    const parsed = allocateJobSchema.safeParse(req.body);
+    if (!parsed.success || !validateSafeId(parsed.data.workerUid)) {
+      res.status(400).json({ error: 'Invalid job allocation payload.', details: parsed.error?.flatten() });
+      return;
+    }
+
+    const d = parsed.data;
+    try {
+      const [taskDoc, leadWorkerDoc] = await Promise.all([
+        firestoreGetDoc('tasks', taskId, req.admin!.idToken),
+        firestoreGetDoc('users', d.workerUid, req.admin!.idToken),
+      ]);
+      if (!taskDoc) {
+        res.status(404).json({ error: 'Job not found.' });
+        return;
+      }
+      if (!leadWorkerDoc || leadWorkerDoc.status !== 'active') {
+        res.status(400).json({ error: 'Selected lead worker account does not exist or is not active.' });
+        return;
+      }
+      if (leadWorkerDoc.accountType === 'client') {
+        res.status(400).json({ error: 'Cannot allocate worker assignment to a client-only account.' });
+        return;
+      }
+
+      const validatedTeamMembers: { uid: string; name: string; role?: string; sharePercent?: number }[] = [];
+      const teamMemberUids: string[] = [];
+      if (d.allocationType === 'team') {
+        const rawMembers = d.teamMembers.length > 0
+          ? d.teamMembers
+          : [{ uid: d.workerUid, name: String(leadWorkerDoc.fullName || leadWorkerDoc.email), role: 'Team Lead', sharePercent: 100 }];
+
+        for (const m of rawMembers) {
+          if (!validateSafeId(m.uid)) continue;
+          const memberDoc =
+            m.uid === d.workerUid
+              ? leadWorkerDoc
+              : await firestoreGetDoc('users', m.uid, req.admin!.idToken).catch(() => null);
+          if (!memberDoc || memberDoc.status !== 'active') {
+            res.status(400).json({ error: `Team member ${m.name} (${m.uid}) is not an active worker.` });
+            return;
+          }
+          if (!teamMemberUids.includes(m.uid)) {
+            teamMemberUids.push(m.uid);
+            validatedTeamMembers.push({
+              uid: m.uid,
+              name: String(memberDoc.fullName || m.name),
+              ...(m.role ? { role: m.role } : {}),
+              ...(m.sharePercent !== undefined ? { sharePercent: m.sharePercent } : {}),
+            });
+          }
+        }
+        if (!teamMemberUids.includes(d.workerUid)) {
+          teamMemberUids.unshift(d.workerUid);
+          validatedTeamMembers.unshift({
+            uid: d.workerUid,
+            name: String(leadWorkerDoc.fullName || d.workerUid),
+            role: 'Team Lead',
+          });
+        }
+      }
+
+      const agreedAmountKes = Math.round(
+        d.agreedAmountKes !== undefined ? d.agreedAmountKes : Number(taskDoc.budgetKes || 0)
+      );
+      const paymentArrangement = (d.paymentArrangement ||
+        taskDoc.paymentArrangement ||
+        'post_approval') as (typeof PAYMENT_ARRANGEMENTS)[number];
+      const requestedAdv =
+        d.advanceAmountKes !== undefined
+          ? d.advanceAmountKes
+          : taskDoc.advanceAmountKes !== undefined
+          ? Number(taskDoc.advanceAmountKes)
+          : undefined;
+      const { advanceAmountKes, remainingBalanceKes } = computePaymentTerms(
+        agreedAmountKes,
+        paymentArrangement,
+        requestedAdv
+      );
+
+      const fundedAmountKes = Math.max(0, Number(taskDoc.fundedAmountKes || 0));
+      const fundingStatus =
+        fundedAmountKes >= agreedAmountKes
+          ? 'fully_funded'
+          : advanceAmountKes > 0 && fundedAmountKes >= advanceAmountKes
+          ? 'advance_funded'
+          : 'unfunded';
+
+      const approvalRequired =
+        d.approvalRequired !== undefined
+          ? d.approvalRequired
+          : taskDoc.approvalRequired !== false;
+      const paymentConditions =
+        d.paymentConditions !== undefined
+          ? d.paymentConditions
+          : typeof taskDoc.paymentConditions === 'string'
+          ? taskDoc.paymentConditions
+          : '';
+      const deadline =
+        d.deadline !== undefined
+          ? d.deadline
+          : typeof taskDoc.deadline === 'string'
+          ? taskDoc.deadline
+          : '';
+
+      const now = new Date().toISOString();
+      const assignmentId = `asg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      const assignment = await firestoreSetDoc(
+        'assignments',
+        assignmentId,
+        {
+          assignmentId,
+          taskId,
+          taskTitle: String(taskDoc.title || 'Managed Job'),
+          workerUid: d.workerUid,
+          workerName: String(leadWorkerDoc.fullName || leadWorkerDoc.email),
+          clientId: String(taskDoc.clientId || 'platform_swas'),
+          clientName: String(taskDoc.clientName || 'SWAS TASKS'),
+          agreedAmountKes,
+          status: 'active',
+          ...(deadline ? { deadline } : {}),
+          allocationType: d.allocationType,
+          ...(d.allocationType === 'team' ? { teamName: d.teamName || `${String(taskDoc.title).slice(0, 40)} Team` } : {}),
+          ...(d.allocationType === 'team' ? { teamMemberUids, teamMembers: validatedTeamMembers } : {}),
+          paymentArrangement,
+          advanceAmountKes,
+          remainingBalanceKes,
+          advancePaidKes: 0,
+          finalPaidKes: 0,
+          ...(paymentConditions ? { paymentConditions } : {}),
+          approvalRequired,
+          fundingStatus,
+          fundedAmountKes,
+          supervisionStatus: 'pending_start',
+          allocatedByUid: req.admin!.uid,
+          allocatedByEmail: req.admin!.email,
+          allocatedAt: now,
+          reassignmentCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        },
+        req.admin!.idToken
+      );
+
+      const updatedTask = await firestorePatchFields(
+        'tasks',
+        taskId,
+        {
+          status: 'active',
+          allocationMode: d.allocationType,
+          ...(d.allocationType === 'team' && d.teamName ? { assignedTeamName: d.teamName } : {}),
+          updatedAt: now,
+        },
+        req.admin!.idToken
+      );
+
+      await appendAuditLog(req, 'admin', 'JOB_ALLOCATED', `assignments/${assignmentId}`, 'success', {
+        taskId,
+        workerUid: d.workerUid,
+        allocationType: d.allocationType,
+        teamMemberCount: teamMemberUids.length,
+        agreedAmountKes,
+        paymentArrangement,
+        advanceAmountKes,
+        note: d.note || '',
+      });
+
+      const notifyTargets = d.allocationType === 'team' ? validatedTeamMembers : [{ uid: d.workerUid, name: String(leadWorkerDoc.fullName || 'Worker') }];
+      for (const target of notifyTargets) {
+        const ntfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          ntfId,
+          {
+            notificationId: ntfId,
+            recipientUid: target.uid,
+            type: 'assignment_update',
+            title: 'New Job Allocated to You',
+            message: `You were assigned "${String(taskDoc.title)}" (KES ${agreedAmountKes.toLocaleString()} · ${paymentArrangement.replace(/_/g, ' ')}).`,
+            read: false,
+            createdAt: now,
+          },
+          req.admin!.idToken
+        ).catch(() => undefined);
+      }
+
+      if (typeof leadWorkerDoc.email === 'string') {
+        void triggerAutomaticWorkflowEmail({
+          toEmail: leadWorkerDoc.email,
+          recipientName: String(leadWorkerDoc.fullName || 'Worker'),
+          recipientUid: d.workerUid,
+          recipientType: 'worker',
+          department: 'bids_assignments',
+          eventType: 'bid_assignment',
+          subject: `SWAS TASKS – Job Allocated: ${String(taskDoc.title)}`,
+          title: 'New Job Assignment Allocated',
+          greeting: `Hello ${String(leadWorkerDoc.fullName || 'Worker')},`,
+          bodyText: `You have been allocated "${String(taskDoc.title)}" for KES ${agreedAmountKes.toLocaleString()}. Payment arrangement: ${paymentArrangement.replace(/_/g, ' ')}${advanceAmountKes > 0 ? ` (Advance: KES ${advanceAmountKes.toLocaleString()}, Balance: KES ${remainingBalanceKes.toLocaleString()})` : ''}.${paymentConditions ? ` Conditions: ${paymentConditions}` : ''}`,
+          sourceRecord: `assignments/${assignmentId}`,
+          idempotencyKey: `job_alloc_${assignmentId}_${d.workerUid}`,
+          triggeredByUid: req.admin!.uid,
+          triggeredByEmail: req.admin!.email,
+          idToken: req.admin!.idToken,
+        });
+      }
+
+      res.status(201).json({ assignment, task: updatedTask });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to allocate job.' });
+    }
+  }
+);
+
+const reassignAssignmentSchema = z.object({
+  workerUid: z.string().trim().min(1).max(128),
+  allocationType: z.enum(['individual', 'team']).optional(),
+  teamName: z.string().trim().max(140).optional(),
+  teamMembers: z.array(teamMemberSchema).max(20).optional(),
+  reason: z.string().trim().min(3).max(500),
+});
+
+v1Router.post(
+  '/admin/assignments/:assignmentId/reassign',
+  requireAdminAuth,
+  requireJobPermission('job.allocate'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const assignmentId = String(req.params.assignmentId || '');
+    if (!validateSafeId(assignmentId)) {
+      res.status(400).json({ error: 'Invalid assignment ID.' });
+      return;
+    }
+    const parsed = reassignAssignmentSchema.safeParse(req.body);
+    if (!parsed.success || !validateSafeId(parsed.data.workerUid)) {
+      res.status(400).json({ error: 'Invalid reassignment payload.', details: parsed.error?.flatten() });
+      return;
+    }
+
+    try {
+      const [existing, newWorkerDoc] = await Promise.all([
+        firestoreGetDoc('assignments', assignmentId, req.admin!.idToken),
+        firestoreGetDoc('users', parsed.data.workerUid, req.admin!.idToken),
+      ]);
+      if (!existing) {
+        res.status(404).json({ error: 'Assignment not found.' });
+        return;
+      }
+      if (existing.status === 'completed' || existing.finalTxId) {
+        res.status(409).json({ error: 'Settled/completed assignments cannot be reassigned.' });
+        return;
+      }
+      if (!newWorkerDoc || newWorkerDoc.status !== 'active') {
+        res.status(400).json({ error: 'Target worker account does not exist or is not active.' });
+        return;
+      }
+
+      const prevWorkerUid = String(existing.workerUid || '');
+      const now = new Date().toISOString();
+      const allocType = parsed.data.allocationType || (existing.allocationType as 'individual' | 'team' | 'client_bid') || 'individual';
+      const updates: Record<string, unknown> = {
+        workerUid: parsed.data.workerUid,
+        workerName: String(newWorkerDoc.fullName || newWorkerDoc.email),
+        allocationType: allocType === 'team' ? 'team' : 'individual',
+        reassignmentCount: Number(existing.reassignmentCount || 0) + 1,
+        lastReassignedByUid: req.admin!.uid,
+        lastReassignmentReason: parsed.data.reason.trim(),
+        allocatedByUid: req.admin!.uid,
+        allocatedByEmail: req.admin!.email,
+        allocatedAt: now,
+        status: 'active',
+        supervisionStatus: 'pending_start',
+        updatedAt: now,
+      };
+
+      if (allocType === 'team') {
+        const members =
+          parsed.data.teamMembers && parsed.data.teamMembers.length > 0
+            ? parsed.data.teamMembers
+            : [{ uid: parsed.data.workerUid, name: String(newWorkerDoc.fullName || newWorkerDoc.email), role: 'Team Lead', sharePercent: 100 }];
+        updates.teamName = parsed.data.teamName || String(existing.teamName || 'Assigned Team');
+        updates.teamMemberUids = Array.from(new Set([parsed.data.workerUid, ...members.map((m) => m.uid)]));
+        updates.teamMembers = members;
+      } else {
+        updates.teamMemberUids = [];
+        updates.teamMembers = [];
+        updates.teamName = '';
+      }
+
+      const updated = await firestorePatchFields('assignments', assignmentId, updates, req.admin!.idToken);
+
+      await appendAuditLog(req, 'admin', 'ASSIGNMENT_REASSIGNED', `assignments/${assignmentId}`, 'success', {
+        previousWorkerUid: prevWorkerUid,
+        newWorkerUid: parsed.data.workerUid,
+        reason: parsed.data.reason.trim(),
+        reassignmentCount: updates.reassignmentCount,
+      });
+
+      if (prevWorkerUid && prevWorkerUid !== parsed.data.workerUid) {
+        const prevNtfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          prevNtfId,
+          {
+            notificationId: prevNtfId,
+            recipientUid: prevWorkerUid,
+            type: 'assignment_update',
+            title: 'Assignment Reassigned',
+            message: `"${String(existing.taskTitle || assignmentId)}" was reassigned. Reason: ${parsed.data.reason.trim()}`,
+            read: false,
+            createdAt: now,
+          },
+          req.admin!.idToken
+        ).catch(() => undefined);
+      }
+
+      const newNtfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await firestoreSetDoc(
+        'notifications',
+        newNtfId,
+        {
+          notificationId: newNtfId,
+          recipientUid: parsed.data.workerUid,
+          type: 'assignment_update',
+          title: 'Job Reassigned to You',
+          message: `You are now assigned to "${String(existing.taskTitle || assignmentId)}".`,
+          read: false,
+          createdAt: now,
+        },
+        req.admin!.idToken
+      ).catch(() => undefined);
+
+      if (typeof newWorkerDoc.email === 'string') {
+        void triggerAutomaticWorkflowEmail({
+          toEmail: newWorkerDoc.email,
+          recipientName: String(newWorkerDoc.fullName || 'Worker'),
+          recipientUid: parsed.data.workerUid,
+          recipientType: 'worker',
+          department: 'bids_assignments',
+          eventType: 'bid_assignment',
+          subject: `SWAS TASKS – Assignment Reassigned to You: ${String(existing.taskTitle || assignmentId)}`,
+          title: 'New Assignment Reallocation',
+          greeting: `Hello ${String(newWorkerDoc.fullName || 'Worker')},`,
+          bodyText: `You have been assigned to "${String(existing.taskTitle || assignmentId)}" (Agreed KES ${Number(existing.agreedAmountKes || 0).toLocaleString()}). Note: ${parsed.data.reason.trim()}`,
+          sourceRecord: `assignments/${assignmentId}`,
+          idempotencyKey: `reassign_${assignmentId}_${parsed.data.workerUid}_${now.slice(0, 16)}`,
+          triggeredByUid: req.admin!.uid,
+          triggeredByEmail: req.admin!.email,
+          idToken: req.admin!.idToken,
+        });
+      }
+
+      res.json({ assignment: updated });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to reassign assignment.' });
+    }
+  }
+);
+
+const superviseAssignmentSchema = z.object({
+  decision: z.enum(['approved', 'rejected', 'corrections_requested']),
+  note: z.string().trim().max(1000).optional().default(''),
+});
+
+v1Router.post(
+  '/admin/assignments/:assignmentId/supervise',
+  requireAdminAuth,
+  requireJobPermission('job.supervise', 'job.approve'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const assignmentId = String(req.params.assignmentId || '');
+    if (!validateSafeId(assignmentId)) {
+      res.status(400).json({ error: 'Invalid assignment ID.' });
+      return;
+    }
+    const parsed = superviseAssignmentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid supervision review payload.' });
+      return;
+    }
+
+    const { decision, note } = parsed.data;
+    if (decision === 'approved' && !hasJobPermission(req.admin!, 'job.approve')) {
+      res.status(403).json({
+        error: "Requesting corrections/review is permitted, but final approval requires 'job.approve' permission.",
+      });
+      return;
+    }
+    if ((decision === 'corrections_requested' || decision === 'rejected') && note.length < 3) {
+      res.status(400).json({ error: 'Provide clear supervisor feedback (minimum 3 characters) when requesting corrections or rejecting work.' });
+      return;
+    }
+
+    try {
+      const asg = await firestoreGetDoc('assignments', assignmentId, req.admin!.idToken);
+      if (!asg) {
+        res.status(404).json({ error: 'Assignment not found.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const nextAssignmentStatus =
+        decision === 'approved'
+          ? asg.finalTxId
+            ? 'completed'
+            : 'approved'
+          : decision === 'corrections_requested'
+          ? 'revision_requested'
+          : 'disputed';
+
+      const updates: Record<string, unknown> = {
+        status: nextAssignmentStatus,
+        supervisionStatus: decision,
+        reviewedByUid: req.admin!.uid,
+        reviewedAt: now,
+        updatedAt: now,
+      };
+      if (note) {
+        updates.correctionNotes = note;
+        updates.adminResolutionNote = note;
+        if (decision === 'rejected') updates.disputeReason = note;
+      }
+      if (decision === 'approved') {
+        updates.approvedByUid = req.admin!.uid;
+        updates.approvedAt = now;
+      }
+
+      const updatedAssignment = await firestorePatchFields('assignments', assignmentId, updates, req.admin!.idToken);
+
+      // Sync latest linked work_submission if present
+      const subs = await firestoreQueryByField(
+        'work_submissions',
+        'assignmentId',
+        'EQUAL',
+        assignmentId,
+        req.admin!.idToken,
+        20
+      ).catch(() => []);
+      if (subs.length > 0) {
+        const sortedSubs = [...subs].sort((a, b) =>
+          String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+        );
+        const latestSubId = String(sortedSubs[0].submissionId || sortedSubs[0].id || '');
+        if (latestSubId) {
+          const subStatus =
+            decision === 'approved'
+              ? 'approved'
+              : decision === 'corrections_requested'
+              ? 'revision_requested'
+              : 'rejected';
+          await firestorePatchFields(
+            'work_submissions',
+            latestSubId,
+            {
+              status: subStatus,
+              reviewerNote: note || (decision === 'approved' ? 'Approved by supervisor.' : ''),
+              updatedAt: now,
+            },
+            req.admin!.idToken
+          ).catch(() => undefined);
+        }
+      }
+
+      await appendAuditLog(
+        req,
+        'admin',
+        `WORK_SUPERVISION_${decision.toUpperCase()}`,
+        `assignments/${assignmentId}`,
+        'success',
+        { decision, note }
+      );
+
+      if (asg.workerUid) {
+        const ntfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          ntfId,
+          {
+            notificationId: ntfId,
+            recipientUid: String(asg.workerUid),
+            type: 'assignment_update',
+            title:
+              decision === 'approved'
+                ? 'Work Approved by Supervisor'
+                : decision === 'corrections_requested'
+                ? 'Corrections Requested on Assignment'
+                : 'Work Submission Rejected',
+            message: `"${String(asg.taskTitle || assignmentId)}" marked ${decision.replace(/_/g, ' ')}.${note ? ` Feedback: ${note}` : ''}`,
+            read: false,
+            createdAt: now,
+          },
+          req.admin!.idToken
+        ).catch(() => undefined);
+
+        const workerDoc = await firestoreGetDoc('users', String(asg.workerUid), req.admin!.idToken).catch(() => null);
+        if (workerDoc && typeof workerDoc.email === 'string') {
+          void triggerAutomaticWorkflowEmail({
+            toEmail: workerDoc.email,
+            recipientName: String(workerDoc.fullName || asg.workerName || 'Worker'),
+            recipientUid: String(asg.workerUid),
+            recipientType: 'worker',
+            department: 'bids_assignments',
+            eventType: 'bid_assignment',
+            subject: `SWAS TASKS – Work Supervision (${decision.replace(/_/g, ' ')}): ${String(asg.taskTitle || assignmentId)}`,
+            title: 'Assignment Supervision Update',
+            greeting: `Hello ${String(workerDoc.fullName || asg.workerName || 'Worker')},`,
+            bodyText: `Your work on "${String(asg.taskTitle || assignmentId)}" was reviewed by ${req.admin!.displayName} and marked '${decision.replace(/_/g, ' ')}'.${note ? ` Supervisor feedback: ${note}` : ''}`,
+            sourceRecord: `assignments/${assignmentId}`,
+            idempotencyKey: `supervise_${assignmentId}_${decision}_${now.slice(0, 16)}`,
+            triggeredByUid: req.admin!.uid,
+            triggeredByEmail: req.admin!.email,
+            idToken: req.admin!.idToken,
+          });
+        }
+      }
+
+      res.json({ assignment: updatedAssignment });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Supervision update failed.' });
+    }
+  }
+);
+
+const releasePaymentSchema = z.object({
+  paymentType: z.enum(['advance', 'balance', 'full']),
+  amountKes: z.number().min(1).max(50000000).optional(),
+  provider: z.enum(['wallet_escrow', 'mpesa', 'bank_transfer']).default('wallet_escrow'),
+  providerRef: z.string().trim().max(128).optional().default(''),
+  note: z.string().trim().max(500).optional().default(''),
+});
+
+v1Router.post(
+  '/admin/assignments/:assignmentId/release-payment',
+  requireAdminAuth,
+  requireJobPermission('job.pay'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const assignmentId = String(req.params.assignmentId || '');
+    if (!validateSafeId(assignmentId)) {
+      res.status(400).json({ error: 'Invalid assignment ID.' });
+      return;
+    }
+    const parsed = releasePaymentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid payment release payload.', details: parsed.error.flatten() });
+      return;
+    }
+
+    const { paymentType, provider, providerRef, note } = parsed.data;
+    const lockKey = `pay_${assignmentId}_${paymentType === 'advance' ? 'advance' : 'final'}`;
+    if (inFlightJobPaymentKeys.has(lockKey)) {
+      res.status(409).json({ error: 'Payment release is already in progress for this assignment.' });
+      return;
+    }
+    inFlightJobPaymentKeys.add(lockKey);
+
+    try {
+      const asg = await firestoreGetDoc('assignments', assignmentId, req.admin!.idToken);
+      if (!asg) {
+        res.status(404).json({ error: 'Assignment not found.' });
+        return;
+      }
+      if (asg.status === 'cancelled') {
+        res.status(409).json({ error: 'Cannot release payments on a cancelled assignment.' });
+        return;
+      }
+
+      const taskId = String(asg.taskId || '');
+      const taskDoc = taskId
+        ? await firestoreGetDoc('tasks', taskId, req.admin!.idToken).catch(() => null)
+        : null;
+
+      const agreedKes = Math.max(0, Number(asg.agreedAmountKes || 0));
+      const advancePaidKes = Math.max(0, Number(asg.advancePaidKes || 0));
+      const finalPaidKes = Math.max(0, Number(asg.finalPaidKes || 0));
+      const arrangement = String(asg.paymentArrangement || taskDoc?.paymentArrangement || 'post_approval');
+      const configuredAdvanceKes = Math.max(
+        0,
+        Number(asg.advanceAmountKes !== undefined ? asg.advanceAmountKes : taskDoc?.advanceAmountKes || 0)
+      );
+
+      let disburseKes = 0;
+      if (paymentType === 'advance') {
+        if (arrangement === 'post_approval') {
+          res.status(400).json({
+            error: "This job uses 'Payment After Work Completion & Approval'. Advance disbursement is disabled under its payment terms.",
+          });
+          return;
+        }
+        if (asg.advanceTxId) {
+          res.status(409).json({ error: 'Advance payment has already been released for this assignment.' });
+          return;
+        }
+        disburseKes = Math.round(parsed.data.amountKes ?? configuredAdvanceKes);
+        if (disburseKes <= 0) {
+          res.status(400).json({ error: 'Configured advance amount must be greater than KES 0.' });
+          return;
+        }
+        if (configuredAdvanceKes > 0 && disburseKes > configuredAdvanceKes) {
+          res.status(400).json({
+            error: `Advance disbursement (KES ${disburseKes.toLocaleString()}) exceeds configured advance terms (KES ${configuredAdvanceKes.toLocaleString()}).`,
+          });
+          return;
+        }
+        if (advancePaidKes + finalPaidKes + disburseKes > agreedKes) {
+          res.status(400).json({
+            error: 'Disbursement exceeds total agreed assignment amount.',
+          });
+          return;
+        }
+      } else {
+        if (asg.finalTxId) {
+          res.status(409).json({ error: 'Final balance payment has already been released for this assignment.' });
+          return;
+        }
+        const approvalRequired =
+          asg.approvalRequired !== undefined
+            ? asg.approvalRequired === true
+            : taskDoc?.approvalRequired !== false;
+        const isApproved =
+          asg.supervisionStatus === 'approved' ||
+          asg.status === 'approved' ||
+          asg.status === 'completed';
+
+        if (approvalRequired && !isApproved) {
+          res.status(409).json({
+            error: 'Work completion approval is required under payment terms before releasing the balance.',
+          });
+          return;
+        }
+        const remainingOwed = Math.max(0, agreedKes - advancePaidKes - finalPaidKes);
+        disburseKes = Math.round(parsed.data.amountKes ?? remainingOwed);
+        if (disburseKes <= 0 || disburseKes > remainingOwed) {
+          res.status(400).json({
+            error: `Final payout (KES ${disburseKes.toLocaleString()}) must be between KES 1 and remaining balance (KES ${remainingOwed.toLocaleString()}).`,
+          });
+          return;
+        }
+      }
+
+      const taskFundedKes = Math.max(
+        0,
+        Number(taskDoc?.fundedAmountKes !== undefined ? taskDoc.fundedAmountKes : asg.fundedAmountKes || 0)
+      );
+      const totalAfterDisburse = advancePaidKes + finalPaidKes + disburseKes;
+      if (taskFundedKes < totalAfterDisburse) {
+        res.status(409).json({
+          error: `Insufficient verified job funding (Funded: KES ${taskFundedKes.toLocaleString()}, Required: KES ${totalAfterDisburse.toLocaleString()}). Fund the job before releasing worker payout.`,
+        });
+        return;
+      }
+
+      // Compute team split if applicable, ensuring integer KES total equals disburseKes
+      const teamMembers = Array.isArray(asg.teamMembers)
+        ? (asg.teamMembers as Array<{ uid: string; name: string; sharePercent?: number }>)
+        : [];
+      const recipients: Array<{ uid: string; name: string; shareKes: number }> = [];
+
+      if (asg.allocationType === 'team' && teamMembers.length > 1) {
+        const totalSharePct = teamMembers.reduce((s, m) => s + Number(m.sharePercent || 0), 0);
+        let allocated = 0;
+        teamMembers.forEach((m, idx) => {
+          const isLast = idx === teamMembers.length - 1;
+          const pct =
+            totalSharePct > 0
+              ? Number(m.sharePercent || 0) / totalSharePct
+              : 1 / teamMembers.length;
+          const share = isLast ? disburseKes - allocated : Math.round(disburseKes * pct);
+          allocated += share;
+          if (share > 0) {
+            recipients.push({ uid: m.uid, name: m.name, shareKes: share });
+          }
+        });
+      } else {
+        recipients.push({
+          uid: String(asg.workerUid),
+          name: String(asg.workerName || 'Assigned Worker'),
+          shareKes: disburseKes,
+        });
+      }
+
+      const now = new Date().toISOString();
+      const createdTransactions: Record<string, unknown>[] = [];
+      const updatedWallets: Record<string, unknown>[] = [];
+      const txType = paymentType === 'advance' ? 'advance_payment' : 'balance_payment';
+      const refValue = providerRef.trim() || `${paymentType === 'advance' ? 'ADV' : 'BAL'}-${Date.now()}`;
+
+      for (const recipient of recipients) {
+        const txId = `tx_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        const existingWallet = await firestoreGetDoc('wallets', recipient.uid, req.admin!.idToken).catch(() => null);
+        const nextAvail = Number(existingWallet?.availableBalanceKes || 0) + recipient.shareKes;
+        const nextEarned = Number(existingWallet?.totalEarnedKes || 0) + recipient.shareKes;
+        const nextEscrow = Math.max(0, Number(existingWallet?.pendingEscrowKes || 0));
+
+        const walletPayload = {
+          walletId: recipient.uid,
+          ownerUid: recipient.uid,
+          ownerName: String(existingWallet?.ownerName || recipient.name),
+          currency: 'KES',
+          availableBalanceKes: nextAvail,
+          pendingEscrowKes: nextEscrow,
+          totalEarnedKes: nextEarned,
+          updatedAt: now,
+        };
+        const savedWallet = await firestoreSetDoc('wallets', recipient.uid, walletPayload, req.admin!.idToken);
+        updatedWallets.push(savedWallet);
+
+        const txRecord = await firestoreSetDoc(
+          'transactions',
+          txId,
+          {
+            transactionId: txId,
+            userId: recipient.uid,
+            type: txType,
+            amountKes: recipient.shareKes,
+            platformFeeKes: 0,
+            currency: 'KES',
+            provider,
+            providerRef: refValue,
+            ...(taskId ? { taskId } : {}),
+            assignmentId,
+            processedByUid: req.admin!.uid,
+            processedByEmail: req.admin!.email,
+            note:
+              note ||
+              `${paymentType === 'advance' ? 'Advance' : 'Final balance'} payout for "${String(asg.taskTitle || assignmentId)}"`,
+            status: 'verified',
+            reconciled: true,
+            createdAt: now,
+          },
+          req.admin!.idToken
+        );
+        createdTransactions.push(txRecord);
+
+        const ntfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          ntfId,
+          {
+            notificationId: ntfId,
+            recipientUid: recipient.uid,
+            type: 'payment_release',
+            title:
+              paymentType === 'advance'
+                ? `Advance Payment Credited: KES ${recipient.shareKes.toLocaleString()}`
+                : `Balance Payment Credited: KES ${recipient.shareKes.toLocaleString()}`,
+            message: `KES ${recipient.shareKes.toLocaleString()} was credited to your wallet for "${String(asg.taskTitle || assignmentId)}" (Ref: ${refValue}).`,
+            read: false,
+            createdAt: now,
+          },
+          req.admin!.idToken
+        ).catch(() => undefined);
+
+        const workerDoc = await firestoreGetDoc('users', recipient.uid, req.admin!.idToken).catch(() => null);
+        if (workerDoc && typeof workerDoc.email === 'string') {
+          void triggerAutomaticWorkflowEmail({
+            toEmail: workerDoc.email,
+            recipientName: recipient.name,
+            recipientUid: recipient.uid,
+            recipientType: 'worker',
+            department: 'finance_control',
+            eventType: 'payment_released',
+            subject: `SWAS TASKS – ${paymentType === 'advance' ? 'Advance' : 'Final'} Payment Released: KES ${recipient.shareKes.toLocaleString()}`,
+            title: paymentType === 'advance' ? 'Advance Payment Released' : 'Final Balance Payment Released',
+            greeting: `Hello ${recipient.name},`,
+            bodyText: `A ${paymentType === 'advance' ? 'job advance' : 'final balance'} payment of KES ${recipient.shareKes.toLocaleString()} for "${String(asg.taskTitle || assignmentId)}" has been credited to your wallet (Reference: ${refValue}). New available wallet balance: KES ${nextAvail.toLocaleString()}.`,
+            sourceRecord: `transactions/${txId}`,
+            idempotencyKey: `job_pay_${assignmentId}_${paymentType}_${recipient.uid}`,
+            triggeredByUid: req.admin!.uid,
+            triggeredByEmail: req.admin!.email,
+            idToken: req.admin!.idToken,
+          });
+        }
+      }
+
+      const primaryTxId = String(createdTransactions[0]?.transactionId || refValue);
+      const isNowSettled = totalAfterDisburse >= agreedKes || paymentType !== 'advance';
+      const assignmentPatch: Record<string, unknown> = {
+        fundedAmountKes: taskFundedKes,
+        updatedAt: now,
+      };
+
+      if (paymentType === 'advance') {
+        assignmentPatch.advancePaidKes = advancePaidKes + disburseKes;
+        assignmentPatch.advancePaidAt = now;
+        assignmentPatch.advancePaidByUid = req.admin!.uid;
+        assignmentPatch.advanceTxId = primaryTxId;
+        assignmentPatch.fundingStatus = isNowSettled ? 'settled' : 'advance_paid';
+        if (arrangement === 'advance_before_work' && disburseKes >= agreedKes && asg.supervisionStatus === 'approved') {
+          assignmentPatch.status = 'completed';
+        }
+      } else {
+        assignmentPatch.finalPaidKes = finalPaidKes + disburseKes;
+        assignmentPatch.finalPaidAt = now;
+        assignmentPatch.finalPaidByUid = req.admin!.uid;
+        assignmentPatch.finalTxId = primaryTxId;
+        assignmentPatch.fundingStatus = 'settled';
+        assignmentPatch.status = 'completed';
+      }
+
+      const updatedAssignment = await firestorePatchFields('assignments', assignmentId, assignmentPatch, req.admin!.idToken);
+
+      if (taskDoc && assignmentPatch.fundingStatus === 'settled') {
+        await firestorePatchFields(
+          'tasks',
+          taskId,
+          {
+            fundingStatus: 'settled',
+            ...(assignmentPatch.status === 'completed' ? { status: 'completed' } : {}),
+            updatedAt: now,
+          },
+          req.admin!.idToken
+        ).catch(() => undefined);
+      }
+
+      if (taskId) {
+        const fundings = await firestoreQueryByField(
+          'job_funding_records',
+          'taskId',
+          'EQUAL',
+          taskId,
+          req.admin!.idToken,
+          30
+        ).catch(() => []);
+        for (const f of fundings) {
+          const fId = String(f.fundingId || f.id || '');
+          if (fId) {
+            await firestorePatchFields(
+              'job_funding_records',
+              fId,
+              {
+                status: assignmentPatch.fundingStatus === 'settled' ? 'settled' : 'allocated',
+                assignmentId,
+                updatedAt: now,
+              },
+              req.admin!.idToken
+            ).catch(() => undefined);
+          }
+        }
+      }
+
+      await appendAuditLog(
+        req,
+        'financial',
+        paymentType === 'advance' ? 'JOB_ADVANCE_PAID' : 'JOB_BALANCE_PAID',
+        `assignments/${assignmentId}`,
+        'success',
+        {
+          taskId,
+          paymentType,
+          disbursedKes: disburseKes,
+          recipientsCount: recipients.length,
+          transactionIds: createdTransactions.map((t) => t.transactionId),
+          provider,
+          providerRef: refValue,
+        }
+      );
+
+      res.json({
+        assignment: updatedAssignment,
+        transactions: createdTransactions,
+        wallets: updatedWallets,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to release job payment.' });
+    } finally {
+      inFlightJobPaymentKeys.delete(lockKey);
+    }
+  }
+);
+
+v1Router.get(
+  '/admin/jobs/workload',
+  requireAdminAuth,
+  requireJobPermission('job.allocate', 'job.supervise', 'job.approve', 'job.create', 'job.fund', 'job.pay'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const [users, assignments, wallets] = await Promise.all([
+        firestoreListCollection('users', req.admin!.idToken),
+        firestoreListCollection('assignments', req.admin!.idToken),
+        firestoreListCollection('wallets', req.admin!.idToken),
+      ]);
+
+      const workers = users.filter((u) => u.accountType === 'worker' || u.accountType === 'hybrid');
+      const walletMap = new Map<string, Record<string, unknown>>();
+      for (const w of wallets) {
+        walletMap.set(String(w.ownerUid || w.walletId || ''), w);
+      }
+
+      const workload = workers.map((w) => {
+        const uid = String(w.uid || '');
+        const workerAsgs = assignments.filter(
+          (a) =>
+            String(a.workerUid) === uid ||
+            (Array.isArray(a.teamMemberUids) && a.teamMemberUids.includes(uid))
+        );
+        const activeAsgs = workerAsgs.filter((a) =>
+          ['active', 'submitted', 'revision_requested'].includes(String(a.status || ''))
+        );
+        const pendingCorrections = workerAsgs.filter(
+          (a) => a.status === 'revision_requested' || a.supervisionStatus === 'corrections_requested'
+        );
+        const completedAsgs = workerAsgs.filter(
+          (a) => a.status === 'completed' || a.status === 'approved'
+        );
+        const activeValueKes = activeAsgs.reduce((s, a) => s + Number(a.agreedAmountKes || 0), 0);
+        const advancePaidTotal = activeAsgs.reduce((s, a) => s + Number(a.advancePaidKes || 0), 0);
+        const wallet = walletMap.get(uid);
+
+        return {
+          uid,
+          fullName: String(w.fullName || w.email || uid),
+          email: String(w.email || ''),
+          status: String(w.status || 'active'),
+          verificationStatus: String(w.verificationStatus || 'unverified'),
+          skills: Array.isArray(w.skills) ? w.skills : [],
+          activeCount: activeAsgs.length,
+          pendingCorrectionsCount: pendingCorrections.length,
+          completedCount: completedAsgs.length,
+          activeValueKes,
+          advancePaidTotal,
+          walletAvailableKes: Number(wallet?.availableBalanceKes || 0),
+          workloadBand:
+            activeAsgs.length === 0 ? 'available' : activeAsgs.length <= 2 ? 'balanced' : 'high',
+        };
+      });
+
+      res.json({ workload });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load worker workload.' });
+    }
+  }
+);
+
 v1Router.get(
   '/admin/bids',
   requireAdminAuth,
@@ -3186,6 +4768,7 @@ const announcementSchema = z.object({
 v1Router.post(
   '/admin/announcements',
   requireAdminAuth,
+  requireSuperAdmin,
   async (req: AuthenticatedRequest, res: Response) => {
     const parsed = announcementSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -3476,7 +5059,7 @@ v1Router.get(
         hasDept('client_management') || hasDept('task_monitoring') || hasDept('bids_assignments') || hasDept('finance_control')
           ? firestoreListCollection('clients', token).catch(() => [])
           : Promise.resolve([]),
-        isSuper || (hasDept('user_management') && admin.actions.includes('manage'))
+        isSuper || (hasDept('user_management') && admin.actions.includes('manage')) || hasDept('finance_control')
           ? firestoreListCollection('admin_users', token).catch(() => [])
           : Promise.resolve([]),
         hasDept('task_monitoring') ? firestoreListCollection('tasks', token).catch(() => []) : Promise.resolve([]),
@@ -3497,7 +5080,9 @@ v1Router.get(
           email,
           phone: typeof u.phone === 'string' ? u.phone : '',
           recipientType,
+          role: accountType,
           department: 'user_management',
+          isFinanceLinked: false,
           status: String(u.status || 'active'),
           accountStatus: String(u.status || 'active'),
           registrationDate: String(u.createdAt || ''),
@@ -3517,7 +5102,9 @@ v1Router.get(
           email,
           companyName: typeof c.companyName === 'string' ? c.companyName : '',
           recipientType: 'client',
+          role: 'client',
           department: 'client_management',
+          isFinanceLinked: false,
           status: String(c.status || 'active'),
           accountStatus: String(c.status || 'active'),
           registrationDate: String(c.createdAt || ''),
@@ -3529,6 +5116,9 @@ v1Router.get(
       for (const a of admins) {
         const email = String(a.email || '').trim().toLowerCase();
         if (!email) continue;
+        const depts = Array.isArray(a.departments) ? a.departments.map(String) : [];
+        const primaryDept = String(a.primaryDepartment || depts[0] || 'platform_settings');
+        const isFinanceStaff = primaryDept === 'finance_control' || depts.includes('finance_control');
         map.set(`admin_${email}`, {
           id: `admin_${String(a.uid || a.id || email)}`,
           uid: String(a.uid || a.id || ''),
@@ -3536,11 +5126,13 @@ v1Router.get(
           email,
           phone: typeof a.phone === 'string' ? a.phone : '',
           recipientType: 'admin',
-          department: String(a.primaryDepartment || 'platform_settings'),
+          role: String(a.role || 'STAFF'),
+          department: primaryDept,
+          isFinanceLinked: isFinanceStaff,
           status: String(a.status || 'active'),
           accountStatus: String(a.status || 'active'),
           registrationDate: String(a.createdAt || ''),
-          contextLabel: String(a.role || 'Staff'),
+          contextLabel: `${String(a.role || 'Staff')}${isFinanceStaff ? ' · Finance Control' : ''}`,
           sourceRecord: `admin_users/${String(a.uid || a.id || '')}`,
         });
       }
@@ -3549,6 +5141,7 @@ v1Router.get(
         const uid = String(w.workerUid || '');
         const existingUser = Array.from(map.values()).find((r) => r.uid === uid);
         if (existingUser) {
+          existingUser.isFinanceLinked = true;
           existingUser.contextLabel = `${String(existingUser.contextLabel)} · Withdrawal KES ${Number(w.amountKes || 0).toLocaleString()}`;
         }
       }
@@ -3782,6 +5375,7 @@ const adminDispatchEmailSchema = z.object({
     .optional(),
   attachments: z.array(emailAttachmentSchema).max(5).optional(),
   includeSignature: z.boolean().optional(),
+  contentMode: z.enum(['html', 'plain']).optional().default('html'),
   templateId: z.string().max(128).optional(),
   sourceRecord: z.string().max(200).optional(),
   personalizationVars: z.record(z.string(), z.string()).optional(),
@@ -3881,6 +5475,7 @@ v1Router.post(
         ctaUrl: parsed.data.ctaUrl?.trim(),
         attachments: parsed.data.attachments as EmailAttachmentInput[] | undefined,
         includeSignature: parsed.data.includeSignature,
+        contentMode: parsed.data.contentMode,
         scope: parsed.data.scope,
         department: dept,
         kind: targets.length > 1 ? 'bulk' : 'manual',
@@ -4265,7 +5860,7 @@ v1Router.post(
 v1Router.post(
   '/admin/email/process-scheduled',
   requireAdminAuth,
-  requireEmailPermission('email.view', 'email.schedule'),
+  requireEmailPermission('email.schedule', 'email.send', 'email.retry_failed'),
   async (req: AuthenticatedRequest, res: Response) => {
     const admin = req.admin!;
     rememberAdminSessionToken(admin);
@@ -4805,6 +6400,10 @@ const platformSettingsUpdateSchema = z
     minWithdrawalKes: z.number().min(0).max(10000000).optional(),
     allowWorkerRegistration: z.boolean().optional(),
     allowClientRegistration: z.boolean().optional(),
+    registrationOpen: z.boolean().optional(),
+    registrationStatusChangedAt: z.string().max(64).optional(),
+    registrationStatusChangedByUid: z.string().max(128).optional(),
+    registrationClosedMessage: z.string().max(500).optional(),
     requireTaskModeration: z.boolean().optional(),
     termsText: z.string().max(20000).optional(),
     privacyText: z.string().max(20000).optional(),
@@ -4852,9 +6451,18 @@ v1Router.patch(
     const now = new Date().toISOString();
     try {
       const existing = await firestoreGetDoc('platform_settings', sectionId, req.admin!.idToken);
+      const portalChanged =
+        typeof parsed.data.registrationOpen === 'boolean' &&
+        parsed.data.registrationOpen !== (existing?.registrationOpen !== false);
       const nextPayload: Record<string, unknown> = {
         ...(existing || {}),
         ...parsed.data,
+        ...(portalChanged
+          ? {
+              registrationStatusChangedAt: now,
+              registrationStatusChangedByUid: req.admin!.uid,
+            }
+          : {}),
         sectionId,
         updatedBy: req.admin!.uid,
         updatedAt: now,
@@ -4869,14 +6477,124 @@ v1Router.patch(
       await appendAuditLog(
         req,
         'admin',
-        'UPDATE_PLATFORM_SETTINGS',
+        portalChanged ? 'UPDATE_REGISTRATION_PORTAL_STATUS' : 'UPDATE_PLATFORM_SETTINGS',
         `platform_settings/${sectionId}`,
-        'success'
+        'success',
+        portalChanged
+          ? {
+              registrationOpen: parsed.data.registrationOpen,
+              previousOpen: existing?.registrationOpen !== false,
+            }
+          : undefined
       );
       res.json({ section: saved });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to update platform settings',
+      });
+    }
+  }
+);
+
+const registrationPortalUpdateSchema = z
+  .object({
+    registrationOpen: z.boolean().optional(),
+    allowWorkerRegistration: z.boolean().optional(),
+    allowClientRegistration: z.boolean().optional(),
+    registrationClosedMessage: z.string().max(500).optional(),
+  })
+  .strict();
+
+v1Router.patch(
+  '/admin/registration-settings',
+  requireAdminAuth,
+  requirePermission('platform_settings', 'edit'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = registrationPortalUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Invalid registration settings payload.',
+        details: parsed.error.flatten(),
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    try {
+      const existing = await firestoreGetDoc('platform_settings', 'public', req.admin!.idToken).catch(() => null);
+      const previousOpen = existing?.registrationOpen !== false;
+      const nextOpen =
+        typeof parsed.data.registrationOpen === 'boolean'
+          ? parsed.data.registrationOpen
+          : previousOpen;
+      const nextAllowWorker =
+        typeof parsed.data.allowWorkerRegistration === 'boolean'
+          ? parsed.data.allowWorkerRegistration
+          : existing?.allowWorkerRegistration !== false;
+      const nextAllowClient =
+        typeof parsed.data.allowClientRegistration === 'boolean'
+          ? parsed.data.allowClientRegistration
+          : existing?.allowClientRegistration !== false;
+      const nextClosedMsg =
+        typeof parsed.data.registrationClosedMessage === 'string'
+          ? parsed.data.registrationClosedMessage.trim()
+          : typeof existing?.registrationClosedMessage === 'string'
+          ? existing.registrationClosedMessage
+          : '';
+
+      const nextPayload: Record<string, unknown> = {
+        ...(existing || {}),
+        sectionId: 'public',
+        platformName: typeof existing?.platformName === 'string' ? existing.platformName : 'SWAS TASKS',
+        registrationOpen: nextOpen,
+        allowWorkerRegistration: nextAllowWorker,
+        allowClientRegistration: nextAllowClient,
+        registrationClosedMessage: nextClosedMsg,
+        registrationStatusChangedAt: now,
+        registrationStatusChangedByUid: req.admin!.uid,
+        updatedBy: req.admin!.uid,
+        updatedAt: now,
+      };
+      delete nextPayload.id;
+
+      const saved = await firestoreSetDoc(
+        'platform_settings',
+        'public',
+        nextPayload,
+        req.admin!.idToken
+      );
+
+      await appendAuditLog(
+        req,
+        'admin',
+        'UPDATE_REGISTRATION_PORTAL_STATUS',
+        'platform_settings/public',
+        'success',
+        {
+          previousOpen,
+          registrationOpen: nextOpen,
+          allowWorkerRegistration: nextAllowWorker,
+          allowClientRegistration: nextAllowClient,
+        }
+      );
+
+      res.json({
+        section: saved,
+        registrationPortal: {
+          open: nextOpen && existing?.maintenanceMode !== true,
+          registrationOpen: nextOpen,
+          allowWorkerRegistration: nextAllowWorker,
+          allowClientRegistration: nextAllowClient,
+          maintenanceMode: existing?.maintenanceMode === true,
+          registrationStatusChangedAt: now,
+          registrationStatusChangedByUid: req.admin!.uid,
+          closedMessage: nextClosedMsg,
+          checkedAt: now,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to update registration portal settings',
       });
     }
   }
@@ -5267,6 +6985,19 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
     if (publicSettings?.maintenanceMode === true) {
       res.status(503).json({
         error: 'SWAS TASKS is currently undergoing scheduled maintenance. Registration is temporarily paused.',
+        code: 'MAINTENANCE_MODE',
+      });
+      return;
+    }
+    if (publicSettings?.registrationOpen === false) {
+      const customMsg =
+        typeof publicSettings.registrationClosedMessage === 'string' &&
+        publicSettings.registrationClosedMessage.trim()
+          ? publicSettings.registrationClosedMessage.trim()
+          : 'Public account registration is currently closed by SWAS TASKS administration. Existing members and staff can still sign in.';
+      res.status(403).json({
+        error: customMsg,
+        code: 'REGISTRATION_CLOSED',
       });
       return;
     }
@@ -5722,6 +7453,14 @@ v1Router.post('/marketplace/tasks', async (req, res: Response) => {
         budgetKes: Math.round(parsed.data.budgetKes),
         status,
         ...(parsed.data.deadline ? { deadline: parsed.data.deadline } : {}),
+        jobSource: 'client',
+        fundingStatus: 'unfunded',
+        fundedAmountKes: 0,
+        paymentArrangement: 'post_approval',
+        advanceAmountKes: 0,
+        remainingBalanceKes: Math.round(parsed.data.budgetKes),
+        approvalRequired: true,
+        allocationMode: 'open_bidding',
         createdAt: now,
         updatedAt: now,
       },
@@ -5937,6 +7676,18 @@ v1Router.post('/marketplace/bids/:bidId/respond', async (req, res: Response) => 
     if (action === 'accept') {
       const taskId = String(bidDoc.taskId);
       const taskDoc = await firestoreGetDoc('tasks', taskId, user.idToken);
+      const agreedKes = Number(bidDoc.amountKes || 0);
+      const taskArrangement = (
+        PAYMENT_ARRANGEMENTS.includes(String(taskDoc?.paymentArrangement) as (typeof PAYMENT_ARRANGEMENTS)[number])
+          ? String(taskDoc?.paymentArrangement)
+          : 'post_approval'
+      ) as (typeof PAYMENT_ARRANGEMENTS)[number];
+      const { advanceAmountKes, remainingBalanceKes } = computePaymentTerms(
+        agreedKes,
+        taskArrangement,
+        taskDoc?.advanceAmountKes !== undefined ? Number(taskDoc.advanceAmountKes) : undefined
+      );
+      const fundedAmountKes = Math.max(0, Number(taskDoc?.fundedAmountKes || 0));
       const assignmentId = `asg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
       createdAssignment = await firestoreSetDoc(
         'assignments',
@@ -5949,8 +7700,27 @@ v1Router.post('/marketplace/bids/:bidId/respond', async (req, res: Response) => 
           workerUid: String(bidDoc.workerUid),
           workerName: String(bidDoc.workerName || 'Assigned Worker'),
           clientId: user.uid,
-          agreedAmountKes: Number(bidDoc.amountKes || 0),
+          ...(taskDoc?.clientName ? { clientName: String(taskDoc.clientName) } : {}),
+          agreedAmountKes: agreedKes,
           status: 'active',
+          allocationType: 'client_bid',
+          paymentArrangement: taskArrangement,
+          advanceAmountKes,
+          remainingBalanceKes,
+          advancePaidKes: 0,
+          finalPaidKes: 0,
+          ...(typeof taskDoc?.paymentConditions === 'string' && taskDoc.paymentConditions
+            ? { paymentConditions: taskDoc.paymentConditions }
+            : {}),
+          approvalRequired: taskDoc?.approvalRequired !== false,
+          fundedAmountKes,
+          fundingStatus:
+            fundedAmountKes >= agreedKes
+              ? 'fully_funded'
+              : advanceAmountKes > 0 && fundedAmountKes >= advanceAmountKes
+              ? 'advance_funded'
+              : 'unfunded',
+          supervisionStatus: 'pending_start',
           ...(typeof taskDoc?.deadline === 'string' && taskDoc.deadline
             ? { deadline: taskDoc.deadline }
             : {}),
@@ -6059,7 +7829,9 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
       res.status(404).json({ error: 'Assignment not found.' });
       return;
     }
-    if (asg.workerUid !== user.uid) {
+    const isTeamMember =
+      Array.isArray(asg.teamMemberUids) && asg.teamMemberUids.includes(user.uid);
+    if (asg.workerUid !== user.uid && !isTeamMember) {
       res.status(403).json({ error: 'You are not assigned to this task.' });
       return;
     }
@@ -6098,6 +7870,7 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
       parsed.data.assignmentId,
       {
         status: 'submitted',
+        supervisionStatus: 'submitted',
         ...(parsed.data.deliverableUrl ? { submissionUrl: parsed.data.deliverableUrl } : {}),
         updatedAt: now,
       },
@@ -6105,12 +7878,15 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
     );
 
     const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    const targetIsPlatform = !asg.clientId || asg.clientId === 'platform_admin';
     await firestoreSetDoc(
       'notifications',
       notifId,
       {
         notificationId: notifId,
-        recipientUid: String(asg.clientId),
+        ...(targetIsPlatform
+          ? { department: 'bids_assignments' }
+          : { recipientUid: String(asg.clientId) }),
         type: 'assignment_update',
         title: 'Work Deliverable Submitted',
         message: `${user.fullName} submitted deliverables for "${String(asg.taskTitle || 'Assignment')}".`,
@@ -6198,18 +7974,31 @@ v1Router.post('/marketplace/submissions/:submissionId/review', async (req, res: 
     const assignmentId = String(subDoc.assignmentId);
     const nextAssignmentStatus =
       parsed.data.status === 'approved'
-        ? 'completed'
+        ? 'approved'
         : parsed.data.status === 'revision_requested'
         ? 'revision_requested'
         : 'disputed';
+    const nextSupervisionStatus =
+      parsed.data.status === 'approved'
+        ? 'approved'
+        : parsed.data.status === 'revision_requested'
+        ? 'corrections_requested'
+        : 'rejected';
 
     await firestorePatchFields(
       'assignments',
       assignmentId,
       {
         status: nextAssignmentStatus,
+        supervisionStatus: nextSupervisionStatus,
+        ...(parsed.data.reviewerNote ? { correctionNotes: parsed.data.reviewerNote } : {}),
         ...(parsed.data.status === 'rejected' && parsed.data.reviewerNote
           ? { disputeReason: parsed.data.reviewerNote }
+          : {}),
+        reviewedByUid: user.uid,
+        reviewedAt: now,
+        ...(parsed.data.status === 'approved'
+          ? { approvedByUid: user.uid, approvedAt: now }
           : {}),
         updatedAt: now,
       },
@@ -6401,7 +8190,9 @@ v1Router.post('/marketplace/messages', async (req, res: Response) => {
       return;
     }
     const isClient = asg.clientId === user.uid;
-    const isWorker = asg.workerUid === user.uid;
+    const isWorker =
+      asg.workerUid === user.uid ||
+      (Array.isArray(asg.teamMemberUids) && asg.teamMemberUids.includes(user.uid));
     if (!isClient && !isWorker) {
       res.status(403).json({ error: 'You are not a participant in this assignment.' });
       return;
@@ -6521,7 +8312,9 @@ v1Router.post('/marketplace/disputes', async (req, res: Response) => {
       return;
     }
     const isClient = asg.clientId === user.uid;
-    const isWorker = asg.workerUid === user.uid;
+    const isWorker =
+      asg.workerUid === user.uid ||
+      (Array.isArray(asg.teamMemberUids) && asg.teamMemberUids.includes(user.uid));
     if (!isClient && !isWorker) {
       res.status(403).json({ error: 'You are not a participant in this assignment.' });
       return;

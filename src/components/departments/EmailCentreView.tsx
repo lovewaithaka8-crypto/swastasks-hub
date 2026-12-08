@@ -184,7 +184,9 @@ export function EmailCentreView({
   const [bccInput, setBccInput] = useState('');
   const [composerDept, setComposerDept] = useState<string>(effectiveDepartment);
   const [subject, setSubject] = useState('');
+  const [contentMode, setContentMode] = useState<'html' | 'plain'>('html');
   const [bodyHtml, setBodyHtml] = useState('<p></p>');
+  const [plainBody, setPlainBody] = useState('');
   const [ctaLabel, setCtaLabel] = useState('');
   const [ctaUrl, setCtaUrl] = useState('');
   const [includeSignature, setIncludeSignature] = useState(true);
@@ -199,7 +201,7 @@ export function EmailCentreView({
 
   // Recipients directory state
   const [recSearch, setRecSearch] = useState('');
-  const [recTypeFilter, setRecTypeFilter] = useState<'all' | 'worker' | 'client' | 'user' | 'admin'>('all');
+  const [recTypeFilter, setRecTypeFilter] = useState<'all' | 'worker' | 'client' | 'user' | 'admin' | 'finance'>('all');
   const [recStatusFilter, setRecStatusFilter] = useState('all');
   const [recipientPickerSearch, setRecipientPickerSearch] = useState('');
 
@@ -277,7 +279,7 @@ export function EmailCentreView({
 
   useEffect(() => {
     void loadStatusAndRecipients();
-  }, [loadStatusAndRecipients]);
+  }, [loadStatusAndRecipients, gmailConn.connected]);
 
   useEffect(() => {
     if (subId === 'dashboard' || subId === 'reports') {
@@ -292,9 +294,30 @@ export function EmailCentreView({
   const syncEditorFromHtml = (html: string) => {
     const clean = sanitizeClientHtml(html);
     setBodyHtml(clean);
+    setPlainBody(htmlToPlainText(clean));
     if (editorRef.current) {
       editorRef.current.innerHTML = clean;
     }
+  };
+
+  const handleToggleContentMode = (nextMode: 'html' | 'plain') => {
+    if (nextMode === contentMode) return;
+    if (nextMode === 'plain') {
+      const currentHtml = editorRef.current?.innerHTML || bodyHtml;
+      setBodyHtml(sanitizeClientHtml(currentHtml));
+      setPlainBody(htmlToPlainText(currentHtml));
+    } else {
+      const escaped = plainBody
+        .split('\n')
+        .map((line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'))
+        .join('<br />');
+      const nextHtml = `<p>${escaped || ''}</p>`;
+      setBodyHtml(nextHtml);
+      if (editorRef.current) {
+        editorRef.current.innerHTML = nextHtml;
+      }
+    }
+    setContentMode(nextMode);
   };
 
   const applyRichCommand = (command: string, value?: string) => {
@@ -305,6 +328,10 @@ export function EmailCentreView({
   };
 
   const insertTokenIntoComposer = (token: string) => {
+    if (contentMode === 'plain') {
+      setPlainBody((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${token}`);
+      return;
+    }
     if (!editorRef.current) {
       setBodyHtml((prev) => `${prev} ${token}`);
       return;
@@ -374,12 +401,20 @@ export function EmailCentreView({
   const filteredRecipientsDirectory = useMemo(() => {
     const q = recSearch.trim().toLowerCase();
     return recipients.filter((r) => {
-      if (recTypeFilter !== 'all' && r.recipientType !== recTypeFilter) return false;
+      if (recTypeFilter === 'finance') {
+        if (!r.isFinanceLinked && r.department !== 'finance_control') return false;
+      } else if (recTypeFilter !== 'all' && r.recipientType !== recTypeFilter) {
+        return false;
+      }
       if (recStatusFilter !== 'all' && r.status !== recStatusFilter) return false;
       if (!q) return true;
       return (
         r.name.toLowerCase().includes(q) ||
         r.email.toLowerCase().includes(q) ||
+        r.uid.toLowerCase().includes(q) ||
+        r.recipientType.toLowerCase().includes(q) ||
+        (r.role || '').toLowerCase().includes(q) ||
+        (r.department || '').toLowerCase().includes(q) ||
         (r.companyName || '').toLowerCase().includes(q) ||
         (r.contextLabel || '').toLowerCase().includes(q)
       );
@@ -395,9 +430,12 @@ export function EmailCentreView({
           (!q ||
             r.name.toLowerCase().includes(q) ||
             r.email.toLowerCase().includes(q) ||
-            r.recipientType.toLowerCase().includes(q))
+            r.uid.toLowerCase().includes(q) ||
+            r.recipientType.toLowerCase().includes(q) ||
+            (r.department || '').toLowerCase().includes(q) ||
+            (r.contextLabel || '').toLowerCase().includes(q))
       )
-      .slice(0, 30);
+      .slice(0, 40);
   }, [recipients, selectedRecipients, recipientPickerSearch]);
 
   const sentHistoryLogs = useMemo(() => {
@@ -528,7 +566,11 @@ export function EmailCentreView({
     setComposerBusy(true);
     setFeedback(null);
     try {
-      const cleanHtml = sanitizeClientHtml(editorRef.current?.innerHTML || bodyHtml);
+      const cleanHtml =
+        contentMode === 'plain'
+          ? ''
+          : sanitizeClientHtml(editorRef.current?.innerHTML || bodyHtml);
+      const textVal = contentMode === 'plain' ? plainBody.trim() : htmlToPlainText(cleanHtml);
       const res = await saveEmailDraft({
         draftId: activeDraftId,
         department: composerDept,
@@ -536,8 +578,8 @@ export function EmailCentreView({
         ccEmails: parseEmailCsv(ccInput),
         bccEmails: parseEmailCsv(bccInput),
         subject: subject.trim() || '(Untitled Draft)',
-        htmlBody: cleanHtml,
-        textBody: htmlToPlainText(cleanHtml),
+        htmlBody: cleanHtml || `<p>${textVal}</p>`,
+        textBody: textVal,
         ctaLabel: ctaLabel.trim() || undefined,
         ctaUrl: ctaUrl.trim() || undefined,
         templateId: selectedTemplateId || undefined,
@@ -557,8 +599,11 @@ export function EmailCentreView({
   };
 
   const handleDispatchFromComposer = async () => {
-    const cleanHtml = sanitizeClientHtml(editorRef.current?.innerHTML || bodyHtml);
-    const plainText = htmlToPlainText(cleanHtml);
+    const cleanHtml =
+      contentMode === 'plain'
+        ? ''
+        : sanitizeClientHtml(editorRef.current?.innerHTML || bodyHtml);
+    const plainText = contentMode === 'plain' ? plainBody.trim() : htmlToPlainText(cleanHtml);
     if (combinedComposerRecipients.length === 0 || !subject.trim() || !plainText) {
       setFeedback({ type: 'err', text: 'Select at least one recipient, a subject, and message body.' });
       setSendConfirmOpen(false);
@@ -578,7 +623,7 @@ export function EmailCentreView({
           ccEmails,
           bccEmails,
           subject: subject.trim(),
-          bodyHtml: cleanHtml,
+          bodyHtml: contentMode === 'plain' ? undefined : cleanHtml,
           bodyText: plainText,
           ctaLabel: ctaLabel.trim() || undefined,
           ctaUrl: ctaUrl.trim() || undefined,
@@ -600,8 +645,9 @@ export function EmailCentreView({
           department: composerDept,
           eventType: 'control_centre_manual',
           subject: subject.trim(),
-          bodyHtml: cleanHtml,
+          bodyHtml: contentMode === 'plain' ? undefined : cleanHtml,
           bodyText: plainText,
+          contentMode,
           ctaLabel: ctaLabel.trim() || undefined,
           ctaUrl: ctaUrl.trim() || undefined,
           attachments,
@@ -975,6 +1021,23 @@ export function EmailCentreView({
         ))}
       </div>
 
+      {gmailConn.connected && gmailConn.expiresSoon ? (
+        <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 typo-meta">
+          <span className="text-[#8A5D00]">
+            Gmail OAuth token for <span className="font-mono font-semibold">{OFFICIAL_PLATFORM_EMAIL}</span> expires in ~{gmailConn.remainingMinutes} min.
+          </span>
+          {canManageSettings ? (
+            <button
+              type="button"
+              onClick={() => onSelectSub('settings')}
+              className="px-3 py-1.5 typo-small font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md shrink-0"
+            >
+              Refresh Gmail Session in Settings
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {messagingStatus && !effectiveEmailConfigured ? (
         <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -1265,74 +1328,112 @@ export function EmailCentreView({
               />
             </div>
 
-            {/* Rich Text Toolbar & Sanitized Editor */}
+            {/* Rich Text / Plain-Text Mode & Sanitized Editor */}
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
-                <label className="typo-label text-[#172B46]">Email Content</label>
-                <div className="flex flex-wrap items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => applyRichCommand('bold')}
-                    className="p-1.5 rounded border border-slate-200 hover:bg-[#F3F6FA]"
-                    title="Bold"
-                  >
-                    <Bold className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyRichCommand('italic')}
-                    className="p-1.5 rounded border border-slate-200 hover:bg-[#F3F6FA]"
-                    title="Italic"
-                  >
-                    <Italic className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyRichCommand('underline')}
-                    className="p-1.5 rounded border border-slate-200 hover:bg-[#F3F6FA]"
-                    title="Underline"
-                  >
-                    <Underline className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyRichCommand('insertUnorderedList')}
-                    className="p-1.5 rounded border border-slate-200 hover:bg-[#F3F6FA]"
-                    title="Bullet List"
-                  >
-                    <List className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyRichCommand('formatBlock', 'h3')}
-                    className="px-2 py-1 text-xs font-semibold rounded border border-slate-200 hover:bg-[#F3F6FA]"
-                    title="Heading"
-                  >
-                    H3
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const url = window.prompt('Enter https:// link URL:');
-                      if (url && /^https?:\/\//i.test(url.trim())) {
-                        applyRichCommand('createLink', url.trim());
-                      }
-                    }}
-                    className="p-1.5 rounded border border-slate-200 hover:bg-[#F3F6FA]"
-                    title="Insert Link"
-                  >
-                    <Link2 className="w-3.5 h-3.5" />
-                  </button>
+                <div className="flex items-center gap-2">
+                  <label className="typo-label text-[#172B46]">Email Content</label>
+                  <div className="inline-flex rounded-md border border-slate-200 bg-[#F3F6FA] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleContentMode('html')}
+                      className={`px-2 py-0.5 typo-small rounded font-medium ${
+                        contentMode === 'html'
+                          ? 'bg-white text-[#1265C8] shadow-xs'
+                          : 'text-[#75869D] hover:text-[#172B46]'
+                      }`}
+                    >
+                      Rich HTML
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleContentMode('plain')}
+                      className={`px-2 py-0.5 typo-small rounded font-medium ${
+                        contentMode === 'plain'
+                          ? 'bg-white text-[#1265C8] shadow-xs'
+                          : 'text-[#75869D] hover:text-[#172B46]'
+                      }`}
+                    >
+                      Plain Text
+                    </button>
+                  </div>
                 </div>
+                {contentMode === 'html' ? (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => applyRichCommand('bold')}
+                      className="p-1.5 rounded border border-slate-200 hover:bg-[#F3F6FA]"
+                      title="Bold"
+                    >
+                      <Bold className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyRichCommand('italic')}
+                      className="p-1.5 rounded border border-slate-200 hover:bg-[#F3F6FA]"
+                      title="Italic"
+                    >
+                      <Italic className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyRichCommand('underline')}
+                      className="p-1.5 rounded border border-slate-200 hover:bg-[#F3F6FA]"
+                      title="Underline"
+                    >
+                      <Underline className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyRichCommand('insertUnorderedList')}
+                      className="p-1.5 rounded border border-slate-200 hover:bg-[#F3F6FA]"
+                      title="Bullet List"
+                    >
+                      <List className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyRichCommand('formatBlock', 'h3')}
+                      className="px-2 py-1 text-xs font-semibold rounded border border-slate-200 hover:bg-[#F3F6FA]"
+                      title="Heading"
+                    >
+                      H3
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = window.prompt('Enter https:// link URL:');
+                        if (url && /^https?:\/\//i.test(url.trim())) {
+                          applyRichCommand('createLink', url.trim());
+                        }
+                      }}
+                      className="p-1.5 rounded border border-slate-200 hover:bg-[#F3F6FA]"
+                      title="Insert Link"
+                    >
+                      <Link2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : null}
               </div>
 
-              <div
-                ref={editorRef}
-                contentEditable
-                suppressContentEditableWarning
-                onInput={(e) => setBodyHtml(sanitizeClientHtml(e.currentTarget.innerHTML))}
-                className="min-h-[180px] max-h-[340px] overflow-y-auto p-3 border border-slate-300 rounded-md typo-body text-[#172B46] bg-white focus:outline-none focus:border-[#1265C8]"
-              />
+              {contentMode === 'plain' ? (
+                <textarea
+                  rows={8}
+                  value={plainBody}
+                  onChange={(e) => setPlainBody(e.target.value)}
+                  placeholder="Write plain-text email content..."
+                  className="w-full p-3 border border-slate-300 rounded-md typo-input font-mono text-sm text-[#172B46] bg-white focus:outline-none focus:border-[#1265C8]"
+                />
+              ) : (
+                <div
+                  ref={editorRef}
+                  contentEditable
+                  suppressContentEditableWarning
+                  onInput={(e) => setBodyHtml(sanitizeClientHtml(e.currentTarget.innerHTML))}
+                  className="min-h-[180px] max-h-[340px] overflow-y-auto p-3 border border-slate-300 rounded-md typo-body text-[#172B46] bg-white focus:outline-none focus:border-[#1265C8]"
+                />
+              )}
 
               <div className="flex flex-wrap gap-1.5 mt-2">
                 {PERSONALIZATION_VARIABLES.map((v) => (
@@ -1540,14 +1641,14 @@ export function EmailCentreView({
                     setRecSearch(e.target.value);
                     setRecPage(1);
                   }}
-                  placeholder="Search name, email, company..."
+                  placeholder="Search name, email, role, UID..."
                   className="pl-8 pr-3 py-1.5 typo-input border border-slate-300 rounded-md"
                 />
               </div>
               <select
                 value={recTypeFilter}
                 onChange={(e) => {
-                  setRecTypeFilter(e.target.value as 'all' | 'worker' | 'client' | 'user' | 'admin');
+                  setRecTypeFilter(e.target.value as 'all' | 'worker' | 'client' | 'user' | 'admin' | 'finance');
                   setRecPage(1);
                 }}
                 className="px-2.5 py-1.5 typo-meta border border-slate-300 rounded-md bg-white"
@@ -1557,6 +1658,7 @@ export function EmailCentreView({
                 <option value="client">Clients</option>
                 <option value="user">Users</option>
                 <option value="admin">Admins & Staff</option>
+                <option value="finance">Finance Department & Payouts</option>
               </select>
               <select
                 value={recStatusFilter}
@@ -2230,9 +2332,9 @@ export function EmailCentreView({
         <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
-              <h2 className="typo-card-heading text-[#172B46]">{activeTabLabel}</h2>
+              <h2 className="typo-card-heading text-[#172B46]">{activeTabLabel} (App Outbox Ledger)</h2>
               <p className="typo-meta text-[#75869D]">
-                Click any row to inspect rendered email content, provider diagnostics, and timestamps.
+                Click any row to inspect rendered content and provider confirmation. Records show emails sent by SWAS TASKS (<span className="font-mono">email_logs</span>); external Gmail Inbox threads remain private in <span className="font-mono">{OFFICIAL_PLATFORM_EMAIL}</span>.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -2311,6 +2413,7 @@ export function EmailCentreView({
                 <table className="w-full typo-table">
                   <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                     <tr>
+                      <th className="px-4 py-3 font-medium">Sender</th>
                       <th className="px-4 py-3 font-medium">Recipient</th>
                       <th className="px-4 py-3 font-medium">Subject & Type</th>
                       <th className="px-4 py-3 font-medium">Department</th>
@@ -2326,6 +2429,16 @@ export function EmailCentreView({
                         onClick={() => setInspectingLog(log)}
                         className="hover:bg-[#F3F6FA]/60 cursor-pointer"
                       >
+                        <td className="px-4 py-3">
+                          <p className="font-mono typo-small text-[#172B46] truncate max-w-[190px]">
+                            {log.fromAddress}
+                          </p>
+                          {log.triggeredByEmail ? (
+                            <p className="typo-small text-[#75869D] truncate max-w-[190px]">
+                              By: {log.triggeredByEmail}
+                            </p>
+                          ) : null}
+                        </td>
                         <td className="px-4 py-3">
                           <p className="font-medium text-[#172B46]">{log.recipientEmail}</p>
                           {log.recipientName ? (
