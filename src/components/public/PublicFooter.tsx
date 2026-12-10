@@ -22,145 +22,155 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
     (tagline || '').trim() ||
     'A two-sided task marketplace connecting clients who need work done with workers ready to deliver.';
 
-  const openPolicyOrRoute = (slug: string, fallbackPath: string) => {
-    if (onOpenPolicy) {
-      onOpenPolicy(slug);
+  const handleLinkClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    path: string,
+    policySlug?: string
+  ) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    if (policySlug !== undefined && onOpenPolicy) {
+      onOpenPolicy(policySlug);
     } else {
-      onNavigate(fallbackPath);
+      onNavigate(path);
     }
   };
 
   return (
-    <footer className="mt-20 swas-footer text-[#dce7f5]">
-      <div className="max-w-[1160px] mx-auto px-5 py-12 grid grid-cols-1 md:grid-cols-4 gap-8">
-        <div className="md:col-span-1">
-          <button
-            type="button"
-            onClick={() => onNavigate('/')}
-            className="font-display text-[20px] font-bold tracking-tight text-white cursor-pointer"
+    <footer className="mt-16 sm:mt-20 swas-footer text-[#dce7f5]">
+      <div className="max-w-[1160px] mx-auto px-4 sm:px-5 py-10 sm:py-12 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-8">
+        <div className="sm:col-span-2 md:col-span-1">
+          <a
+            href="/"
+            onClick={(e) => handleLinkClick(e, '/')}
+            className="inline-block font-display text-[20px] font-bold tracking-tight text-white cursor-pointer"
           >
             {cleanName}
-          </button>
+          </a>
           <p className="mt-3 text-[12px] font-normal text-[#a9bcd3] leading-relaxed max-w-xs">
             {cleanTagline}
           </p>
         </div>
 
         <div>
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8faac9] mb-3">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8faac9] mb-3">
             Explore
-          </h3>
-          <div className="flex flex-col items-start gap-2 text-[14px] font-medium text-[#dce7f5]">
-            <button
-              type="button"
-              onClick={() => onNavigate('/about')}
-              className="hover:text-white transition-colors cursor-pointer"
+          </h2>
+          <div className="flex flex-col items-start gap-1 text-[14px] font-medium text-[#dce7f5]">
+            <a
+              href="/about"
+              onClick={(e) => handleLinkClick(e, '/about')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               About Us
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('/how-it-works')}
-              className="hover:text-white transition-colors cursor-pointer"
+            </a>
+            <a
+              href="/how-it-works"
+              onClick={(e) => handleLinkClick(e, '/how-it-works')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               How It Works
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('/tasks')}
-              className="hover:text-white transition-colors cursor-pointer"
+            </a>
+            <a
+              href="/tasks"
+              onClick={(e) => handleLinkClick(e, '/tasks')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Browse Tasks
-            </button>
-            <button
-              type="button"
-              onClick={() => openPolicyOrRoute('', '/policies')}
-              className="hover:text-white transition-colors cursor-pointer"
+            </a>
+            <a
+              href="/policies"
+              onClick={(e) => handleLinkClick(e, '/policies', '')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Policies &amp; Legal Centre
-            </button>
+            </a>
           </div>
         </div>
 
         <div>
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8faac9] mb-3">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8faac9] mb-3">
             Policies
-          </h3>
-          <div className="flex flex-col items-start gap-2 text-[14px] font-medium text-[#dce7f5]">
-            <button
-              type="button"
-              onClick={() => openPolicyOrRoute('terms-and-conditions', '/policies/terms-and-conditions')}
-              className="hover:text-white transition-colors cursor-pointer"
+          </h2>
+          <div className="flex flex-col items-start gap-1 text-[14px] font-medium text-[#dce7f5]">
+            <a
+              href="/policies/terms-and-conditions"
+              onClick={(e) =>
+                handleLinkClick(e, '/policies/terms-and-conditions', 'terms-and-conditions')
+              }
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Terms &amp; Conditions
-            </button>
-            <button
-              type="button"
-              onClick={() => openPolicyOrRoute('privacy', '/policies/privacy')}
-              className="hover:text-white transition-colors cursor-pointer"
+            </a>
+            <a
+              href="/policies/privacy"
+              onClick={(e) => handleLinkClick(e, '/policies/privacy', 'privacy')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Privacy Policy
-            </button>
-            <button
-              type="button"
-              onClick={() => openPolicyOrRoute('user-conduct', '/policies/user-conduct')}
-              className="hover:text-white transition-colors cursor-pointer"
+            </a>
+            <a
+              href="/policies/user-conduct"
+              onClick={(e) => handleLinkClick(e, '/policies/user-conduct', 'user-conduct')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               User Conduct Rules
-            </button>
-            <button
-              type="button"
-              onClick={() => openPolicyOrRoute('withdrawals', '/policies/withdrawals')}
-              className="hover:text-white transition-colors cursor-pointer"
+            </a>
+            <a
+              href="/policies/withdrawals"
+              onClick={(e) => handleLinkClick(e, '/policies/withdrawals', 'withdrawals')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Earnings &amp; Withdrawals
-            </button>
-            <button
-              type="button"
-              onClick={() => openPolicyOrRoute('refund', '/policies/refund')}
-              className="hover:text-white transition-colors cursor-pointer"
+            </a>
+            <a
+              href="/policies/refund"
+              onClick={(e) => handleLinkClick(e, '/policies/refund', 'refund')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Refund Policy
-            </button>
-            <button
-              type="button"
-              onClick={() => openPolicyOrRoute('appeals', '/policies/appeals')}
-              className="hover:text-white transition-colors cursor-pointer"
+            </a>
+            <a
+              href="/policies/appeals"
+              onClick={(e) => handleLinkClick(e, '/policies/appeals', 'appeals')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Appeals &amp; Enforcement
-            </button>
+            </a>
           </div>
         </div>
 
         <div>
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8faac9] mb-3">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8faac9] mb-3">
             Account
-          </h3>
-          <div className="flex flex-col items-start gap-2 text-[14px] font-medium text-[#dce7f5]">
-            <button
-              type="button"
-              onClick={() => onNavigate('/login')}
-              className="hover:text-white transition-colors cursor-pointer"
+          </h2>
+          <div className="flex flex-col items-start gap-1 text-[14px] font-medium text-[#dce7f5]">
+            <a
+              href="/login"
+              onClick={(e) => handleLinkClick(e, '/login')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Sign In
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('/register')}
-              className="hover:text-white transition-colors cursor-pointer"
+            </a>
+            <a
+              href="/register"
+              onClick={(e) => handleLinkClick(e, '/register')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Create Account
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('/contact')}
-              className="hover:text-white transition-colors cursor-pointer"
+            </a>
+            <a
+              href="/contact"
+              onClick={(e) => handleLinkClick(e, '/contact')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
               Contact Support
-            </button>
+            </a>
             <a
               href={`mailto:${cleanEmail}`}
-              className="text-[13px] text-[#a9bcd3] hover:text-white transition-colors"
+              className="py-1.5 text-[13px] text-[#a9bcd3] hover:text-white transition-colors break-all"
             >
               {cleanEmail}
             </a>
@@ -168,13 +178,13 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
         </div>
       </div>
 
-      <div className="max-w-[1160px] mx-auto px-5 py-5 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-[#a9bcd3]">
+      <div className="max-w-[1160px] mx-auto px-4 sm:px-5 py-5 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-[#a9bcd3]">
         <span>
           &copy; {year} {cleanName}. All marketplace records secured via verified accounts.
         </span>
         <span>
           Official Platform Email:{' '}
-          <a href={`mailto:${cleanEmail}`} className="text-white hover:underline">
+          <a href={`mailto:${cleanEmail}`} className="text-white hover:underline break-all">
             {cleanEmail}
           </a>
         </span>

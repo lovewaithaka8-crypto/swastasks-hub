@@ -359,74 +359,76 @@ export function ActivityLogsView({
               />
             ) : (
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full typo-table">
-                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
-                    <tr>
-                      <th className="px-4 py-3 font-medium">Event</th>
-                      <th className="px-4 py-3 font-medium">Actor</th>
-                      <th className="px-4 py-3 font-medium">Severity</th>
-                      <th className="px-4 py-3 font-medium">Status</th>
-                      <th className="px-4 py-3 font-medium text-right">Time</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {secPagination.pagedItems.map((ev) => (
-                      <tr key={ev.eventId}>
-                        <td className="px-4 py-3">
-                          <p className="font-medium text-[#172B46]">{ev.eventType}</p>
-                          <p className="text-xs text-[#75869D]">{ev.detail}</p>
-                        </td>
-                        <td className="px-4 py-3 text-xs text-[#75869D]">{ev.actorEmail || 'System'}</td>
-                        <td className="px-4 py-3">
-                          <StatusText status={ev.severity} />
-                        </td>
-                        <td className="px-4 py-3 space-x-2 whitespace-nowrap">
-                          {ev.resolved ? (
-                            <StatusText status="resolved" />
-                          ) : adminProfile ? (
-                            <button
-                              type="button"
-                              onClick={() => void resolveSecurityEvent(adminProfile, ev.eventId)}
-                              className="text-xs font-medium text-[#1265C8] hover:underline"
-                            >
-                              Mark Resolved
-                            </button>
-                          ) : (
-                            <StatusText status="pending" label="Open" />
-                          )}
-                          {canEmail ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEmailDefaults({
-                                  subject: `Security Alert: ${ev.eventType} (${ev.severity.toUpperCase()})`,
-                                  body: `Security Event: ${ev.eventType}\nSeverity: ${ev.severity}\nDetail: ${ev.detail}\nRecorded: ${new Date(ev.createdAt).toLocaleString()}\n\nPlease review and take any required action.\n`,
-                                });
-                                setEmailTarget(
-                                  ev.actorEmail
-                                    ? {
-                                        email: ev.actorEmail,
-                                        recipientType: 'admin',
-                                        sourceRecord: `security_events/${ev.eventId}`,
-                                      }
-                                    : null
-                                );
-                                setEmailModalOpen(true);
-                              }}
-                              className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
-                            >
-                              <Mail className="w-3 h-3" />
-                              Email Alert
-                            </button>
-                          ) : null}
-                        </td>
-                        <td className="px-4 py-3 text-right tabular-nums typo-meta text-[#75869D]">
-                          {new Date(ev.createdAt).toLocaleString()}
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="w-full typo-table">
+                    <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Event</th>
+                        <th className="px-4 py-3 font-medium">Actor</th>
+                        <th className="px-4 py-3 font-medium">Severity</th>
+                        <th className="px-4 py-3 font-medium">Status</th>
+                        <th className="px-4 py-3 font-medium text-right">Time</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {secPagination.pagedItems.map((ev) => (
+                        <tr key={ev.eventId}>
+                          <td className="px-4 py-3">
+                            <p className="font-medium text-[#172B46]">{ev.eventType}</p>
+                            <p className="text-xs text-[#75869D]">{ev.detail}</p>
+                          </td>
+                          <td className="px-4 py-3 text-xs text-[#75869D]">{ev.actorEmail || 'System'}</td>
+                          <td className="px-4 py-3">
+                            <StatusText status={ev.severity} />
+                          </td>
+                          <td className="px-4 py-3 space-x-2 whitespace-nowrap">
+                            {ev.resolved ? (
+                              <StatusText status="resolved" />
+                            ) : adminProfile ? (
+                              <button
+                                type="button"
+                                onClick={() => void resolveSecurityEvent(adminProfile, ev.eventId)}
+                                className="text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                Mark Resolved
+                              </button>
+                            ) : (
+                              <StatusText status="pending" label="Open" />
+                            )}
+                            {canEmail ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEmailDefaults({
+                                    subject: `Security Alert: ${ev.eventType} (${ev.severity.toUpperCase()})`,
+                                    body: `Security Event: ${ev.eventType}\nSeverity: ${ev.severity}\nDetail: ${ev.detail}\nRecorded: ${new Date(ev.createdAt).toLocaleString()}\n\nPlease review and take any required action.\n`,
+                                  });
+                                  setEmailTarget(
+                                    ev.actorEmail
+                                      ? {
+                                          email: ev.actorEmail,
+                                          recipientType: 'admin',
+                                          sourceRecord: `security_events/${ev.eventId}`,
+                                        }
+                                      : null
+                                  );
+                                  setEmailModalOpen(true);
+                                }}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                <Mail className="w-3 h-3" />
+                                Email Alert
+                              </button>
+                            ) : null}
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums typo-meta text-[#75869D]">
+                            {new Date(ev.createdAt).toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
                 <TablePagination
                   page={secPagination.page}
                   pageSize={secPagination.pageSize}

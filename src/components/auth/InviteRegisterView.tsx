@@ -57,6 +57,7 @@ const INVITATION_TYPE_LABELS: Record<InvitationType, string> = {
   department_member: 'Department Member',
   department_admin: 'Department Admin',
   client_account: 'Client Account Invitation',
+  worker_account: 'Worker Account Invitation',
 };
 
 async function sendInviteVerificationEmail(user: NonNullable<typeof auth.currentUser>) {
@@ -118,6 +119,8 @@ export function InviteRegisterView({
 
   const isLegacyToken = token.includes('.');
   const isClientInvite = invite?.invitationType === 'client_account';
+  const isWorkerInvite = invite?.invitationType === 'worker_account';
+  const isMarketplaceInvite = isClientInvite || isWorkerInvite;
 
   useEffect(() => {
     let active = true;
@@ -523,7 +526,11 @@ export function InviteRegisterView({
           <div>
             <p className="typo-card-heading tracking-tight text-white">SWAS TASKS</p>
             <p className="typo-meta text-blue-200">
-              {isClientInvite ? 'Client Account Onboarding' : 'Department Staff Onboarding'}
+              {isClientInvite
+                ? 'Client Account Onboarding'
+                : isWorkerInvite
+                ? 'Worker Account Onboarding'
+                : 'Department Staff Onboarding'}
             </p>
           </div>
         </div>
@@ -535,11 +542,15 @@ export function InviteRegisterView({
           <h1 className="typo-dashboard-heading text-white">
             {isClientInvite
               ? 'Activate Your SWAS TASKS Client Workspace'
+              : isWorkerInvite
+              ? 'Activate Your SWAS TASKS Worker Workspace'
               : 'Join Your Assigned SWAS TASKS Department'}
           </h1>
           <p className="mt-4 typo-body text-slate-200">
             {isClientInvite
               ? 'Complete client onboarding using this secure invitation link. Once your email is verified, your Client Dashboard and KES wallet are activated immediately.'
+              : isWorkerInvite
+              ? 'Complete worker onboarding using this secure invitation link. Once your email is verified, your Worker Dashboard and KES wallet are activated immediately.'
               : 'Complete registration using this secure invitation link. Once submitted, the Super Administrator verifies your account before workplace access is activated.'}
           </p>
 
@@ -549,7 +560,7 @@ export function InviteRegisterView({
                 <span className="text-blue-200">Invitation Type</span>
                 <span className="font-semibold text-white">{inviteTypeLabel}</span>
               </div>
-              {!isClientInvite ? (
+              {!isMarketplaceInvite ? (
                 <div className="flex justify-between gap-3">
                   <span className="text-blue-200">Assigned Department</span>
                   <span className="font-semibold text-white">{invite.departmentLabel}</span>
@@ -586,6 +597,8 @@ export function InviteRegisterView({
           <span>
             {isClientInvite
               ? 'Email verification enforced for client activation.'
+              : isWorkerInvite
+              ? 'Email verification enforced for worker activation.'
               : 'Two-step Super Admin verification enforced.'}{' '}
             Official notices: <span className="font-mono text-white">{OFFICIAL_PLATFORM_EMAIL}</span>
           </span>
@@ -726,6 +739,8 @@ export function InviteRegisterView({
                 <h2 className="typo-page-heading text-[#172B46]">
                   {isClientInvite
                     ? 'Complete Client Account Registration'
+                    : isWorkerInvite
+                    ? 'Complete Worker Account Registration'
                     : 'Complete Staff Account Registration'}
                 </h2>
                 <p className="mt-1 typo-meta text-[#75869D]">
@@ -733,6 +748,11 @@ export function InviteRegisterView({
                     <>
                       Invited to activate a verified{' '}
                       <span className="font-semibold text-[#1265C8]">SWAS TASKS Client Account</span>.
+                    </>
+                  ) : isWorkerInvite ? (
+                    <>
+                      Invited to activate a verified{' '}
+                      <span className="font-semibold text-[#1265C8]">SWAS TASKS Worker Account</span>.
                     </>
                   ) : (
                     <>
@@ -937,6 +957,8 @@ export function InviteRegisterView({
                       ? 'Creating Account & Sending Verification...'
                       : isClientInvite
                       ? 'Create Client Account & Verify Email'
+                      : isWorkerInvite
+                      ? 'Create Worker Account & Verify Email'
                       : 'Create Staff Account & Verify Email'}
                   </span>
                   <ArrowRight className="w-4 h-4" />
@@ -993,11 +1015,15 @@ export function InviteRegisterView({
                 <h2 className="typo-page-heading text-[#172B46]">
                   {isClientInvite
                     ? 'Verify Email & Activate Client Account'
+                    : isWorkerInvite
+                    ? 'Verify Email & Activate Worker Account'
                     : 'Verify Email & Submit for Approval'}
                 </h2>
                 <p className="mt-1 typo-meta text-[#75869D]">
                   {isClientInvite
                     ? 'Verify your email address to activate your Client Dashboard and KES wallet immediately.'
+                    : isWorkerInvite
+                    ? 'Verify your email address to activate your Worker Dashboard and KES wallet immediately.'
                     : `Verify your email before submitting your ${invite.departmentLabel} registration to the Super Administrator.`}
                 </p>
               </div>
@@ -1125,9 +1151,13 @@ export function InviteRegisterView({
                   {submitting
                     ? isClientInvite
                       ? 'Activating Client Account...'
+                      : isWorkerInvite
+                      ? 'Activating Worker Account...'
                       : 'Submitting Staff Registration...'
                     : isClientInvite
                     ? 'Complete Registration & Open Client Dashboard'
+                    : isWorkerInvite
+                    ? 'Complete Registration & Open Worker Dashboard'
                     : 'Complete Registration & Request Verification'}
                 </span>
                 <ArrowRight className="w-4 h-4" />

@@ -3,13 +3,17 @@ import {
   browserLocalPersistence,
   browserSessionPersistence,
   createUserWithEmailAndPassword,
+  EmailAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
   sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
+  verifyBeforeUpdateEmail,
   type User,
 } from 'firebase/auth';
 import { doc, getDoc } from 'firebase/firestore';
@@ -39,6 +43,7 @@ import type {
   DepartmentId,
   EightDepartmentId,
   EmailPermission,
+  FinancePermission,
   JobPermission,
   UnifiedRole,
   UserAccount,
@@ -77,6 +82,7 @@ interface AuthContextValue {
   ) => Promise<AccountResolutionResponse | null>;
   registerFirebaseEmail: (email: string, password: string) => Promise<User>;
   sendResetEmail: (email: string) => Promise<void>;
+  requestEmailChange: (newEmail: string, currentPassword?: string) => Promise<void>;
   refreshProfile: () => Promise<AccountResolutionResponse | null>;
   logout: () => Promise<void>;
   clearAuthError: () => void;
@@ -84,6 +90,7 @@ interface AuthContextValue {
   hasAction: (action: AdminAction) => boolean;
   hasEmailPermission: (perm: EmailPermission) => boolean;
   hasJobPermission: (perm: JobPermission) => boolean;
+  hasFinancePermission: (perm: FinancePermission) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -97,7 +104,7 @@ function isProfileAccessActive(profile: AdminUser | null): boolean {
   return true;
 }
 
-async function sendEmailVerificationWithFallback(user: User, redirectPath = '/login') {
+async function sendEmailVerificationWithFallback(user: User, redirectPath = '/auth/action') {
   try {
     await sendEmailVerification(user, {
       url: `${window.location.origin}${redirectPath}`,
@@ -490,7 +497,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const normalized = email.trim();
     try {
       await sendPasswordResetEmail(auth, normalized, {
-        url: `${window.location.origin}/login`,
+        url: `${window.location.origin}/auth/action`,
         handleCodeInApp: false,
       });
     } catch (err) {
@@ -514,6 +521,80 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       setAuthError(raw);
       throw err;
+    }
+  }, []);
+
+  const requestEmailChange = useCallback(async (newEmail: string, currentPassword?: string) => {
+    const user = auth.currentUser;
+    if (!user) {
+      throw new Error('You must be signed in to update your email address.');
+    }
+    const cleanEmail = newEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid replacement email address.');
+    }
+    if ((user.email || '').toLowerCase() === cleanEmail) {
+      throw new Error('The new email address must differ from your current email address.');
+    }
+
+    const sendChangeVerification = async () => {
+      try {
+        await verifyBeforeUpdateEmail(user, cleanEmail, {
+          url: `${window.location.origin}/auth/action`,
+          handleCodeInApp: false,
+        });
+      } catch (innerErr) {
+        const raw = innerErr instanceof Error ? innerErr.message : String(innerErr);
+        if (
+          raw.includes('auth/unauthorized-continue-uri') ||
+          raw.includes('auth/invalid-continue-uri')
+        ) {
+          await verifyBeforeUpdateEmail(user, cleanEmail);
+          return;
+        }
+        throw innerErr;
+      }
+    };
+
+    try {
+      await sendChangeVerification();
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      if (raw.includes('auth/requires-recent-login')) {
+        if (currentPassword && user.email) {
+          const credential = EmailAuthProvider.credential(user.email, currentPassword);
+          await reauthenticateWithCredential(user, credential);
+          await sendChangeVerification();
+        } else if (user.providerData.some((p) => p.providerId === 'google.com')) {
+          await reauthenticateWithPopup(
+            user,
+            createBasicGoogleAuthProvider(user.email || undefined)
+          );
+          await sendChangeVerification();
+        } else {
+          throw new Error(
+            'For security reasons, enter your current password below to confirm your identity before changing your email.'
+          );
+        }
+      } else if (raw.includes('auth/email-already-in-use')) {
+        throw new Error('That email address is already registered to another SWAS TASKS account.');
+      } else if (raw.includes('auth/invalid-email')) {
+        throw new Error('Please enter a valid email address.');
+      } else {
+        throw err;
+      }
+    }
+
+    try {
+      await apiFetch('/api/v1/public/security-event', {
+        method: 'POST',
+        body: JSON.stringify({
+          eventType: 'email_change',
+          newEmail: cleanEmail,
+        }),
+      });
+    } catch {
+      // Non-blocking audit/notification email trigger
     }
   }, []);
 
@@ -668,6 +749,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [adminProfile, primaryDepartment]
   );
 
+  const hasFinancePermission = useCallback(
+    (perm: FinancePermission) => {
+      if (!adminProfile || !isProfileAccessActive(adminProfile)) return false;
+      if (adminProfile.role === 'SUPER_ADMIN') return true;
+      const acts = adminProfile.actions || [];
+      if (acts.includes(perm)) return true;
+
+      if (primaryDepartment !== 'finance_control' && !adminProfile.departments.includes('finance_control')) {
+        return false;
+      }
+
+      if (perm === 'finance.view') {
+        return acts.includes('view') || acts.includes('read') || acts.includes('manage');
+      }
+      if (perm === 'finance.review') {
+        return acts.includes('edit') || acts.includes('update') || acts.includes('approve') || acts.includes('reject') || acts.includes('manage');
+      }
+      if (perm === 'finance.approve') {
+        return acts.includes('approve') || acts.includes('manage');
+      }
+      if (perm === 'finance.reject') {
+        return acts.includes('reject') || acts.includes('manage');
+      }
+      if (perm === 'finance.escalate') {
+        return acts.includes('edit') || acts.includes('approve') || acts.includes('manage');
+      }
+      if (perm === 'finance.export') {
+        return acts.includes('export') || acts.includes('manage');
+      }
+      return false;
+    },
+    [adminProfile, primaryDepartment]
+  );
+
   const hasAction = useCallback(
     (action: AdminAction) => {
       if (!adminProfile || !isProfileAccessActive(adminProfile)) return false;
@@ -677,6 +792,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       if (String(action).startsWith('job.')) {
         return hasJobPermission(action as JobPermission);
+      }
+      if (String(action).startsWith('finance.')) {
+        return hasFinancePermission(action as FinancePermission);
       }
       const acts = adminProfile.actions || [];
       if (acts.includes('manage')) return true;
@@ -688,7 +806,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       return acts.includes(action);
     },
-    [adminProfile, hasEmailPermission, hasJobPermission]
+    [adminProfile, hasEmailPermission, hasJobPermission, hasFinancePermission]
   );
 
   const canManageStaff = Boolean(
@@ -719,6 +837,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signInWithEmail,
         registerFirebaseEmail,
         sendResetEmail,
+        requestEmailChange,
         refreshProfile,
         logout,
         clearAuthError,
@@ -726,6 +845,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         hasAction,
         hasEmailPermission,
         hasJobPermission,
+        hasFinancePermission,
       }}
     >
       {children}

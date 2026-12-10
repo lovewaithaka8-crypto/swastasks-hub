@@ -1243,7 +1243,8 @@ export function TaskMonitoringView({
               description="Category and budget breakdowns populate automatically as tasks are posted."
             />
           ) : (
-            <table className="w-full typo-table">
+            <div className="overflow-x-auto">
+              <table className="w-full typo-table">
               <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                 <tr>
                   <th className="px-4 py-3 font-medium">Category</th>
@@ -1263,6 +1264,7 @@ export function TaskMonitoringView({
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </div>
       ) : subId === 'task_categories' ? (
@@ -1320,7 +1322,8 @@ export function TaskMonitoringView({
               />
             ) : (
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full typo-table">
+                <div className="overflow-x-auto">
+                  <table className="w-full typo-table">
                   <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                     <tr>
                       <th className="px-4 py-3 font-medium">Category</th>
@@ -1356,6 +1359,7 @@ export function TaskMonitoringView({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             )}
           </div>

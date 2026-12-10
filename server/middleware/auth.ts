@@ -67,6 +67,21 @@ export const JOB_PERMISSIONS = [
 
 export type JobPermissionKey = (typeof JOB_PERMISSIONS)[number];
 
+export const FINANCE_PERMISSIONS = [
+  'finance.view',
+  'finance.review',
+  'finance.approve',
+  'finance.reject',
+  'finance.escalate',
+  'finance.process_payout',
+  'finance.manage_gateways',
+  'finance.reconcile',
+  'finance.export',
+  'finance.emergency_control',
+] as const;
+
+export type FinancePermissionKey = (typeof FINANCE_PERMISSIONS)[number];
+
 const ALL_ACTIONS = [
   'view',
   'read',
@@ -81,6 +96,7 @@ const ALL_ACTIONS = [
   'manage',
   ...EMAIL_PERMISSIONS,
   ...JOB_PERMISSIONS,
+  ...FINANCE_PERMISSIONS,
 ];
 
 interface AttemptState {
@@ -494,6 +510,65 @@ export function requireJobPermission(...permissions: JobPermissionKey[]) {
     if (!allowed) {
       res.status(403).json({
         error: `Insufficient job management permissions: requires ${permissions.join(' or ')}.`,
+      });
+      return;
+    }
+    next();
+  };
+}
+
+export function hasFinancePermission(admin: AdminPrincipal, permission: FinancePermissionKey): boolean {
+  if (admin.role === 'SUPER_ADMIN') return true;
+  if (admin.actions.includes(permission)) return true;
+
+  if (!admin.departments.includes('finance_control')) {
+    return false;
+  }
+
+  // Strict separation of powers:
+  // General 'approve' or 'manage' in finance_control NEVER grants live outbound payout execution,
+  // gateway configuration, reconciliation adjustments, or emergency withdrawal pause.
+  if (permission === 'finance.view') {
+    return hasNormalizedAction(admin.actions, 'view') || admin.actions.includes('manage');
+  }
+  if (permission === 'finance.review') {
+    return (
+      hasNormalizedAction(admin.actions, 'edit') ||
+      hasNormalizedAction(admin.actions, 'approve') ||
+      hasNormalizedAction(admin.actions, 'reject') ||
+      admin.actions.includes('manage')
+    );
+  }
+  if (permission === 'finance.approve') {
+    return hasNormalizedAction(admin.actions, 'approve') || admin.actions.includes('manage');
+  }
+  if (permission === 'finance.reject') {
+    return hasNormalizedAction(admin.actions, 'reject') || admin.actions.includes('manage');
+  }
+  if (permission === 'finance.escalate') {
+    return (
+      hasNormalizedAction(admin.actions, 'edit') ||
+      hasNormalizedAction(admin.actions, 'approve') ||
+      admin.actions.includes('manage')
+    );
+  }
+  if (permission === 'finance.export') {
+    return admin.actions.includes('export') || admin.actions.includes('manage');
+  }
+  return false;
+}
+
+export function requireFinancePermission(...permissions: FinancePermissionKey[]) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    const admin = req.admin;
+    if (!admin) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const allowed = permissions.some((p) => hasFinancePermission(admin, p));
+    if (!allowed) {
+      res.status(403).json({
+        error: `Insufficient Finance Control permissions: requires ${permissions.join(' or ')}.`,
       });
       return;
     }

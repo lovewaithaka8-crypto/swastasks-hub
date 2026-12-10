@@ -18,6 +18,7 @@ import { useAuth } from '../../context/AuthContext';
 import {
   apiFetch,
   exportRecordsToCsv,
+  fetchAdminPaymentTransactions,
   fundAdminJob,
   releaseAssignmentPayment,
   reviewWithdrawalRequest,
@@ -31,6 +32,7 @@ import type {
   JobFundingRecord,
   PaymentArrangement,
   PaymentGatewayStatus,
+  PaymentTransactionRecord,
   TaskRecord,
   TransactionRecord,
   UserAccount,
@@ -41,7 +43,9 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { EmptyState } from '../common/EmptyState';
 import { StatusText } from '../common/StatusText';
 import { TablePagination, usePaginatedList } from '../common/TablePagination';
+import { ClientWithdrawalsControlPanel } from './ClientWithdrawalsControlPanel';
 import { DepartmentEmailModal, type DepartmentEmailTarget } from './DepartmentEmailModal';
+import { PaymentGatewayManagerPanel } from './PaymentGatewayManagerPanel';
 
 interface FinanceControlViewProps {
   subId: string;
@@ -94,6 +98,7 @@ export function FinanceControlView({
 
   const [search, setSearch] = useState('');
   const [gatewayStatus, setGatewayStatus] = useState<PaymentGatewayStatus | null>(null);
+  const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransactionRecord[]>([]);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [emailTarget, setEmailTarget] = useState<DepartmentEmailTarget | null>(null);
   const [emailDefaults, setEmailDefaults] = useState<{ subject: string; body: string }>({
@@ -153,6 +158,11 @@ export function FinanceControlView({
         .then((res) => setGatewayStatus(res.paymentGateway))
         .catch(() => undefined);
     }
+    if (subId === 'transactions' || subId === 'reconciliation' || subId === 'financial_reports') {
+      fetchAdminPaymentTransactions()
+        .then((rows) => setPaymentTransactions(rows))
+        .catch(() => undefined);
+    }
   }, [subId]);
 
   const summary = useMemo(() => {
@@ -203,6 +213,21 @@ export function FinanceControlView({
       );
     });
   }, [transactions, subId, search]);
+
+  const filteredPaymentTransactions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return paymentTransactions.filter((pt) => {
+      if (!q) return true;
+      return (
+        pt.transactionId.toLowerCase().includes(q) ||
+        pt.withdrawalId.toLowerCase().includes(q) ||
+        pt.clientUid.toLowerCase().includes(q) ||
+        (pt.clientName || '').toLowerCase().includes(q) ||
+        pt.institutionName.toLowerCase().includes(q) ||
+        (pt.providerReference || '').toLowerCase().includes(q)
+      );
+    });
+  }, [paymentTransactions, search]);
 
   const filteredWithdrawals = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -450,34 +475,57 @@ export function FinanceControlView({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <p className="typo-meta text-[#75869D]">Verified Payment Volume</p>
-          <p className="mt-1 tabular-nums text-lg font-semibold text-[#172B46]">
-            {formatKes(summary.verifiedVolume)}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <p className="typo-meta text-[#75869D]">Job Reserves Funded</p>
-          <p className="mt-1 tabular-nums text-lg font-semibold text-[#1265C8]">
-            {formatKes(summary.totalJobFundedKes)}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <p className="typo-meta text-[#75869D]">Advances / Balances Disbursed</p>
-          <p className="mt-1 tabular-nums text-lg font-semibold text-[#15966B]">
-            {formatKes(summary.totalAdvancesPaid + summary.totalBalancesPaid)}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <p className="typo-meta text-[#75869D]">Pending Withdrawals</p>
-          <p className="mt-1 tabular-nums text-lg font-semibold text-[#E6A23C]">
-            {formatKes(summary.pendingWithdrawalKes)}
-          </p>
-        </div>
-      </div>
+      {[
+        'financial_overview',
+        'client_withdrawals',
+        'pending_client_reviews',
+        'approved_client_withdrawals',
+        'rejected_client_withdrawals',
+        'processing_client_payments',
+        'completed_client_payments',
+        'failed_client_payments',
+        'client_wallets',
+        'client_payout_methods',
+      ].includes(subId) ? (
+        <ClientWithdrawalsControlPanel subId={subId} wallets={wallets} />
+      ) : [
+          'payment_gateways',
+          'reconciliation_runs',
+          'gateway_logs',
+          'audit_logs',
+          'financial_settings',
+        ].includes(subId) ? (
+        <PaymentGatewayManagerPanel subId={subId} />
+      ) : (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Verified Payment Volume</p>
+              <p className="mt-1 tabular-nums text-lg font-semibold text-[#172B46]">
+                {formatKes(summary.verifiedVolume)}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Job Reserves Funded</p>
+              <p className="mt-1 tabular-nums text-lg font-semibold text-[#1265C8]">
+                {formatKes(summary.totalJobFundedKes)}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Advances / Balances Disbursed</p>
+              <p className="mt-1 tabular-nums text-lg font-semibold text-[#15966B]">
+                {formatKes(summary.totalAdvancesPaid + summary.totalBalancesPaid)}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Pending Withdrawals</p>
+              <p className="mt-1 tabular-nums text-lg font-semibold text-[#E6A23C]">
+                {formatKes(summary.pendingWithdrawalKes)}
+              </p>
+            </div>
+          </div>
 
-      {subId === 'job_funding' ? (
+          {subId === 'job_funding' ? (
         <div className="space-y-6">
           <div className="no-print bg-white border border-slate-200 rounded-lg p-3 flex items-center gap-3">
             <Search className="w-4 h-4 text-[#75869D]" />
@@ -1000,7 +1048,8 @@ export function FinanceControlView({
           />
         ) : (
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <table className="w-full typo-table">
+            <div className="overflow-x-auto">
+              <table className="w-full typo-table">
               <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                 <tr>
                   <th className="px-4 py-3 font-medium">Worker</th>
@@ -1028,6 +1077,7 @@ export function FinanceControlView({
                 ))}
               </tbody>
             </table>
+            </div>
             <TablePagination
               page={walletPagination.page}
               pageSize={walletPagination.pageSize}
@@ -1057,7 +1107,8 @@ export function FinanceControlView({
             />
           ) : (
             <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-              <table className="w-full typo-table">
+              <div className="overflow-x-auto">
+                <table className="w-full typo-table">
                 <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                   <tr>
                     <th className="px-4 py-3 font-medium">Request ID</th>
@@ -1145,6 +1196,7 @@ export function FinanceControlView({
                   ))}
                 </tbody>
               </table>
+              </div>
               <TablePagination
                 page={wdPagination.page}
                 pageSize={wdPagination.pageSize}
@@ -1168,14 +1220,66 @@ export function FinanceControlView({
               className="flex-1 typo-input text-[#172B46] focus:outline-none"
             />
           </div>
-          {filteredTransactions.length === 0 ? (
+
+          {subId === 'transactions' && filteredPaymentTransactions.length > 0 ? (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+                <h2 className="typo-card-heading text-[#172B46]">Client Payout Settlements ({filteredPaymentTransactions.length})</h2>
+                <span className="typo-meta text-[#75869D]">Verified Gateway &amp; Finance Payout Transactions</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full typo-table">
+                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Transaction / Request</th>
+                      <th className="px-4 py-3 font-medium">Client</th>
+                      <th className="px-4 py-3 font-medium">Institution</th>
+                      <th className="px-4 py-3 font-medium">Provider Ref</th>
+                      <th className="px-4 py-3 font-medium text-right">Net Payout</th>
+                      <th className="px-4 py-3 font-medium">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredPaymentTransactions.slice(0, 30).map((pt) => (
+                      <tr key={pt.transactionId} className="hover:bg-slate-50">
+                        <td className="px-4 py-3 font-mono typo-meta text-[#172B46]">
+                          <p>{pt.transactionId}</p>
+                          <p className="typo-small text-[#75869D]">{pt.withdrawalId}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#172B46]">{pt.clientName || pt.clientUid}</p>
+                          <p className="font-mono text-[11px] text-[#75869D]">{pt.clientUid}</p>
+                        </td>
+                        <td className="px-4 py-3 text-xs">
+                          <p className="font-medium text-[#172B46]">{pt.institutionName}</p>
+                          <p className="font-mono text-[11px] text-[#75869D]">{pt.destinationMasked}</p>
+                        </td>
+                        <td className="px-4 py-3 font-mono typo-meta text-[#1265C8]">
+                          {pt.providerReference || '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right tabular-nums font-medium text-[#15966B]">
+                          {formatKes(pt.netAmountKes)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusText status={pt.status} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
+
+          {filteredTransactions.length === 0 && (subId !== 'transactions' || filteredPaymentTransactions.length === 0) ? (
             <EmptyState
               title="No Financial Transactions Recorded"
               description="Verified KES job fundings, advance payments, balance settlements, and deposits will appear here."
             />
-          ) : (
+          ) : filteredTransactions.length > 0 ? (
             <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-              <table className="w-full typo-table">
+              <div className="overflow-x-auto">
+                <table className="w-full typo-table">
                 <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                   <tr>
                     <th className="px-4 py-3 font-medium">Transaction ID</th>
@@ -1256,6 +1360,7 @@ export function FinanceControlView({
                   ))}
                 </tbody>
               </table>
+              </div>
               <TablePagination
                 page={txPagination.page}
                 pageSize={txPagination.pageSize}
@@ -1265,8 +1370,10 @@ export function FinanceControlView({
                 onPageSizeChange={txPagination.setPageSize}
               />
             </div>
-          )}
+          ) : null}
         </div>
+      )}
+        </>
       )}
 
       {/* Fund Job Modal (job.fund Only) */}

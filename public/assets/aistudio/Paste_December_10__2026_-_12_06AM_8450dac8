@@ -1,0 +1,1004 @@
+# MASTER DEVELOPMENT PROMPT: SWAS TASKS – COMPLETE CLIENT PAYOUTS, WITHDRAWAL MANAGEMENT & PAYMENT GATEWAY SYSTEM
+
+## 1. PROJECT OBJECTIVE
+
+Develop and integrate a complete, fully functional, production-ready financial payout and withdrawal management system into the existing SWAS TASKS platform.
+
+The system must connect three main workplaces:
+
+1. Client Workplace – Payout Methods, Wallet, Withdrawals and Payment History.
+2. Staff Workplace – Withdrawal Review, Financial Monitoring and Authorized Approval.
+3. Admin and Super Admin Workplace – Complete Financial Control, Withdrawal Authorization and Payment Gateway Configuration.
+
+This is an existing platform enhancement, NOT a new standalone application.
+
+Do not redesign, replace or remove existing SWAS TASKS functionality.
+
+The new system must integrate with the existing user accounts, roles, departments, wallets, transactions, financial records, notifications and audit logs.
+
+The result must be a working financial system connected to the real backend, not a static HTML prototype or demonstration.
+
+## 2. EXISTING PLATFORM AND BACKEND
+
+Before making changes, inspect the existing project thoroughly.
+
+Identify and reuse:
+
+- Existing Firebase project and configuration.
+- Firebase Authentication.
+- Existing Firestore database.
+- Existing Firebase Storage.
+- Existing user records and authentication UIDs.
+- Existing user role and department structures.
+- Existing wallet and financial ledger collections.
+- Existing withdrawal request functionality, if present.
+- Existing Admin and Super Admin authorization.
+- Existing email and notification services.
+- Existing Vercel deployment and server-side API structure.
+
+Firebase project currently used in the development context:
+
+distributed-boulder-n4dh4
+
+Do not automatically create a new Firebase project or switch databases.
+
+Do not introduce a second wallet system or duplicate financial database.
+
+If the existing schema differs from the proposed structure in this prompt, inspect the existing implementation and extend it safely. Preserve backward compatibility.
+
+Never delete existing users, tasks, balances, payment records or financial history.
+
+Do not populate production with sample clients, fake withdrawals, artificial balances or demonstration transactions.
+
+## 3. USER ROLES AND ACCESS CONTROL
+
+The system must recognize the existing SWAS TASKS roles.
+
+### Super Admin
+
+Full platform financial oversight and control.
+
+Permissions:
+- View all financial information.
+- View all client withdrawal requests.
+- View all financial institutions.
+- Connect and configure payment gateways.
+- Enable and disable institutions.
+- Set country and currency availability.
+- Configure withdrawal fees and limits.
+- Approve or reject withdrawal requests.
+- Override authorized staff decisions.
+- Review gateway logs.
+- Perform financial reconciliation.
+- View financial audit records.
+- Configure financial permissions for staff.
+- Manage emergency withdrawal controls.
+
+### Admin
+
+Admin has the financial permissions granted by the platform's authorization system.
+
+Default administrative capabilities:
+- View financial overview.
+- Manage payment gateways where authorized.
+- Review withdrawal requests.
+- Approve or reject requests where authorized.
+- View financial reports.
+- Manage institution availability.
+- Monitor payment processing.
+- Investigate failed payments.
+
+Super Admin must be able to restrict or delegate Admin permissions.
+
+### Staff
+
+Staff access must depend on their assigned department and explicitly granted financial permissions.
+
+Authorized Finance Control staff can:
+- View assigned withdrawal requests.
+- Inspect request details.
+- Review client payment destinations.
+- Check balances and ledger history.
+- Recommend or approve requests where permission is granted.
+- Reject requests where permission is granted.
+- Escalate suspicious requests.
+- Add internal notes.
+- Track payment processing.
+
+Staff without financial permissions must not access restricted financial information.
+
+Staff must not be able to change their own permissions or approve requests beyond their assigned authority.
+
+### Clients
+
+Clients can:
+- View their own available wallet balance.
+- View their own payout methods.
+- Add a supported withdrawal destination.
+- Verify payout details where provider verification is available.
+- Submit withdrawal requests.
+- Track their own withdrawals.
+- View their own payment history.
+- Receive withdrawal notifications.
+
+Clients must never access another client's wallet, payout information or financial transactions.
+
+Worker payout functionality must remain separate from client payout functionality.
+
+## 4. CLIENT WORKPLACE – PAYOUTS
+
+Add a clearly visible section to the existing Client Workplace navigation.
+
+Navigation:
+
+- Financial Overview
+- My Wallet
+- Payout Methods
+- Withdraw Funds
+- Withdrawal History
+- Transactions
+- Payment Receipts
+
+### Payout Methods interface
+
+Display available financial institutions as attractive cards.
+
+Each card must contain:
+
+- Official institution logo.
+- Institution name.
+- Country.
+- Payment type.
+- Connection availability.
+- Supported currency.
+- Add or Manage button.
+
+Use official logos and brand assets wherever legally available.
+
+Do not use invented or misleading logos.
+
+### Supported institutions
+
+Create a country-based institution catalogue.
+
+KENYA:
+- M-Pesa – Safaricom.
+- Airtel Money.
+- Equity Bank.
+- KCB Bank.
+
+UGANDA:
+- MTN Mobile Money.
+- Airtel Money.
+- Supported Ugandan bank transfer providers.
+
+TANZANIA:
+- M-Pesa.
+- Airtel Money.
+- Mixx by Yas.
+- Supported Tanzanian banks.
+
+RWANDA:
+- MTN Mobile Money.
+- Airtel Money.
+- Supported Rwandan bank transfer providers.
+
+NIGERIA:
+- Supported Nigerian bank transfers and compatible payment providers.
+
+ADDITIONAL PAYMENT PROVIDERS:
+- Paystack, where the country and withdrawal product are supported.
+- Binance, only if a legally and operationally supported payout integration is deliberately configured and approved.
+
+IMPORTANT:
+An institution appearing in the catalogue does not mean it is connected.
+
+Use these availability states:
+
+- Available.
+- Not Connected.
+- Temporarily Unavailable.
+- Verification Required.
+- Unsupported in Your Country.
+
+Only activate an institution after the administrator has configured and successfully tested its actual payment integration.
+
+Do not promise withdrawals through providers that only support collections or incoming payments.
+
+### Add payout destination
+
+When a client selects an institution, open an appropriate form.
+
+For M-Pesa:
+- Country.
+- Mobile number.
+- Account holder name.
+- Optional verification process.
+
+For Airtel Money:
+- Country.
+- Mobile number.
+- Account holder name.
+- Optional verification process.
+
+For bank transfers:
+- Bank name.
+- Account holder name.
+- Account number.
+- Branch or routing details where required.
+- Country.
+- Currency.
+- Bank verification where supported.
+
+For other providers:
+Display only the fields required by the connected provider's official API.
+
+Validate all fields on both frontend and backend.
+
+Mask sensitive destination information when displayed after saving.
+
+Allow clients to set a default payout destination.
+
+Prevent duplicate destinations where appropriate.
+
+Require additional verification before changing a previously verified payout destination.
+
+## 5. CLIENT WITHDRAWAL REQUESTS
+
+Create a fully functional Withdraw Funds interface.
+
+Display:
+
+- Available balance.
+- Reserved balance.
+- Pending withdrawal amount.
+- Minimum withdrawal amount.
+- Maximum withdrawal amount.
+- Applicable transaction fees.
+- Estimated net payout.
+- Selected financial institution.
+- Selected payout destination.
+
+The client must enter an amount and select an eligible payout destination.
+
+Automatically calculate:
+
+Gross withdrawal amount
+Minus transaction fees
+Equals expected net payout.
+
+Validate:
+- The account is active.
+- The client is authorized.
+- The wallet exists.
+- The balance is sufficient.
+- The destination is verified where required.
+- The gateway is available.
+- The withdrawal is within configured limits.
+- No duplicate request exists.
+
+On submission:
+1. Generate a unique withdrawal reference.
+2. Create a withdrawal request.
+3. Reserve the requested wallet amount through a secure server-side transaction.
+4. Record the ledger entry.
+5. Notify authorized financial staff.
+6. Notify the client that the request is awaiting review.
+
+Never allow a client to withdraw more than their available balance.
+
+Never trust a balance or fee calculated only by the frontend.
+
+## 6. STAFF WORKPLACE – WITHDRAWAL MANAGEMENT
+
+Add a Finance Control section to the Staff Workplace.
+
+Display the same institution logos and names used in the Client Workplace.
+
+Provide these sections:
+
+- Financial Overview.
+- Withdrawal Requests.
+- Pending Reviews.
+- Approved Withdrawals.
+- Rejected Withdrawals.
+- Processing Payments.
+- Completed Payments.
+- Failed Payments.
+- Client Payout Methods.
+- Transaction History.
+- Financial Reports.
+- Gateway Status, where authorized.
+
+### Withdrawal request table
+
+Each record must display:
+
+- Withdrawal reference.
+- Client name.
+- Client account identifier.
+- Institution logo.
+- Institution name.
+- Country.
+- Withdrawal amount.
+- Currency.
+- Transaction fee.
+- Net payout.
+- Request date.
+- Current status.
+- Assigned reviewer.
+
+Provide:
+- Search.
+- Filters.
+- Date ranges.
+- Country filters.
+- Institution filters.
+- Status filters.
+- Amount filters.
+- Pagination.
+- Sorting.
+
+### Withdrawal details
+
+When staff open a request, display a complete detail page.
+
+Include:
+- Client account details.
+- Withdrawal reference.
+- Requested amount.
+- Wallet balance before reservation.
+- Reserved amount.
+- Institution and payout method.
+- Masked destination details.
+- Verification status.
+- Fee calculation.
+- Previous withdrawal history.
+- Related ledger records.
+- Risk indicators.
+- Internal review notes.
+- Timeline of all actions.
+
+Sensitive account information must be visible only to authorized users and should be masked by default.
+
+### Review actions
+
+Provide:
+
+APPROVE:
+- Verify request eligibility.
+- Verify destination.
+- Verify available gateway.
+- Confirm the amount.
+- Record the reviewing user.
+- Record the approval time.
+- Move the request to Approved.
+
+REJECT:
+- Require a rejection reason.
+- Record the rejecting user.
+- Record the rejection time.
+- Release reserved funds safely.
+- Update the ledger.
+- Notify the client.
+
+ESCALATE:
+- Send the request to an administrator.
+- Record the escalation reason.
+- Prevent unauthorized processing while under review.
+
+Staff must not be able to mark a payment as Paid merely by clicking Approve.
+
+## 7. ADMIN WORKPLACE – FINANCE CONTROL
+
+Create or extend the existing Finance Control module.
+
+Include:
+
+1. Financial Overview.
+2. Client Wallets.
+3. Client Payout Methods.
+4. Withdrawal Requests.
+5. Withdrawal Approvals.
+6. Payment Processing.
+7. Transactions.
+8. Platform Earnings.
+9. Payment Gateway Management.
+10. Financial Reconciliation.
+11. Financial Reports.
+12. Gateway Logs.
+13. Audit Logs.
+14. Financial Settings.
+
+### Financial overview
+
+Display real information from Firestore and verified payment providers.
+
+Include:
+- Total client wallet balances.
+- Total reserved funds.
+- Pending withdrawal amount.
+- Approved withdrawal amount.
+- Processing withdrawal amount.
+- Completed withdrawal amount.
+- Rejected withdrawal amount.
+- Failed payment amount.
+- Total transaction fees.
+- Platform earnings.
+
+Use real database queries.
+
+If no records exist, display a clean empty state rather than fake statistics.
+
+Allow authorized administrators to filter by date, country, institution and transaction status.
+
+## 8. ADMIN PAYMENT GATEWAY MANAGEMENT
+
+This is one of the most important modules.
+
+Create a dedicated Payment Gateway Management page.
+
+Administrators must be able to configure the actual integrations that process withdrawals.
+
+### Gateway directory
+
+Display each provider with:
+
+- Official logo.
+- Provider name.
+- Supported countries.
+- Supported currencies.
+- Supported payment operations.
+- Connection status.
+- Last connection test.
+- Activation status.
+
+### Gateway settings
+
+Provide:
+
+- Connect Gateway.
+- Configure Credentials.
+- Test Connection.
+- Activate.
+- Deactivate.
+- Edit Configuration.
+- View Logs.
+- View Supported Countries.
+- View Supported Currencies.
+- View Transaction Limits.
+
+### Payment provider integration
+
+Build provider adapters so different payment providers can be connected without rewriting the withdrawal system.
+
+Use official provider APIs and documentation.
+
+For M-Pesa:
+Use the appropriate Safaricom Daraja APIs and supported B2C payout functionality, where the account and permissions allow it.
+
+For Airtel Money:
+Use the official Airtel Money API and supported disbursement functionality.
+
+For banks:
+Use an authorized bank payout API or a supported licensed payment aggregator.
+
+For MTN Mobile Money:
+Use the official supported disbursement API where available.
+
+For Mixx by Yas:
+Use the officially supported payment integration.
+
+For Paystack:
+Confirm that its specific country, account and product support outbound transfers before enabling withdrawals.
+
+For Binance:
+Do not enable a payout option without a verified, authorized and legally supported integration.
+
+Do not build imaginary APIs.
+
+Do not simulate successful payments.
+
+If a provider does not support payouts, display its connection status and explain that outbound transfers are unsupported.
+
+### Credentials and secrets
+
+Credentials must be stored securely.
+
+Use:
+- Server-side environment variables.
+- Vercel environment secrets.
+- A suitable secrets manager.
+- Server-side token management.
+- Secure credential rotation.
+
+Never store private API secrets in:
+- Frontend JavaScript.
+- Public Firebase configuration.
+- Client-accessible Firestore documents.
+- Public source code.
+- Browser local storage.
+
+Do not display complete secret values after saving them.
+
+### Gateway configuration
+
+Allow the authorized administrator to configure:
+
+- Provider account.
+- API credentials.
+- API environment.
+- Sandbox or production mode.
+- Supported countries.
+- Supported currencies.
+- Withdrawal availability.
+- Transaction limits.
+- Transaction fees.
+- Callback URLs.
+- Webhook verification.
+- Provider-specific settings.
+
+Do not allow production activation until the gateway passes required connection and security checks.
+
+## 9. WITHDRAWAL APPROVAL AND PAYMENT PROCESSING
+
+Implement a controlled financial workflow.
+
+Use the following statuses:
+
+1. Pending.
+2. Under Review.
+3. Approved.
+4. Rejected.
+5. Processing.
+6. Paid.
+7. Failed.
+8. Cancelled.
+
+### Workflow
+
+CLIENT REQUEST
+↓
+SYSTEM VALIDATION
+↓
+FUNDS RESERVED
+↓
+STAFF REVIEW
+↓
+ADMIN AUTHORIZATION, WHEN REQUIRED
+↓
+APPROVED
+↓
+PAYMENT PROVIDER REQUEST
+↓
+PROVIDER RESPONSE
+↓
+WEBHOOK OR VERIFIED STATUS CHECK
+↓
+PAID OR FAILED
+↓
+CLIENT NOTIFICATION
+↓
+LEDGER RECONCILIATION
+
+The system must distinguish authorization from actual money transfer.
+
+An approved request is not necessarily a completed payment.
+
+Only verified provider confirmation should automatically mark a withdrawal Paid.
+
+If a provider requires manual reconciliation, provide a restricted administrator reconciliation process with mandatory evidence, transaction reference and audit trail.
+
+### Failure handling
+
+If payment fails:
+- Record the provider error.
+- Preserve the withdrawal record.
+- Prevent duplicate payout attempts.
+- Determine whether the reserved amount should be released or remain reserved.
+- Require authorized review before releasing funds if payment status is uncertain.
+- Notify the client appropriately.
+- Allow authorized administrators to retry safely.
+
+If a provider times out, first check the provider's transaction status before attempting another payout.
+
+Implement idempotency to prevent duplicate transfers.
+
+## 10. FIRESTORE DATABASE STRUCTURE
+
+Inspect the existing schema before creating collections.
+
+Extend existing records instead of duplicating them.
+
+Suggested structures:
+
+### payoutInstitutions
+Stores the institution catalogue.
+
+Fields:
+- institutionId
+- institutionName
+- providerCode
+- country
+- supportedCurrencies
+- payoutType
+- logoUrl
+- gatewayId
+- enabled
+- connectionStatus
+- createdAt
+- updatedAt
+
+### paymentGateways
+Stores non-secret gateway configuration and status.
+
+Fields:
+- gatewayId
+- providerName
+- supportedCountries
+- supportedCurrencies
+- supportedOperations
+- environment
+- connectionStatus
+- enabled
+- lastTestedAt
+- configuredBy
+- updatedAt
+
+Actual credentials must remain in secure server-side secret storage.
+
+### clientPayoutMethods
+Stores client payout destinations.
+
+Fields:
+- payoutMethodId
+- clientUid
+- institutionId
+- providerCode
+- country
+- currency
+- accountHolderName
+- encryptedDestinationDetails or securely protected destination reference
+- maskedDestination
+- verificationStatus
+- isDefault
+- createdAt
+- updatedAt
+
+### withdrawalRequests
+Fields:
+- withdrawalId
+- reference
+- clientUid
+- payoutMethodId
+- institutionId
+- country
+- currency
+- grossAmount
+- feeAmount
+- netAmount
+- status
+- reviewAssignedTo
+- reviewedBy
+- approvedBy
+- rejectedBy
+- rejectionReason
+- internalNotes
+- providerTransactionId
+- providerReference
+- createdAt
+- reviewedAt
+- approvedAt
+- processedAt
+- completedAt
+- failedAt
+- updatedAt
+
+### paymentTransactions
+Fields:
+- transactionId
+- withdrawalId
+- clientUid
+- gatewayId
+- providerTransactionId
+- providerReference
+- amount
+- currency
+- status
+- providerResponseCode
+- failureReason
+- createdAt
+- updatedAt
+
+### financialLedger
+Use the existing SWAS TASKS ledger if one exists.
+
+Each transaction must have:
+- ledgerEntryId
+- userUid
+- transactionType
+- reference
+- debit
+- credit
+- currency
+- balanceBefore
+- balanceAfter
+- relatedWithdrawalId
+- createdAt
+- createdBy
+
+### financialAuditLogs
+Fields:
+- auditId
+- actorUid
+- actorRole
+- action
+- targetType
+- targetId
+- previousState
+- newState
+- reason
+- timestamp
+- requestMetadata
+
+These collections are proposed structures, not permission to duplicate existing production collections.
+
+## 11. FIREBASE SECURITY AND BACKEND
+
+Use Firebase Authentication to identify users.
+
+Retrieve roles and departments from trusted server-controlled user records or verified custom claims.
+
+Never trust role information supplied by frontend JavaScript.
+
+Implement:
+- Firestore Security Rules.
+- Firebase Storage Rules.
+- Server-side authorization.
+- Secure API routes.
+- Input validation.
+- Rate limiting.
+- Transaction validation.
+- Ownership checks.
+- Provider webhook signature verification.
+- Idempotency.
+- Audit logging.
+
+Clients may only read and modify their own authorized payout records.
+
+Staff may access only records permitted by their assigned financial permissions.
+
+Administrators may access financial settings according to their assigned privileges.
+
+All approval, rejection, balance reservation, ledger and payment actions must execute securely on the server.
+
+Do not expose unrestricted Firestore access to financial collections.
+
+## 12. FINANCIAL LEDGER AND WALLET INTEGRATION
+
+Integrate with the existing SWAS TASKS wallet.
+
+Do not create a parallel wallet.
+
+When a withdrawal request is submitted, reserve the amount using a Firestore transaction or another safe server-side atomic mechanism.
+
+Prevent:
+- Negative wallet balances.
+- Duplicate withdrawal reservations.
+- Duplicate ledger entries.
+- Duplicate payouts.
+- Unauthorized balance adjustments.
+- Incorrect balance releases.
+- Race conditions involving simultaneous withdrawals.
+
+Every balance movement must have a traceable ledger entry.
+
+Releasing a rejected withdrawal must reverse the reservation safely without deleting financial history.
+
+Successful payouts must update the correct financial records exactly once.
+
+## 13. NOTIFICATIONS AND EMAIL
+
+Connect the withdrawal system to the existing SWAS TASKS notification and email services.
+
+Notify clients when:
+- A withdrawal request is received.
+- A request is under review.
+- A request is approved.
+- A request is rejected.
+- A payment is processing.
+- A payment succeeds.
+- A payment fails.
+- Additional verification is required.
+
+Notify authorized staff when:
+- A new withdrawal request arrives.
+- A request requires review.
+- A suspicious transaction is flagged.
+- A payout fails.
+- A gateway becomes unavailable.
+
+Notify administrators when:
+- A gateway connection fails.
+- Provider credentials expire.
+- A webhook verification fails.
+- A payout is stuck.
+- Reconciliation detects a discrepancy.
+
+Use the official SWAS TASKS email identity:
+
+sswastasksorg@gmail.com
+
+Send email through a configured server-side email provider.
+
+If email is not configured, retain in-app notifications and clearly report the email configuration issue. Never pretend an email has been delivered.
+
+## 14. DESIGN AND USER EXPERIENCE
+
+Use the existing SWAS TASKS design system.
+
+Design requirements:
+- Premium corporate appearance.
+- Deep navy and clean blue interface.
+- Emerald green for successful payment statuses.
+- Amber for pending and processing.
+- Red for failed or rejected statuses.
+- Professional typography.
+- Inter font where already used.
+- Responsive desktop, tablet and mobile layouts.
+- Consistent institution logos and cards.
+- Clear financial figures.
+- Accessible buttons and forms.
+- Useful confirmation dialogs.
+- Clear loading and error states.
+- Searchable tables.
+- Clean empty states.
+- No unnecessary clutter.
+
+Suggested colours:
+- Background: #071629
+- Secondary background: #102A46
+- Primary blue: #1D70C9
+- Cyan accent: #60A5FA
+- Success: #00B981
+- Warning: #F59E0B
+- Error: #EF4444
+
+Do not change unrelated existing platform branding.
+
+### Client interface
+
+Make payout methods easy to understand.
+
+Use institution logos with their names, supported country and availability.
+
+Make withdrawal amounts and expected fees clear before submission.
+
+### Staff interface
+
+Prioritize request review, clear financial details and approval history.
+
+### Admin interface
+
+Provide a comprehensive financial control environment with gateway configuration, financial monitoring, approvals, audit logs and reconciliation.
+
+## 15. REPORTING AND RECONCILIATION
+
+Create financial reports based on actual records.
+
+Include:
+- Withdrawals by institution.
+- Withdrawals by country.
+- Withdrawals by status.
+- Total gross withdrawals.
+- Total fees.
+- Total net payouts.
+- Failed payments.
+- Processing delays.
+- Gateway performance.
+- Daily and monthly transaction reports.
+
+Provide export to CSV for authorized users.
+
+Create a reconciliation interface comparing:
+- SWAS TASKS withdrawal records.
+- Financial ledger entries.
+- Provider transaction references.
+- Verified provider payment statuses.
+
+Highlight unmatched transactions and discrepancies.
+
+Never silently alter financial records during reconciliation.
+
+## 16. TESTING REQUIREMENTS
+
+Before declaring the system complete, test all workflows.
+
+### Client tests
+- Add a payout method.
+- Validate mobile numbers and bank details.
+- Select a default method.
+- Submit a valid withdrawal.
+- Attempt an amount greater than the available balance.
+- Attempt to use a disabled gateway.
+- View withdrawal history.
+
+### Staff tests
+- View authorized withdrawal requests.
+- Inspect a request.
+- Approve where permitted.
+- Reject with a mandatory reason.
+- Escalate a request.
+- Attempt an unauthorized financial action.
+
+### Admin tests
+- Connect a test gateway.
+- Configure an institution.
+- Test provider connectivity.
+- Enable and disable an institution.
+- Review a withdrawal.
+- Approve and reject requests.
+- Process a test payout in sandbox mode.
+- Verify webhook handling.
+- Review audit logs.
+- Reconcile a transaction.
+
+### Security tests
+- Client A cannot see Client B's payout information.
+- Clients cannot approve their own withdrawals.
+- Unauthorized staff cannot access Finance Control.
+- Frontend role manipulation cannot grant access.
+- Duplicate payment requests are prevented.
+- Invalid webhooks are rejected.
+- Secrets are never returned to the frontend.
+
+Do not run real-money test payments without explicit authorization and a properly configured production account.
+
+## 17. DEPLOYMENT AND COMPLETION
+
+Work directly within the existing SWAS TASKS codebase.
+
+Implement the required:
+- Frontend pages and components.
+- Backend APIs.
+- Firestore integration.
+- Firestore Security Rules.
+- Storage rules where required.
+- Gateway adapters.
+- Webhook endpoints.
+- Financial ledger integration.
+- Notifications.
+- Email integration.
+- Validation.
+- Audit logging.
+- Automated tests.
+
+Do not stop after generating a visual interface.
+
+Do not leave important buttons inactive.
+
+Do not use fake transactions or simulated successful payments in production.
+
+If a provider requires external credentials, create the secure configuration interface and document exactly which credentials and account permissions the administrator must supply.
+
+If a provider cannot be connected because credentials or approvals are missing, label it Not Connected and leave it unavailable for real withdrawals.
+
+Preserve all existing SWAS TASKS functionality.
+
+After implementation, provide a completion report containing:
+1. Features implemented.
+2. Firebase collections reused or extended.
+3. Backend endpoints created.
+4. Security rules updated.
+5. Payment providers genuinely connected.
+6. Providers awaiting credentials or approval.
+7. Tests passed and failed.
+8. Outstanding configuration requirements.
+9. Deployment status.
+10. Any known limitations.
+
+FINAL REQUIREMENT:
+
+The finished SWAS TASKS financial system must allow clients to select their payout institutions, submit real withdrawal requests, staff to review and process authorized requests, administrators to configure genuine payment gateways and control financial operations, and the system to track actual payment results with accurate wallet balances and complete financial audit trails.
+
+Build the complete working system, not a mockup.

@@ -1,25 +1,51 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
+  Eye,
+  KeyRound,
   LogOut,
   Mail,
+  Monitor,
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Send,
   ShieldCheck,
+  Smartphone,
+  Wrench,
+  X,
 } from 'lucide-react';
 import {
   ALL_EMAIL_NOTIFICATION_TYPES,
   CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES,
+  FIREBASE_AUTH_EMAIL_TEMPLATES,
   OFFICIAL_PLATFORM_EMAIL,
+  OFFICIAL_PLATFORM_URL,
   OFFICIAL_REPLY_TO_EMAIL,
   OFFICIAL_SENDER_DISPLAY_NAME,
+  OFFICIAL_THIRTY_PLATFORM_TEMPLATES,
   PUBLIC_EMAIL_NOTIFICATION_TYPES,
+  SUPPORTED_TEMPLATE_PLACEHOLDERS,
   type EmailScope,
+  type EmailTemplateCategory,
 } from '../../config/platformIdentity';
-import { apiFetch, savePlatformSettingsSection } from '../../services/firestoreService';
+import {
+  buildCorporateEmailHtml,
+  buildCorporateEmailPlainText,
+  buildFirebaseConsoleTemplateHtml,
+  replaceTemplatePlaceholders,
+} from '../../lib/swasEmailBuilder';
+import {
+  apiFetch,
+  buildEmailPreviewSrcDoc,
+  savePlatformSettingsSection,
+  sendMaintenanceNoticeEmail,
+  sendTemplateTestEmail,
+} from '../../services/firestoreService';
 import {
   connectOfficialGmailAccount,
   disconnectOfficialGmailAccount,
@@ -56,6 +82,24 @@ interface EmailStatusApiResponse {
   verification: EmailVerificationStatus;
 }
 
+interface EditableTemplateState {
+  heading: string;
+  subject: string;
+  body: string;
+  ctaLabel: string;
+  footerText: string;
+}
+
+const STUDIO_CATEGORIES: Array<'all' | EmailTemplateCategory> = [
+  'all',
+  'Auth & Security',
+  'Onboarding & Invitations',
+  'Tasks & Bidding',
+  'Deliverables & Review',
+  'Finance & Withdrawals',
+  'Account & Announcements',
+];
+
 export function CentralEmailSettingsPanel({
   adminProfile,
   canEdit,
@@ -63,6 +107,7 @@ export function CentralEmailSettingsPanel({
   emailLogs,
 }: CentralEmailSettingsPanelProps) {
   const emailSettingsDoc = settingsDocs.find((d) => d.sectionId === 'email_configuration');
+  const isSuperAdmin = adminProfile?.role === 'SUPER_ADMIN';
 
   const [senderDisplayName, setSenderDisplayName] = useState(OFFICIAL_SENDER_DISPLAY_NAME);
   const [replyToEmail, setReplyToEmail] = useState(OFFICIAL_REPLY_TO_EMAIL);
@@ -81,18 +126,43 @@ export function CentralEmailSettingsPanel({
     }
     return init;
   });
-  const [templates, setTemplates] = useState<Record<string, { subject: string; body: string }>>(() => {
-    const init: Record<string, { subject: string; body: string }> = {};
+
+  const [templates, setTemplates] = useState<Record<string, EditableTemplateState>>(() => {
+    const init: Record<string, EditableTemplateState> = {};
     for (const def of ALL_EMAIL_NOTIFICATION_TYPES) {
-      init[def.id] = { subject: def.defaultSubject, body: def.defaultBody };
+      init[def.id] = {
+        heading: def.defaultHeading,
+        subject: def.defaultSubject,
+        body: def.defaultBody,
+        ctaLabel: def.defaultCtaLabel,
+        footerText: def.defaultFooter,
+      };
     }
     return init;
   });
 
-  const [templateScopeTab, setTemplateScopeTab] = useState<EmailScope>('public_website');
+  // Template Studio Navigation & Preview
+  const [templateScopeTab, setTemplateScopeTab] = useState<'official_30' | EmailScope>('official_30');
+  const [templateCategoryFilter, setTemplateCategoryFilter] = useState<'all' | EmailTemplateCategory>('all');
+  const [templateSearch, setTemplateSearch] = useState('');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
-    PUBLIC_EMAIL_NOTIFICATION_TYPES[0].id
+    OFFICIAL_THIRTY_PLATFORM_TEMPLATES[0]?.id || PUBLIC_EMAIL_NOTIFICATION_TYPES[0].id
   );
+  const [studioViewport, setStudioViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [studioPreviewMode, setStudioPreviewMode] = useState<'html' | 'text'>('html');
+  const [activeEditField, setActiveEditField] = useState<
+    'heading' | 'subject' | 'body' | 'ctaLabel' | 'footerText'
+  >('body');
+  const bodyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [sendingTemplateTest, setSendingTemplateTest] = useState(false);
+
+  // Firebase Auth Console Templates Section
+  const [selectedFirebaseAuthId, setSelectedFirebaseAuthId] = useState<
+    'verifyEmail' | 'resetPassword' | 'verifyAndChangeEmail' | 'recoverEmail'
+  >('verifyEmail');
+  const [firebaseViewport, setFirebaseViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [firebasePreviewTokensMode, setFirebasePreviewTokensMode] = useState<'sample' | 'raw'>('sample');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // Live backend status & verification
   const [statusData, setStatusData] = useState<EmailStatusApiResponse | null>(null);
@@ -110,13 +180,33 @@ export function CentralEmailSettingsPanel({
   const [sendingTest, setSendingTest] = useState(false);
   const [confirmTestOpen, setConfirmTestOpen] = useState(false);
 
+  // Maintenance Notice Broadcast state
+  const [maintAudience, setMaintAudience] = useState<'all' | 'workers' | 'clients' | 'admins'>('all');
+  const [maintWindow, setMaintWindow] = useState('Sunday 02:00 – 03:30 EAT');
+  const [maintSubject, setMaintSubject] = useState('SWAS TASKS – Scheduled Platform Maintenance Notice');
+  const [maintHeading, setMaintHeading] = useState('Scheduled Maintenance Window Notice');
+  const [maintBody, setMaintBody] = useState(
+    'SWAS TASKS will perform planned infrastructure maintenance to improve stability and payment reliability. Active deliverables and KES escrow balances remain safely preserved.'
+  );
+  const [sendingMaint, setSendingMaint] = useState(false);
+  const [confirmMaintOpen, setConfirmMaintOpen] = useState(false);
+
   // Gmail OAuth connector state
   const gmailConn = useGmailConnection();
   const [connectingGmail, setConnectingGmail] = useState(false);
   const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
 
-  // Delivery logs & failed records filter
-  const [logFilter, setLogFilter] = useState<'all' | 'sent' | 'failed'>('all');
+  // Delivery logs & diagnostics filters + inspector
+  const [logStatusFilter, setLogStatusFilter] = useState<
+    'all' | 'sent' | 'failed' | 'not_configured' | 'scheduled'
+  >('all');
+  const [logSearch, setLogSearch] = useState('');
+  const [logEventFilter, setLogEventFilter] = useState('all');
+  const [logStartDate, setLogStartDate] = useState('');
+  const [logEndDate, setLogEndDate] = useState('');
+  const [errorsOnly, setErrorsOnly] = useState(false);
+  const [inspectingLog, setInspectingLog] = useState<EmailLogRecord | null>(null);
+  const [inspectorMode, setInspectorMode] = useState<'html' | 'text'>('html');
   const [retryingId, setRetryingId] = useState<string | null>(null);
 
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'warn' | 'err'; text: string } | null>(
@@ -172,15 +262,27 @@ export function CentralEmailSettingsPanel({
     }
 
     if (cfg.templates && typeof cfg.templates === 'object') {
-      const savedTpl = cfg.templates as Record<string, { subject?: string; body?: string }>;
+      const savedTpl = cfg.templates as Record<
+        string,
+        {
+          heading?: string;
+          subject?: string;
+          body?: string;
+          ctaLabel?: string;
+          footerText?: string;
+        }
+      >;
       setTemplates((prev) => {
         const next = { ...prev };
         for (const def of ALL_EMAIL_NOTIFICATION_TYPES) {
           const override = savedTpl[def.id];
           if (override) {
             next[def.id] = {
+              heading: normalizeLegacyEmail(override.heading || def.defaultHeading),
               subject: normalizeLegacyEmail(override.subject || def.defaultSubject),
               body: normalizeLegacyEmail(override.body || def.defaultBody),
+              ctaLabel: override.ctaLabel || def.defaultCtaLabel,
+              footerText: normalizeLegacyEmail(override.footerText || def.defaultFooter),
             };
           }
         }
@@ -208,13 +310,49 @@ export function CentralEmailSettingsPanel({
     void fetchEmailStatus();
   }, [fetchEmailStatus, gmailConn.connected]);
 
+  const activeScopeEvents = useMemo(() => {
+    const base =
+      templateScopeTab === 'official_30'
+        ? OFFICIAL_THIRTY_PLATFORM_TEMPLATES
+        : templateScopeTab === 'public_website'
+        ? PUBLIC_EMAIL_NOTIFICATION_TYPES
+        : CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES;
+    const q = templateSearch.trim().toLowerCase();
+    return base.filter((evt) => {
+      if (templateCategoryFilter !== 'all' && evt.category !== templateCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        evt.label.toLowerCase().includes(q) ||
+        evt.id.toLowerCase().includes(q) ||
+        evt.description.toLowerCase().includes(q) ||
+        evt.defaultSubject.toLowerCase().includes(q)
+      );
+    });
+  }, [templateScopeTab, templateCategoryFilter, templateSearch]);
+
   useEffect(() => {
-    setSelectedTemplateId(
-      templateScopeTab === 'public_website'
-        ? PUBLIC_EMAIL_NOTIFICATION_TYPES[0].id
-        : CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES[0].id
-    );
-  }, [templateScopeTab]);
+    if (
+      activeScopeEvents.length > 0 &&
+      !activeScopeEvents.some((e) => e.id === selectedTemplateId)
+    ) {
+      setSelectedTemplateId(activeScopeEvents[0].id);
+    }
+  }, [activeScopeEvents, selectedTemplateId]);
+
+  const copyToClipboard = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 2200);
+    } catch {
+      setFeedback({
+        type: 'warn',
+        text: 'Clipboard copy was blocked by the browser. Select the text manually to copy.',
+      });
+    }
+  };
 
   const handleSaveAllEmailSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -222,6 +360,34 @@ export function CentralEmailSettingsPanel({
     setSavingSettings(true);
     setFeedback(null);
     try {
+      const serializedTemplates: Record<
+        string,
+        EditableTemplateState & { customized: boolean }
+      > = {};
+      for (const def of ALL_EMAIL_NOTIFICATION_TYPES) {
+        const cur = templates[def.id] || {
+          heading: def.defaultHeading,
+          subject: def.defaultSubject,
+          body: def.defaultBody,
+          ctaLabel: def.defaultCtaLabel,
+          footerText: def.defaultFooter,
+        };
+        const isCustomized =
+          cur.heading.trim() !== def.defaultHeading.trim() ||
+          cur.subject.trim() !== def.defaultSubject.trim() ||
+          cur.body.trim() !== def.defaultBody.trim() ||
+          cur.ctaLabel.trim() !== def.defaultCtaLabel.trim() ||
+          cur.footerText.trim() !== def.defaultFooter.trim();
+        serializedTemplates[def.id] = {
+          heading: cur.heading,
+          subject: cur.subject,
+          body: cur.body,
+          ctaLabel: cur.ctaLabel,
+          footerText: cur.footerText,
+          customized: isCustomized,
+        };
+      }
+
       await savePlatformSettingsSection(adminProfile, 'email_configuration', {
         officialEmail: OFFICIAL_PLATFORM_EMAIL,
         senderDisplayName: senderDisplayName.trim() || OFFICIAL_SENDER_DISPLAY_NAME,
@@ -236,12 +402,12 @@ export function CentralEmailSettingsPanel({
           hourlyLimit: Math.max(10, Number(hourlyLimit) || 120),
           dailyLimit: Math.max(50, Number(dailyLimit) || 1000),
           notificationRules,
-          templates,
+          templates: serializedTemplates,
         },
       });
       setFeedback({
         type: 'ok',
-        text: 'Official email sender identity, notification routing rules, and templates saved to Firestore.',
+        text: 'Official email identity, notification toggles, and customized template overrides saved to Firestore.',
       });
       void fetchEmailStatus();
     } catch (err) {
@@ -267,7 +433,9 @@ export function CentralEmailSettingsPanel({
       } else {
         setFeedback({
           type: 'err',
-          text: snap.lastError || `Google authorization completed, but account did not match ${OFFICIAL_PLATFORM_EMAIL}.`,
+          text:
+            snap.lastError ||
+            `Google authorization completed, but account did not match ${OFFICIAL_PLATFORM_EMAIL}.`,
         });
       }
       void fetchEmailStatus();
@@ -348,6 +516,77 @@ export function CentralEmailSettingsPanel({
     setConfirmTestOpen(true);
   };
 
+  const handleSendTemplateTest = async () => {
+    const target = (testRecipient || adminProfile?.email || '').trim();
+    if (!target) {
+      setFeedback({
+        type: 'err',
+        text: 'Enter a Recipient Email in the Test Email box above before sending a template test.',
+      });
+      return;
+    }
+    setSendingTemplateTest(true);
+    setFeedback(null);
+    try {
+      const res = await sendTemplateTestEmail({
+        recipientEmail: target,
+        templateId: selectedEventDef.id,
+        subject: selectedTemplate.subject,
+        heading: selectedTemplate.heading,
+        bodyText: selectedTemplate.body,
+        ctaLabel: selectedTemplate.ctaLabel,
+        ctaUrl: `${OFFICIAL_PLATFORM_URL}${selectedEventDef.defaultCtaPath}`,
+        footerText: selectedTemplate.footerText,
+      });
+      if (res.delivery.sent) {
+        setFeedback({
+          type: 'ok',
+          text:
+            res.delivery.detail ||
+            `Live rendered test for "${selectedEventDef.label}" sent to ${target}.`,
+        });
+      } else if (res.delivery.status === 'not_configured') {
+        setFeedback({ type: 'warn', text: res.delivery.error || res.delivery.detail || 'Email service not configured.' });
+      } else {
+        setFeedback({ type: 'err', text: res.delivery.error || res.delivery.detail || 'Template test failed.' });
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to send template test email.',
+      });
+    } finally {
+      setSendingTemplateTest(false);
+    }
+  };
+
+  const handleDispatchMaintenanceNotice = async () => {
+    setSendingMaint(true);
+    setFeedback(null);
+    try {
+      const res = await sendMaintenanceNoticeEmail({
+        audience: maintAudience,
+        scheduledWindow: maintWindow.trim() || 'Upcoming maintenance window',
+        subject: maintSubject.trim(),
+        heading: maintHeading.trim(),
+        bodyText: maintBody.trim(),
+      });
+      setFeedback({
+        type: res.sentCount > 0 ? 'ok' : 'warn',
+        text: `Maintenance notice processed for ${res.targetedCount} recipient(s): ${res.sentCount} dispatched (${res.scheduledWindow}). Check Email Delivery Logs below for per-recipient delivery status.`,
+      });
+      setConfirmMaintOpen(false);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Maintenance notice dispatch failed.',
+      });
+      setConfirmMaintOpen(false);
+    } finally {
+      setSendingMaint(false);
+    }
+  };
+
   const handleRetryEmail = async (emailLogId: string) => {
     setRetryingId(emailLogId);
     setFeedback(null);
@@ -374,6 +613,35 @@ export function CentralEmailSettingsPanel({
     }
   };
 
+  const insertPlaceholderIntoField = (token: string) => {
+    if (activeEditField === 'body' && bodyTextareaRef.current) {
+      const el = bodyTextareaRef.current;
+      const start = el.selectionStart ?? selectedTemplate.body.length;
+      const end = el.selectionEnd ?? selectedTemplate.body.length;
+      const nextBody =
+        selectedTemplate.body.slice(0, start) + token + selectedTemplate.body.slice(end);
+      setTemplates((prev) => ({
+        ...prev,
+        [selectedEventDef.id]: { ...selectedTemplate, body: nextBody },
+      }));
+      window.setTimeout(() => {
+        el.focus();
+        el.setSelectionRange(start + token.length, start + token.length);
+      }, 0);
+      return;
+    }
+
+    setTemplates((prev) => ({
+      ...prev,
+      [selectedEventDef.id]: {
+        ...selectedTemplate,
+        [activeEditField]: `${selectedTemplate[activeEditField] || ''}${
+          selectedTemplate[activeEditField] ? ' ' : ''
+        }${token}`,
+      },
+    }));
+  };
+
   const sortedLogs = useMemo(
     () =>
       [...emailLogs].sort(
@@ -382,22 +650,79 @@ export function CentralEmailSettingsPanel({
     [emailLogs]
   );
 
+  const distinctLogEvents = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of sortedLogs) {
+      if (l.eventType) set.add(l.eventType);
+    }
+    return Array.from(set).sort();
+  }, [sortedLogs]);
+
   const sentCount = useMemo(
-    () => sortedLogs.filter((l) => l.status === 'sent').length,
+    () => sortedLogs.filter((l) => l.status === 'sent' || l.status === 'delivered' || l.status === 'accepted').length,
     [sortedLogs]
   );
   const failedCount = useMemo(
-    () => sortedLogs.filter((l) => l.status === 'failed' || l.status === 'not_configured').length,
+    () =>
+      sortedLogs.filter(
+        (l) =>
+          l.status === 'failed' ||
+          l.status === 'not_configured' ||
+          l.status === 'bounced' ||
+          l.status === 'rejected'
+      ).length,
     [sortedLogs]
   );
 
   const filteredLogs = useMemo(() => {
-    if (logFilter === 'sent') return sortedLogs.filter((l) => l.status === 'sent');
-    if (logFilter === 'failed') {
-      return sortedLogs.filter((l) => l.status === 'failed' || l.status === 'not_configured');
-    }
-    return sortedLogs;
-  }, [logFilter, sortedLogs]);
+    const q = logSearch.trim().toLowerCase();
+    const startMs = logStartDate ? new Date(`${logStartDate}T00:00:00.000Z`).getTime() : null;
+    const endMs = logEndDate ? new Date(`${logEndDate}T23:59:59.999Z`).getTime() : null;
+
+    return sortedLogs.filter((l) => {
+      if (
+        logStatusFilter === 'sent' &&
+        !['sent', 'delivered', 'accepted'].includes(l.status)
+      ) {
+        return false;
+      }
+      if (
+        logStatusFilter === 'failed' &&
+        !['failed', 'not_configured', 'bounced', 'rejected', 'deferred'].includes(l.status)
+      ) {
+        return false;
+      }
+      if (logStatusFilter === 'not_configured' && l.status !== 'not_configured') return false;
+      if (logStatusFilter === 'scheduled' && l.status !== 'scheduled') return false;
+      if (
+        errorsOnly &&
+        !['failed', 'not_configured', 'bounced', 'rejected', 'deferred'].includes(l.status)
+      ) {
+        return false;
+      }
+      if (logEventFilter !== 'all' && l.eventType !== logEventFilter) return false;
+      if (startMs !== null || endMs !== null) {
+        const ts = new Date(l.createdAt).getTime();
+        if (startMs !== null && ts < startMs) return false;
+        if (endMs !== null && ts > endMs) return false;
+      }
+      if (!q) return true;
+      return (
+        l.recipientEmail.toLowerCase().includes(q) ||
+        l.subject.toLowerCase().includes(q) ||
+        l.eventType.toLowerCase().includes(q) ||
+        (l.errorDetail || '').toLowerCase().includes(q)
+      );
+    });
+  }, [
+    sortedLogs,
+    logStatusFilter,
+    errorsOnly,
+    logEventFilter,
+    logStartDate,
+    logEndDate,
+    logSearch,
+  ]);
 
   const {
     page: logPage,
@@ -430,24 +755,102 @@ export function CentralEmailSettingsPanel({
     [sortedLogs]
   );
 
-  const activeScopeEvents =
-    templateScopeTab === 'public_website'
-      ? PUBLIC_EMAIL_NOTIFICATION_TYPES
-      : CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES;
-
   const selectedEventDef =
-    ALL_EMAIL_NOTIFICATION_TYPES.find((e) => e.id === selectedTemplateId) || activeScopeEvents[0];
-  const selectedTemplate = templates[selectedEventDef.id] || {
+    ALL_EMAIL_NOTIFICATION_TYPES.find((e) => e.id === selectedTemplateId) ||
+    activeScopeEvents[0] ||
+    OFFICIAL_THIRTY_PLATFORM_TEMPLATES[0];
+
+  const selectedTemplate: EditableTemplateState = templates[selectedEventDef.id] || {
+    heading: selectedEventDef.defaultHeading,
     subject: selectedEventDef.defaultSubject,
     body: selectedEventDef.defaultBody,
+    ctaLabel: selectedEventDef.defaultCtaLabel,
+    footerText: selectedEventDef.defaultFooter,
   };
+
+  const sampleVarsMap = useMemo(() => {
+    const vars: Record<string, string> = {};
+    for (const ph of SUPPORTED_TEMPLATE_PLACEHOLDERS) {
+      vars[ph.token.replace(/%/g, '')] = ph.sampleValue;
+    }
+    if (adminProfile?.displayName) vars.DISPLAY_NAME = adminProfile.displayName;
+    if (testRecipient || adminProfile?.email) {
+      vars.EMAIL = (testRecipient || adminProfile?.email || '').trim();
+    }
+    vars.LINK = `${OFFICIAL_PLATFORM_URL}${selectedEventDef.defaultCtaPath}`;
+    return vars;
+  }, [adminProfile?.displayName, adminProfile?.email, selectedEventDef.defaultCtaPath, testRecipient]);
+
+  const studioPreviewHtml = useMemo(
+    () =>
+      buildCorporateEmailHtml({
+        subject: selectedTemplate.subject,
+        title: selectedTemplate.heading || selectedTemplate.subject,
+        categoryLabel: selectedEventDef.category,
+        bodyText: selectedTemplate.body,
+        ctaLabel: selectedTemplate.ctaLabel,
+        ctaUrl: `${OFFICIAL_PLATFORM_URL}${selectedEventDef.defaultCtaPath}`,
+        footerText: selectedTemplate.footerText || footerText,
+        securityNote: selectedEventDef.securityNote,
+        signatureHtml,
+        includeSignature: true,
+        vars: sampleVarsMap,
+      }),
+    [selectedTemplate, selectedEventDef, footerText, signatureHtml, sampleVarsMap]
+  );
+
+  const studioPreviewPlainText = useMemo(
+    () =>
+      buildCorporateEmailPlainText({
+        subject: selectedTemplate.subject,
+        title: selectedTemplate.heading || selectedTemplate.subject,
+        categoryLabel: selectedEventDef.category,
+        bodyText: selectedTemplate.body,
+        ctaLabel: selectedTemplate.ctaLabel,
+        ctaUrl: `${OFFICIAL_PLATFORM_URL}${selectedEventDef.defaultCtaPath}`,
+        footerText: selectedTemplate.footerText || footerText,
+        securityNote: selectedEventDef.securityNote,
+        vars: sampleVarsMap,
+      }),
+    [selectedTemplate, selectedEventDef, footerText, sampleVarsMap]
+  );
+
+  const selectedFirebaseSpec =
+    FIREBASE_AUTH_EMAIL_TEMPLATES.find((f) => f.id === selectedFirebaseAuthId) ||
+    FIREBASE_AUTH_EMAIL_TEMPLATES[0];
+
+  const firebaseConsoleRawHtml = useMemo(
+    () => buildFirebaseConsoleTemplateHtml(selectedFirebaseSpec),
+    [selectedFirebaseSpec]
+  );
+
+  const firebasePreviewSrcDoc = useMemo(() => {
+    if (firebasePreviewTokensMode === 'raw') {
+      return firebaseConsoleRawHtml;
+    }
+    return replaceTemplatePlaceholders(
+      firebaseConsoleRawHtml,
+      {
+        DISPLAY_NAME: adminProfile?.displayName || 'Wanjiku Kamau',
+        EMAIL: adminProfile?.email || 'wanjiku.kamau@example.com',
+        LINK: `${OFFICIAL_PLATFORM_URL}/auth/action?mode=${selectedFirebaseSpec.actionMode}&oobCode=DEMO_CODE`,
+      },
+      { escapeHtml: true }
+    );
+  }, [
+    firebasePreviewTokensMode,
+    firebaseConsoleRawHtml,
+    adminProfile?.displayName,
+    adminProfile?.email,
+    selectedFirebaseSpec.actionMode,
+  ]);
 
   return (
     <div className="space-y-6">
       {/* Official Gmail Organization Account Connection Card */}
       <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
+          <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <h2 className="typo-card-heading text-[#172B46]">
                 Official Organization Gmail Connection
@@ -469,7 +872,7 @@ export function CentralEmailSettingsPanel({
               type="button"
               disabled={!canEdit || connectingGmail || gmailConn.checking}
               onClick={() => void handleConnectGmail()}
-              className="inline-flex items-center gap-2.5 px-4 py-2 bg-white hover:bg-[#F8FAFC] text-[#1F1F1F] border border-[#747775]/60 rounded-md text-sm font-medium transition-colors disabled:opacity-50"
+              className="inline-flex items-center gap-2.5 px-4 py-2 bg-white hover:bg-[#F8FAFC] text-[#1F1F1F] border border-[#747775]/60 rounded-md text-sm font-medium transition-colors disabled:opacity-50 whitespace-nowrap"
             >
               <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
                 <path
@@ -502,7 +905,7 @@ export function CentralEmailSettingsPanel({
               type="button"
               disabled={gmailConn.checking}
               onClick={() => void handleCheckGmailAuth()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 typo-meta font-medium text-[#172B46] bg-[#F3F6FA] hover:bg-slate-200 border border-slate-200 rounded-md disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3 py-2 typo-meta font-medium text-[#172B46] bg-[#F3F6FA] hover:bg-slate-200 border border-slate-200 rounded-md disabled:opacity-50 whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${gmailConn.checking ? 'animate-spin' : ''}`} />
               Check Authorization & Sending
@@ -513,7 +916,7 @@ export function CentralEmailSettingsPanel({
                 type="button"
                 disabled={!canEdit}
                 onClick={() => setConfirmDisconnectOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 typo-meta font-medium text-[#D34552] bg-white hover:bg-red-50 border border-[#D34552]/30 rounded-md disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-2 typo-meta font-medium text-[#D34552] bg-white hover:bg-red-50 border border-[#D34552]/30 rounded-md disabled:opacity-50 whitespace-nowrap"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 Disconnect
@@ -572,7 +975,7 @@ export function CentralEmailSettingsPanel({
               type="button"
               disabled={!canEdit || connectingGmail}
               onClick={() => void handleConnectGmail()}
-              className="px-3 py-1.5 typo-small font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md shrink-0"
+              className="px-3 py-1.5 typo-small font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md shrink-0 whitespace-nowrap"
             >
               Refresh Gmail Session
             </button>
@@ -585,9 +988,7 @@ export function CentralEmailSettingsPanel({
               <AlertTriangle className="w-4 h-4 shrink-0" />
               Provider Diagnostics & Recent Errors
             </p>
-            {gmailConn.lastError ? (
-              <p className="text-[#172B46]">{gmailConn.lastError}</p>
-            ) : null}
+            {gmailConn.lastError ? <p className="text-[#172B46]">{gmailConn.lastError}</p> : null}
             {recentFailedLogs.map((l) => (
               <p key={l.emailLogId} className="text-xs text-[#75869D]">
                 <span className="font-mono text-[#172B46]">{l.recipientEmail}</span>:{' '}
@@ -619,7 +1020,7 @@ export function CentralEmailSettingsPanel({
 
       {feedback ? (
         <div
-          className={`p-3 rounded-md typo-meta border ${
+          className={`p-3 rounded-md typo-meta border flex items-center justify-between gap-2 ${
             feedback.type === 'ok'
               ? 'bg-emerald-50 border-emerald-200 text-[#15966B]'
               : feedback.type === 'warn'
@@ -627,7 +1028,10 @@ export function CentralEmailSettingsPanel({
               : 'bg-red-50 border-red-200 text-[#D34552]'
           }`}
         >
-          {feedback.text}
+          <span>{feedback.text}</span>
+          <button type="button" onClick={() => setFeedback(null)} aria-label="Dismiss notice">
+            <X className="w-4 h-4" />
+          </button>
         </div>
       ) : null}
 
@@ -712,29 +1116,25 @@ export function CentralEmailSettingsPanel({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block typo-label text-[#172B46] mb-1">
-                  Hourly Send Limit
-                </label>
+                <label className="block typo-label text-[#172B46] mb-1">Hourly Send Limit</label>
                 <input
                   type="number"
                   min={10}
                   max={10000}
                   value={hourlyLimit}
                   onChange={(e) => setHourlyLimit(Number(e.target.value) || 120)}
-                  className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                  className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
                 />
               </div>
               <div>
-                <label className="block typo-label text-[#172B46] mb-1">
-                  Daily Send Limit
-                </label>
+                <label className="block typo-label text-[#172B46] mb-1">Daily Send Limit</label>
                 <input
                   type="number"
                   min={50}
                   max={100000}
                   value={dailyLimit}
                   onChange={(e) => setDailyLimit(Number(e.target.value) || 1000)}
-                  className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                  className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
                 />
               </div>
             </div>
@@ -767,7 +1167,7 @@ export function CentralEmailSettingsPanel({
           <button
             type="submit"
             disabled={!canEdit || savingSettings}
-            className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-50 whitespace-nowrap"
           >
             <Save className="w-4 h-4" />
             {savingSettings ? 'Saving Email Settings...' : 'Save Official Email Settings'}
@@ -787,7 +1187,7 @@ export function CentralEmailSettingsPanel({
               type="button"
               onClick={() => void fetchEmailStatus()}
               disabled={loadingStatus}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 typo-meta font-medium text-[#172B46] bg-[#F3F6FA] hover:bg-slate-200 border border-slate-200 rounded-md"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 typo-meta font-medium text-[#172B46] bg-[#F3F6FA] hover:bg-slate-200 border border-slate-200 rounded-md whitespace-nowrap"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingStatus ? 'animate-spin' : ''}`} />
               Refresh Checks
@@ -878,94 +1278,411 @@ export function CentralEmailSettingsPanel({
                 'Authenticate via Gmail SMTP App Password or verified custom domain DKIM selectors.'}
             </p>
             <p className="text-[#75869D] pt-1">
-              In Firebase Console → Authentication → Templates, ensure sender Reply-To is also set to{' '}
-              <span className="font-mono text-[#172B46]">{OFFICIAL_PLATFORM_EMAIL}</span> so Firebase
-              verification and password reset emails share one unified identity.
+              Action URL route ready at{' '}
+              <span className="font-mono text-[#172B46]">{OFFICIAL_PLATFORM_URL}/auth/action</span> for
+              all 4 Firebase Authentication templates below.
             </p>
           </div>
         </div>
       </div>
 
-      {/* Test Email Dispatch Card */}
-      <form
-        onSubmit={handleSendTestEmail}
-        className="bg-white border border-slate-200 rounded-lg p-6 space-y-4"
-      >
-        <div className="flex items-center justify-between gap-3">
+      {/* Quick Operational Dispatchers: Test Email & Maintenance Notice Broadcast */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <form
+          onSubmit={handleSendTestEmail}
+          className="bg-white border border-slate-200 rounded-lg p-6 space-y-4"
+        >
           <div>
             <h2 className="typo-card-heading text-[#172B46]">Test Email Function</h2>
             <p className="typo-meta text-[#75869D] mt-0.5">
-              Attempts a real submission from <span className="font-mono">{OFFICIAL_PLATFORM_EMAIL}</span>{' '}
-              and logs the provider response below. Delivery is only marked Sent upon provider confirmation.
+              Attempts a live corporate email dispatch from{' '}
+              <span className="font-mono">{OFFICIAL_PLATFORM_EMAIL}</span> and records the result.
             </p>
           </div>
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="space-y-3">
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Recipient Email</label>
+              <input
+                type="email"
+                required
+                value={testRecipient}
+                onChange={(e) => setTestRecipient(e.target.value)}
+                placeholder="recipient@example.com"
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Test Subject</label>
+              <input
+                type="text"
+                required
+                value={testSubject}
+                onChange={(e) => setTestSubject(e.target.value)}
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Message Body</label>
+              <textarea
+                rows={3}
+                required
+                value={testMessage}
+                onChange={(e) => setTestMessage(e.target.value)}
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={!canEdit || sendingTest}
+            className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#102B50] hover:bg-[#172B46] rounded-md disabled:opacity-50 whitespace-nowrap"
+          >
+            <Send className="w-4 h-4" />
+            {sendingTest ? 'Dispatching Test Email...' : 'Send Test Email'}
+          </button>
+        </form>
+
+        {/* Scheduled Maintenance Notification Dispatcher (Template 31) */}
+        <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="typo-card-heading text-[#172B46] flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-[#1265C8]" />
+                <span>Scheduled Maintenance Broadcast</span>
+              </h2>
+              <p className="typo-meta text-[#75869D] mt-0.5">
+                Dispatches Template #31 maintenance notices across active SWAS TASKS users or staff.
+              </p>
+            </div>
+            <StatusText
+              status={isSuperAdmin ? 'verified' : 'pending'}
+              label={isSuperAdmin ? 'Super Admin Authorized' : 'Super Admin Only'}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Target Audience</label>
+              <select
+                value={maintAudience}
+                onChange={(e) =>
+                  setMaintAudience(e.target.value as 'all' | 'workers' | 'clients' | 'admins')
+                }
+                disabled={!isSuperAdmin}
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+              >
+                <option value="all">All Active Platform Accounts</option>
+                <option value="workers">Workers Only</option>
+                <option value="clients">Clients Only</option>
+                <option value="admins">Admins &amp; Staff Only</option>
+              </select>
+            </div>
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Maintenance Window</label>
+              <input
+                type="text"
+                value={maintWindow}
+                onChange={(e) => setMaintWindow(e.target.value)}
+                disabled={!isSuperAdmin}
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Subject</label>
+              <input
+                type="text"
+                value={maintSubject}
+                onChange={(e) => setMaintSubject(e.target.value)}
+                disabled={!isSuperAdmin}
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Banner Heading</label>
+              <input
+                type="text"
+                value={maintHeading}
+                onChange={(e) => setMaintHeading(e.target.value)}
+                disabled={!isSuperAdmin}
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+          </div>
+
           <div>
-            <label className="block typo-label text-[#172B46] mb-1">Recipient Email</label>
-            <input
-              type="email"
-              required
-              value={testRecipient}
-              onChange={(e) => setTestRecipient(e.target.value)}
-              placeholder="recipient@example.com"
+            <label className="block typo-label text-[#172B46] mb-1">Notice Body</label>
+            <textarea
+              rows={2}
+              value={maintBody}
+              onChange={(e) => setMaintBody(e.target.value)}
+              disabled={!isSuperAdmin}
               className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
             />
           </div>
-          <div className="md:col-span-2">
-            <label className="block typo-label text-[#172B46] mb-1">Test Subject</label>
-            <input
-              type="text"
-              required
-              value={testSubject}
-              onChange={(e) => setTestSubject(e.target.value)}
-              className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
-            />
+
+          <button
+            type="button"
+            disabled={!isSuperAdmin || sendingMaint || !maintBody.trim()}
+            onClick={() => setConfirmMaintOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-50 whitespace-nowrap"
+          >
+            <Send className="w-4 h-4" />
+            {sendingMaint ? 'Broadcasting Notice...' : 'Send Maintenance Notice'}
+          </button>
+        </div>
+      </div>
+
+      {/* 4 Firebase Authentication Console Email Templates (Copy-Ready HTML + Action URL Setup) */}
+      <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h2 className="typo-card-heading text-[#172B46] flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#1265C8]" />
+              <span>Firebase Authentication Console Email Templates (4)</span>
+            </h2>
+            <p className="typo-meta text-[#75869D] mt-0.5">
+              Firebase Auth dispatches its 4 core identity emails directly from Google Firebase. Copy each
+              branded HTML block into{' '}
+              <strong className="text-[#172B46]">Firebase Console → Authentication → Templates</strong>{' '}
+              and set Action URL to{' '}
+              <span className="font-mono text-[#172B46]">{OFFICIAL_PLATFORM_URL}/auth/action</span>.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {FIREBASE_AUTH_EMAIL_TEMPLATES.map((spec) => (
+              <button
+                key={spec.id}
+                type="button"
+                onClick={() => setSelectedFirebaseAuthId(spec.id)}
+                className={`px-3 py-1.5 typo-small font-medium rounded-md border transition-colors whitespace-nowrap ${
+                  selectedFirebaseAuthId === spec.id
+                    ? 'bg-[#050A12] text-[#00D98B] border-[#050A12]'
+                    : 'bg-white text-[#172B46] border-slate-200 hover:bg-[#F3F6FA]'
+                }`}
+              >
+                {spec.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        <div>
-          <label className="block typo-label text-[#172B46] mb-1">Message Body</label>
-          <textarea
-            rows={2}
-            required
-            value={testMessage}
-            onChange={(e) => setTestMessage(e.target.value)}
-            className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
-          />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="lg:col-span-5 space-y-3 bg-[#F3F6FA] border border-slate-200 rounded-md p-4">
+            <div className="space-y-1">
+              <p className="typo-small font-semibold text-[#1265C8] uppercase tracking-wider">
+                Firebase Console Template · {selectedFirebaseSpec.firebaseTemplateName}
+              </p>
+              <h3 className="typo-card-heading text-[#172B46]">{selectedFirebaseSpec.label}</h3>
+              <p className="typo-small text-[#75869D]">{selectedFirebaseSpec.description}</p>
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <div className="p-2.5 bg-white border border-slate-200 rounded flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[#75869D] block">Sender Name &amp; Reply-To</span>
+                  <span className="font-mono text-[#172B46] block truncate">
+                    {OFFICIAL_SENDER_DISPLAY_NAME} · {OFFICIAL_PLATFORM_EMAIL}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copyToClipboard('fb_reply', OFFICIAL_PLATFORM_EMAIL)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-200 rounded text-[#172B46] hover:bg-[#F3F6FA] shrink-0 whitespace-nowrap"
+                >
+                  {copiedKey === 'fb_reply' ? (
+                    <Check className="w-3.5 h-3.5 text-[#15966B]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === 'fb_reply' ? 'Copied' : 'Copy Email'}
+                </button>
+              </div>
+
+              <div className="p-2.5 bg-white border border-slate-200 rounded flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[#75869D] block">Custom Action URL (Set in Console)</span>
+                  <span className="font-mono text-[#172B46] block truncate">
+                    {selectedFirebaseSpec.actionUrl}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void copyToClipboard('fb_url', selectedFirebaseSpec.actionUrl)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-200 rounded text-[#172B46] hover:bg-[#F3F6FA] shrink-0 whitespace-nowrap"
+                >
+                  {copiedKey === 'fb_url' ? (
+                    <Check className="w-3.5 h-3.5 text-[#15966B]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === 'fb_url' ? 'Copied' : 'Copy URL'}
+                </button>
+              </div>
+
+              <div className="p-2.5 bg-white border border-slate-200 rounded flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[#75869D] block">Subject Line</span>
+                  <span className="font-medium text-[#172B46] block truncate">
+                    {selectedFirebaseSpec.subject}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void copyToClipboard(`fb_subj_${selectedFirebaseSpec.id}`, selectedFirebaseSpec.subject)
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-200 rounded text-[#172B46] hover:bg-[#F3F6FA] shrink-0 whitespace-nowrap"
+                >
+                  {copiedKey === `fb_subj_${selectedFirebaseSpec.id}` ? (
+                    <Check className="w-3.5 h-3.5 text-[#15966B]" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  {copiedKey === `fb_subj_${selectedFirebaseSpec.id}` ? 'Copied' : 'Copy Subject'}
+                </button>
+              </div>
+
+              <div className="p-2.5 bg-white border border-slate-200 rounded space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[#172B46]">
+                    Firebase Console HTML (Preserves %DISPLAY_NAME%, %EMAIL%, %LINK%)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyToClipboard(`fb_html_${selectedFirebaseSpec.id}`, firebaseConsoleRawHtml)
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#1265C8] text-white rounded hover:bg-[#102B50] shrink-0 whitespace-nowrap"
+                  >
+                    {copiedKey === `fb_html_${selectedFirebaseSpec.id}` ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {copiedKey === `fb_html_${selectedFirebaseSpec.id}`
+                      ? 'HTML Copied'
+                      : 'Copy Console HTML'}
+                  </button>
+                </div>
+                <p className="text-[#75869D] leading-relaxed">
+                  Paste directly into Firebase Console HTML source mode. Tokens{' '}
+                  <span className="font-mono text-[#172B46]">
+                    {selectedFirebaseSpec.supportedPlaceholders.join(', ')}
+                  </span>{' '}
+                  remain intact for Firebase substitution.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 border border-slate-200 rounded-md overflow-hidden flex flex-col">
+            <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <span className="typo-small font-semibold text-[#172B46]">
+                Firebase Auth Branded Preview
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded border border-slate-200 bg-white p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setFirebasePreviewTokensMode('sample')}
+                    className={`px-2 py-0.5 rounded font-medium ${
+                      firebasePreviewTokensMode === 'sample'
+                        ? 'bg-[#1265C8] text-white'
+                        : 'text-[#75869D]'
+                    }`}
+                  >
+                    Sample Values
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFirebasePreviewTokensMode('raw')}
+                    className={`px-2 py-0.5 rounded font-medium ${
+                      firebasePreviewTokensMode === 'raw'
+                        ? 'bg-[#1265C8] text-white'
+                        : 'text-[#75869D]'
+                    }`}
+                  >
+                    Raw %TOKENS%
+                  </button>
+                </div>
+                <div className="inline-flex rounded border border-slate-200 bg-white p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setFirebaseViewport('desktop')}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-medium ${
+                      firebaseViewport === 'desktop'
+                        ? 'bg-[#102B50] text-white'
+                        : 'text-[#75869D]'
+                    }`}
+                  >
+                    <Monitor className="w-3 h-3" />
+                    Desktop
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFirebaseViewport('mobile')}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-medium ${
+                      firebaseViewport === 'mobile'
+                        ? 'bg-[#102B50] text-white'
+                        : 'text-[#75869D]'
+                    }`}
+                  >
+                    <Smartphone className="w-3 h-3" />
+                    Mobile
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div className="bg-[#EEF2F6] p-3 flex justify-center overflow-x-auto">
+              <iframe
+                title={`Firebase Auth Template ${selectedFirebaseSpec.id}`}
+                sandbox=""
+                srcDoc={firebasePreviewSrcDoc}
+                style={{ width: firebaseViewport === 'mobile' ? '375px' : '100%' }}
+                className="h-[400px] bg-white border border-slate-200 rounded transition-all"
+              />
+            </div>
+          </div>
         </div>
+      </div>
 
-        <button
-          type="submit"
-          disabled={!canEdit || sendingTest}
-          className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#102B50] hover:bg-[#172B46] rounded-md disabled:opacity-50"
-        >
-          <Send className="w-4 h-4" />
-          {sendingTest ? 'Dispatching Test Email...' : 'Send Test Email'}
-        </button>
-      </form>
-
-      {/* Notification Settings & Template Management */}
+      {/* 30+ Official Platform Email Templates Studio & Live Preview */}
       <form
         onSubmit={handleSaveAllEmailSettings}
         className="bg-white border border-slate-200 rounded-lg p-6 space-y-5"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div>
             <h2 className="typo-card-heading text-[#172B46]">
-              Email Notification Settings & Templates
+              SWAS TASKS Branded Email Template Studio ({OFFICIAL_THIRTY_PLATFORM_TEMPLATES.length} Core + Legacy Events)
             </h2>
             <p className="typo-meta text-[#75869D] mt-0.5">
-              Control which automated emails dispatch from <span className="font-mono">{OFFICIAL_PLATFORM_EMAIL}</span>{' '}
-              and customize branded subject/body templates across both platforms.
+              Customize live automatic platform emails dispatched from{' '}
+              <span className="font-mono">{OFFICIAL_PLATFORM_EMAIL}</span>, insert placeholders, inspect
+              desktop/mobile HTML &amp; plain text, and test any template live.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTemplateScopeTab('official_30')}
+              className={`px-3 py-1.5 typo-nav rounded-md border transition-colors whitespace-nowrap ${
+                templateScopeTab === 'official_30'
+                  ? 'bg-[#1265C8] text-white border-[#1265C8]'
+                  : 'bg-white text-[#172B46] border-slate-200 hover:bg-[#E9F2FF]'
+              }`}
+            >
+              Official Catalog ({OFFICIAL_THIRTY_PLATFORM_TEMPLATES.length})
+            </button>
             <button
               type="button"
               onClick={() => setTemplateScopeTab('public_website')}
-              className={`px-3 py-1.5 typo-nav rounded-md border transition-colors ${
+              className={`px-3 py-1.5 typo-nav rounded-md border transition-colors whitespace-nowrap ${
                 templateScopeTab === 'public_website'
                   ? 'bg-[#1265C8] text-white border-[#1265C8]'
                   : 'bg-white text-[#172B46] border-slate-200 hover:bg-[#E9F2FF]'
@@ -976,7 +1693,7 @@ export function CentralEmailSettingsPanel({
             <button
               type="button"
               onClick={() => setTemplateScopeTab('control_centre')}
-              className={`px-3 py-1.5 typo-nav rounded-md border transition-colors ${
+              className={`px-3 py-1.5 typo-nav rounded-md border transition-colors whitespace-nowrap ${
                 templateScopeTab === 'control_centre'
                   ? 'bg-[#1265C8] text-white border-[#1265C8]'
                   : 'bg-white text-[#172B46] border-slate-200 hover:bg-[#E9F2FF]'
@@ -987,119 +1704,334 @@ export function CentralEmailSettingsPanel({
           </div>
         </div>
 
+        {/* Category & Search Toolbar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#F8FAFC] border border-slate-200 rounded-md p-3">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {STUDIO_CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setTemplateCategoryFilter(cat)}
+                className={`px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap ${
+                  templateCategoryFilter === cat
+                    ? 'bg-[#102B50] text-white border-[#102B50]'
+                    : 'bg-white text-[#43556d] border-slate-200 hover:bg-[#E9F2FF]'
+                }`}
+              >
+                {cat === 'all' ? 'All Categories' : cat}
+              </button>
+            ))}
+          </div>
+          <div className="relative shrink-0 sm:w-64">
+            <Search className="w-3.5 h-3.5 text-[#75869D] absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={templateSearch}
+              onChange={(e) => setTemplateSearch(e.target.value)}
+              placeholder="Search template or event..."
+              className="w-full pl-8 pr-3 py-1.5 typo-input bg-white border border-slate-300 rounded-md"
+            />
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Event Toggle List */}
-          <div className="lg:col-span-6 space-y-2 max-h-[430px] overflow-y-auto pr-1">
-            {activeScopeEvents.map((evt) => {
-              const enabled = notificationRules[evt.id] ?? evt.defaultEnabled;
-              const isSelected = selectedEventDef.id === evt.id;
-              return (
-                <div
-                  key={evt.id}
-                  onClick={() => setSelectedTemplateId(evt.id)}
-                  className={`p-3 rounded-md border cursor-pointer transition-colors flex items-start justify-between gap-3 ${
-                    isSelected
-                      ? 'border-[#1265C8] bg-[#E9F2FF]/40'
-                      : 'border-slate-200 hover:bg-[#F3F6FA]'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="typo-body font-medium text-[#172B46]">{evt.label}</p>
-                    <p className="typo-small text-[#75869D] mt-0.5">{evt.description}</p>
-                  </div>
-                  <label
-                    className="inline-flex items-center gap-1.5 shrink-0 pt-0.5"
-                    onClick={(e) => e.stopPropagation()}
+          <div className="lg:col-span-5 space-y-2 max-h-[760px] overflow-y-auto pr-1">
+            {activeScopeEvents.length === 0 ? (
+              <div className="p-6 text-center typo-meta text-[#75869D] border border-slate-200 rounded-md">
+                No platform templates matched your category or search query.
+              </div>
+            ) : (
+              activeScopeEvents.map((evt) => {
+                const enabled = notificationRules[evt.id] ?? evt.defaultEnabled;
+                const isSelected = selectedEventDef.id === evt.id;
+                const cur = templates[evt.id];
+                const isCustomized = Boolean(
+                  cur &&
+                    (cur.heading !== evt.defaultHeading ||
+                      cur.subject !== evt.defaultSubject ||
+                      cur.body !== evt.defaultBody ||
+                      cur.ctaLabel !== evt.defaultCtaLabel ||
+                      cur.footerText !== evt.defaultFooter)
+                );
+                return (
+                  <div
+                    key={evt.id}
+                    onClick={() => setSelectedTemplateId(evt.id)}
+                    className={`p-3 rounded-md border cursor-pointer transition-colors flex items-start justify-between gap-3 ${
+                      isSelected
+                        ? 'border-[#1265C8] bg-[#E9F2FF]/45'
+                        : 'border-slate-200 hover:bg-[#F3F6FA]'
+                    }`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={enabled}
-                      onChange={(e) =>
-                        setNotificationRules((prev) => ({ ...prev, [evt.id]: e.target.checked }))
-                      }
-                    />
-                    <span className="typo-small font-medium text-[#172B46]">
-                      {enabled ? 'Enabled' : 'Paused'}
-                    </span>
-                  </label>
-                </div>
-              );
-            })}
+                    <div className="min-w-0">
+                      <p className="typo-small font-semibold text-[#1265C8]">
+                        {evt.category} · <span className="font-mono text-[#75869D]">{evt.id}</span>
+                        {isCustomized ? ' · Customized' : ''}
+                      </p>
+                      <p className="typo-body font-medium text-[#172B46] mt-0.5">{evt.label}</p>
+                      <p className="typo-small text-[#75869D] mt-0.5 line-clamp-2">
+                        {evt.description}
+                      </p>
+                    </div>
+                    <label
+                      className="inline-flex items-center gap-1.5 shrink-0 pt-0.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        onChange={(e) =>
+                          setNotificationRules((prev) => ({ ...prev, [evt.id]: e.target.checked }))
+                        }
+                      />
+                      <span className="typo-small font-medium text-[#172B46]">
+                        {enabled ? 'Enabled' : 'Paused'}
+                      </span>
+                    </label>
+                  </div>
+                );
+              })
+            )}
           </div>
 
-          {/* Template Editor */}
-          <div className="lg:col-span-6 p-4 rounded-md bg-[#F3F6FA] border border-slate-200 space-y-3 h-fit">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <p className="typo-small font-semibold text-[#1265C8] uppercase tracking-wider">
-                  {selectedEventDef.scope === 'public_website'
-                    ? 'Public Website Template'
-                    : 'Control Centre Template'}
-                </p>
-                <h3 className="typo-card-heading text-[#172B46]">{selectedEventDef.label}</h3>
+          {/* Studio Editor + Live Preview */}
+          <div className="lg:col-span-7 space-y-4">
+            <div className="p-4 rounded-md bg-[#F3F6FA] border border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="typo-small font-semibold text-[#1265C8] uppercase tracking-wider">
+                    {selectedEventDef.category} · {selectedEventDef.id}
+                  </p>
+                  <h3 className="typo-card-heading text-[#172B46]">{selectedEventDef.label}</h3>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTemplates((prev) => ({
+                        ...prev,
+                        [selectedEventDef.id]: {
+                          heading: selectedEventDef.defaultHeading,
+                          subject: selectedEventDef.defaultSubject,
+                          body: selectedEventDef.defaultBody,
+                          ctaLabel: selectedEventDef.defaultCtaLabel,
+                          footerText: selectedEventDef.defaultFooter,
+                        },
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#172B46] bg-white border border-slate-200 hover:bg-slate-100 rounded whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Restore Default
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canEdit || sendingTemplateTest}
+                    onClick={() => void handleSendTemplateTest()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-[#102B50] hover:bg-[#172B46] rounded disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {sendingTemplateTest ? 'Sending Test...' : 'Send Test Email'}
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  setTemplates((prev) => ({
-                    ...prev,
-                    [selectedEventDef.id]: {
-                      subject: selectedEventDef.defaultSubject,
-                      body: selectedEventDef.defaultBody,
-                    },
-                  }))
-                }
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#75869D] hover:text-[#172B46]"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                Reset Default
-              </button>
-            </div>
 
-            <div>
-              <label className="block typo-label text-[#172B46] mb-1">Email Subject Line</label>
-              <input
-                type="text"
-                value={selectedTemplate.subject}
-                onChange={(e) =>
-                  setTemplates((prev) => ({
-                    ...prev,
-                    [selectedEventDef.id]: {
-                      ...selectedTemplate,
-                      subject: e.target.value,
-                    },
-                  }))
-                }
-                className="w-full px-3 py-2 typo-input bg-white border border-slate-300 rounded-md"
-              />
-            </div>
-
-            <div>
-              <label className="block typo-label text-[#172B46] mb-1">Template Body Copy</label>
-              <textarea
-                rows={5}
-                value={selectedTemplate.body}
-                onChange={(e) =>
-                  setTemplates((prev) => ({
-                    ...prev,
-                    [selectedEventDef.id]: {
-                      ...selectedTemplate,
-                      body: e.target.value,
-                    },
-                  }))
-                }
-                className="w-full px-3 py-2 typo-input bg-white border border-slate-300 rounded-md"
-              />
-            </div>
-
-            <div className="p-2.5 rounded bg-white border border-slate-200 typo-small text-[#75869D] flex items-center gap-2">
-              <CheckCircle2 className="w-3.5 h-3.5 text-[#15966B] shrink-0" />
-              <span>
-                Dispatched as{' '}
-                <span className="font-mono text-[#172B46]">
-                  {senderDisplayName || OFFICIAL_SENDER_DISPLAY_NAME} &lt;{OFFICIAL_PLATFORM_EMAIL}&gt;
+              {/* Clickable Placeholder Variable Insertion Toolbar */}
+              <div className="space-y-1">
+                <span className="text-[11px] font-medium text-[#75869D] block">
+                  Insert Placeholder Variable into active field ({activeEditField}):
                 </span>
-              </span>
+                <div className="flex flex-wrap gap-1">
+                  {SUPPORTED_TEMPLATE_PLACEHOLDERS.map((ph) => {
+                    const recommended = selectedEventDef.variables.includes(ph.token);
+                    return (
+                      <button
+                        key={ph.token}
+                        type="button"
+                        onClick={() => insertPlaceholderIntoField(ph.token)}
+                        title={`${ph.label} (Sample: ${ph.sampleValue})`}
+                        className={`px-2 py-0.5 text-[11px] font-mono rounded border transition-colors ${
+                          recommended
+                            ? 'bg-[#E9F2FF] border-[#1265C8]/40 text-[#102B50] font-semibold'
+                            : 'bg-white border-slate-200 text-[#75869D] hover:text-[#172B46]'
+                        }`}
+                      >
+                        {ph.token}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">Card Heading</label>
+                  <input
+                    type="text"
+                    value={selectedTemplate.heading}
+                    onFocus={() => setActiveEditField('heading')}
+                    onChange={(e) =>
+                      setTemplates((prev) => ({
+                        ...prev,
+                        [selectedEventDef.id]: { ...selectedTemplate, heading: e.target.value },
+                      }))
+                    }
+                    className="w-full px-3 py-2 typo-input bg-white border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">Email Subject Line</label>
+                  <input
+                    type="text"
+                    value={selectedTemplate.subject}
+                    onFocus={() => setActiveEditField('subject')}
+                    onChange={(e) =>
+                      setTemplates((prev) => ({
+                        ...prev,
+                        [selectedEventDef.id]: { ...selectedTemplate, subject: e.target.value },
+                      }))
+                    }
+                    className="w-full px-3 py-2 typo-input bg-white border border-slate-300 rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block typo-label text-[#172B46] mb-1">Template Body Copy</label>
+                <textarea
+                  ref={bodyTextareaRef}
+                  rows={4}
+                  value={selectedTemplate.body}
+                  onFocus={() => setActiveEditField('body')}
+                  onChange={(e) =>
+                    setTemplates((prev) => ({
+                      ...prev,
+                      [selectedEventDef.id]: { ...selectedTemplate, body: e.target.value },
+                    }))
+                  }
+                  className="w-full px-3 py-2 typo-input bg-white border border-slate-300 rounded-md"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">CTA Button Label</label>
+                  <input
+                    type="text"
+                    value={selectedTemplate.ctaLabel}
+                    onFocus={() => setActiveEditField('ctaLabel')}
+                    onChange={(e) =>
+                      setTemplates((prev) => ({
+                        ...prev,
+                        [selectedEventDef.id]: { ...selectedTemplate, ctaLabel: e.target.value },
+                      }))
+                    }
+                    className="w-full px-3 py-2 typo-input bg-white border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">Footer Note</label>
+                  <input
+                    type="text"
+                    value={selectedTemplate.footerText}
+                    onFocus={() => setActiveEditField('footerText')}
+                    onChange={(e) =>
+                      setTemplates((prev) => ({
+                        ...prev,
+                        [selectedEventDef.id]: { ...selectedTemplate, footerText: e.target.value },
+                      }))
+                    }
+                    className="w-full px-3 py-2 typo-input bg-white border border-slate-300 rounded-md"
+                  />
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded bg-white border border-slate-200 typo-small text-[#75869D] flex items-center gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 text-[#15966B] shrink-0" />
+                <span>
+                  Dispatched via{' '}
+                  <span className="font-mono text-[#172B46]">
+                    {senderDisplayName || OFFICIAL_SENDER_DISPLAY_NAME} &lt;{OFFICIAL_PLATFORM_EMAIL}&gt;
+                  </span>{' '}
+                  with automatic companion plain-text fallback.
+                </span>
+              </div>
+            </div>
+
+            {/* Live Branded Email Rendering Preview */}
+            <div className="border border-slate-200 rounded-md overflow-hidden">
+              <div className="px-4 py-2.5 bg-[#F8FAFC] border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <span className="typo-small font-semibold text-[#172B46] inline-flex items-center gap-1.5">
+                  <Eye className="w-3.5 h-3.5 text-[#1265C8]" />
+                  Live Rendered Preview (Sample Data)
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="inline-flex rounded border border-slate-200 bg-white p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setStudioPreviewMode('html')}
+                      className={`px-2 py-0.5 rounded font-medium ${
+                        studioPreviewMode === 'html' ? 'bg-[#1265C8] text-white' : 'text-[#75869D]'
+                      }`}
+                    >
+                      Branded HTML
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setStudioPreviewMode('text')}
+                      className={`px-2 py-0.5 rounded font-medium ${
+                        studioPreviewMode === 'text' ? 'bg-[#1265C8] text-white' : 'text-[#75869D]'
+                      }`}
+                    >
+                      Plain Text
+                    </button>
+                  </div>
+                  {studioPreviewMode === 'html' ? (
+                    <div className="inline-flex rounded border border-slate-200 bg-white p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setStudioViewport('desktop')}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-medium ${
+                          studioViewport === 'desktop'
+                            ? 'bg-[#102B50] text-white'
+                            : 'text-[#75869D]'
+                        }`}
+                      >
+                        <Monitor className="w-3 h-3" />
+                        Desktop
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStudioViewport('mobile')}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-medium ${
+                          studioViewport === 'mobile'
+                            ? 'bg-[#102B50] text-white'
+                            : 'text-[#75869D]'
+                        }`}
+                      >
+                        <Smartphone className="w-3 h-3" />
+                        Mobile
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+              {studioPreviewMode === 'html' ? (
+                <div className="bg-[#EEF2F6] p-3 flex justify-center overflow-x-auto">
+                  <iframe
+                    title={`Studio Preview ${selectedEventDef.id}`}
+                    sandbox=""
+                    srcDoc={studioPreviewHtml}
+                    style={{ width: studioViewport === 'mobile' ? '375px' : '100%' }}
+                    className="h-[380px] bg-white border border-slate-200 rounded transition-all"
+                  />
+                </div>
+              ) : (
+                <pre className="p-4 bg-[#0D1726] text-[#E2E8F0] font-mono text-xs leading-relaxed whitespace-pre-wrap max-h-[380px] overflow-y-auto">
+                  {studioPreviewPlainText}
+                </pre>
+              )}
             </div>
           </div>
         </div>
@@ -1107,7 +2039,7 @@ export function CentralEmailSettingsPanel({
         <button
           type="submit"
           disabled={!canEdit || savingSettings}
-          className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-50"
+          className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-50 whitespace-nowrap"
         >
           <Save className="w-4 h-4" />
           {savingSettings ? 'Saving...' : 'Save Notification Settings & Templates'}
@@ -1116,53 +2048,115 @@ export function CentralEmailSettingsPanel({
 
       {/* Email Delivery Logs & Failed Email Records */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="typo-card-heading text-[#172B46]">
-              Email Delivery Logs & Failed Email Records
-            </h2>
-            <p className="typo-meta text-[#75869D]">
-              Audit trail of outgoing SWAS TASKS emails stored in Firestore{' '}
-              <span className="font-mono">email_logs</span>.
-            </p>
+        <div className="px-5 py-4 border-b border-slate-200 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="typo-card-heading text-[#172B46]">
+                Email Delivery Logs &amp; Diagnostics
+              </h2>
+              <p className="typo-meta text-[#75869D]">
+                Audit trail stored in Firestore <span className="font-mono">email_logs</span>. Click any row
+                to inspect rendered HTML and plain-text output.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'all', label: `All (${sortedLogs.length})` },
+                { id: 'sent', label: `Delivered (${sentCount})` },
+                { id: 'failed', label: `Failed / Issues (${failedCount})` },
+                { id: 'scheduled', label: 'Scheduled' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setLogStatusFilter(tab.id as typeof logStatusFilter);
+                    setLogPage(1);
+                  }}
+                  className={`px-3 py-1.5 typo-meta font-medium tabular-nums rounded-md border transition-colors whitespace-nowrap ${
+                    logStatusFilter === tab.id
+                      ? 'bg-[#102B50] text-white border-[#102B50]'
+                      : 'bg-white text-[#172B46] border-slate-200 hover:bg-[#F3F6FA]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[
-              { id: 'all', label: `All Logs (${sortedLogs.length})` },
-              { id: 'sent', label: `Delivered (${sentCount})` },
-              { id: 'failed', label: `Failed / Unconfigured (${failedCount})` },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setLogFilter(tab.id as 'all' | 'sent' | 'failed');
+
+          {/* Granular Filter Bar */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 pt-1">
+            <div className="relative lg:col-span-2">
+              <Search className="w-3.5 h-3.5 text-[#75869D] absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={logSearch}
+                onChange={(e) => {
+                  setLogSearch(e.target.value);
                   setLogPage(1);
                 }}
-                className={`px-3 py-1.5 typo-meta font-medium rounded-md border transition-colors ${
-                  logFilter === tab.id
-                    ? 'bg-[#102B50] text-white border-[#102B50]'
-                    : 'bg-white text-[#172B46] border-slate-200 hover:bg-[#F3F6FA]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+                placeholder="Filter by recipient, subject, or error..."
+                className="w-full pl-8 pr-3 py-1.5 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <select
+              value={logEventFilter}
+              onChange={(e) => {
+                setLogEventFilter(e.target.value);
+                setLogPage(1);
+              }}
+              className="px-2.5 py-1.5 typo-meta border border-slate-300 rounded-md bg-white"
+            >
+              <option value="all">All Event / Template Types</option>
+              {distinctLogEvents.map((ev) => (
+                <option key={ev} value={ev}>
+                  {ev}
+                </option>
+              ))}
+            </select>
+
+            <input
+              type="date"
+              value={logStartDate}
+              onChange={(e) => {
+                setLogStartDate(e.target.value);
+                setLogPage(1);
+              }}
+              aria-label="Start date"
+              className="px-2.5 py-1.5 typo-meta border border-slate-300 rounded-md bg-white"
+            />
+
+            <input
+              type="date"
+              value={logEndDate}
+              onChange={(e) => {
+                setLogEndDate(e.target.value);
+                setLogPage(1);
+              }}
+              aria-label="End date"
+              className="px-2.5 py-1.5 typo-meta border border-slate-300 rounded-md bg-white"
+            />
+
+            <label className="inline-flex items-center gap-2 px-3 py-1.5 typo-meta text-[#172B46] bg-[#F8FAFC] border border-slate-200 rounded-md cursor-pointer">
+              <input
+                type="checkbox"
+                checked={errorsOnly}
+                onChange={(e) => {
+                  setErrorsOnly(e.target.checked);
+                  setLogPage(1);
+                }}
+              />
+              <span>Errors Only</span>
+            </label>
           </div>
         </div>
 
         {pagedLogs.length === 0 ? (
           <EmptyState
-            title={
-              logFilter === 'failed'
-                ? 'No Failed Email Records'
-                : 'No Email Delivery Records Yet'
-            }
-            description={
-              logFilter === 'failed'
-                ? 'Failed or unconfigured email attempts will appear here with provider diagnostics and retry controls.'
-                : 'Send a test email or issue a staff invitation to record live delivery telemetry.'
-            }
+            title="No Matching Email Records"
+            description="Adjust your filters or trigger a live test email to inspect delivery telemetry."
           />
         ) : (
           <>
@@ -1171,7 +2165,7 @@ export function CentralEmailSettingsPanel({
                 <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                   <tr>
                     <th className="px-4 py-3 font-medium">Recipient</th>
-                    <th className="px-4 py-3 font-medium">Subject & Event</th>
+                    <th className="px-4 py-3 font-medium">Subject &amp; Event</th>
                     <th className="px-4 py-3 font-medium">Sender / Provider</th>
                     <th className="px-4 py-3 font-medium">Status</th>
                     <th className="px-4 py-3 font-medium">Diagnostics</th>
@@ -1181,7 +2175,14 @@ export function CentralEmailSettingsPanel({
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {pagedLogs.map((log) => (
-                    <tr key={log.emailLogId} className="hover:bg-[#F3F6FA]/60">
+                    <tr
+                      key={log.emailLogId}
+                      onClick={() => {
+                        setInspectingLog(log);
+                        setInspectorMode('html');
+                      }}
+                      className="hover:bg-[#F3F6FA]/60 cursor-pointer"
+                    >
                       <td className="px-4 py-3">
                         <p className="font-medium text-[#172B46]">{log.recipientEmail}</p>
                         <p className="font-mono typo-small text-[#75869D]">{log.emailLogId}</p>
@@ -1208,7 +2209,7 @@ export function CentralEmailSettingsPanel({
                         />
                       </td>
                       <td className="px-4 py-3 max-w-xs">
-                        {log.status === 'sent' ? (
+                        {log.status === 'sent' || log.status === 'delivered' || log.status === 'accepted' ? (
                           <span className="font-mono typo-small text-[#15966B] break-all">
                             {log.providerMessageId || 'Confirmed'}
                           </span>
@@ -1221,8 +2222,11 @@ export function CentralEmailSettingsPanel({
                       <td className="px-4 py-3 typo-meta tabular-nums text-[#75869D]">
                         {new Date(log.createdAt).toLocaleString()}
                       </td>
-                      <td className="px-4 py-3 text-right">
-                        {log.status !== 'sent' && canEdit ? (
+                      <td
+                        className="px-4 py-3 text-right whitespace-nowrap"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {log.status !== 'sent' && log.status !== 'delivered' && canEdit ? (
                           <button
                             type="button"
                             disabled={retryingId === log.emailLogId}
@@ -1233,7 +2237,16 @@ export function CentralEmailSettingsPanel({
                             {retryingId === log.emailLogId ? 'Retrying...' : 'Retry'}
                           </button>
                         ) : (
-                          <span className="typo-small text-[#75869D]">—</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInspectingLog(log);
+                              setInspectorMode('html');
+                            }}
+                            className="typo-small font-medium text-[#1265C8] hover:underline"
+                          >
+                            Inspect
+                          </button>
                         )}
                       </td>
                     </tr>
@@ -1253,6 +2266,90 @@ export function CentralEmailSettingsPanel({
         )}
       </div>
 
+      {/* Email Log Inspector Drawer */}
+      {inspectingLog ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex justify-end">
+          <div className="bg-white w-full max-w-xl h-full overflow-y-auto p-6 space-y-4 border-l border-slate-200">
+            <div className="flex items-start justify-between gap-2 border-b border-slate-200 pb-3">
+              <div className="min-w-0">
+                <p className="font-mono typo-small text-[#75869D]">
+                  {inspectingLog.emailLogId} · {inspectingLog.eventType}
+                </p>
+                <h3 className="typo-card-heading text-[#172B46]">{inspectingLog.subject}</h3>
+              </div>
+              <button type="button" onClick={() => setInspectingLog(null)} aria-label="Close drawer">
+                <X className="w-4 h-4 text-[#75869D]" />
+              </button>
+            </div>
+            <div className="space-y-2 typo-meta bg-[#F3F6FA] p-3 rounded border border-slate-200">
+              <div className="flex justify-between gap-2">
+                <span className="text-[#75869D]">Status</span>
+                <StatusText status={inspectingLog.status} />
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#75869D]">Recipient</span>
+                <span className="font-mono text-[#172B46]">{inspectingLog.recipientEmail}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#75869D]">Sender</span>
+                <span className="font-mono text-[#172B46]">{inspectingLog.fromAddress}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-[#75869D]">Provider</span>
+                <span className="text-[#172B46]">{inspectingLog.provider}</span>
+              </div>
+              {inspectingLog.errorDetail ? (
+                <div className="pt-1 border-t border-slate-200 text-[#D34552]">
+                  {inspectingLog.errorDetail}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex items-center justify-between">
+              <span className="typo-small font-semibold text-[#172B46]">Rendered Payload</span>
+              <div className="inline-flex rounded border border-slate-200 bg-[#F3F6FA] p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setInspectorMode('html')}
+                  className={`px-2.5 py-1 rounded font-medium ${
+                    inspectorMode === 'html' ? 'bg-white text-[#1265C8]' : 'text-[#75869D]'
+                  }`}
+                >
+                  HTML Document
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setInspectorMode('text')}
+                  className={`px-2.5 py-1 rounded font-medium ${
+                    inspectorMode === 'text' ? 'bg-white text-[#1265C8]' : 'text-[#75869D]'
+                  }`}
+                >
+                  Plain Text
+                </button>
+              </div>
+            </div>
+
+            {inspectorMode === 'html' ? (
+              <iframe
+                title="Logged Email Content"
+                sandbox=""
+                srcDoc={buildEmailPreviewSrcDoc({
+                  subject: inspectingLog.subject,
+                  bodyHtml: inspectingLog.htmlBody || `<p>${inspectingLog.bodyPreview || ''}</p>`,
+                  ctaLabel: inspectingLog.ctaLabel,
+                  ctaUrl: inspectingLog.ctaUrl,
+                })}
+                className="w-full h-[460px] border border-slate-200 rounded"
+              />
+            ) : (
+              <pre className="p-4 bg-[#0D1726] text-[#E2E8F0] font-mono text-xs leading-relaxed whitespace-pre-wrap rounded max-h-[460px] overflow-y-auto">
+                {inspectingLog.textBody || inspectingLog.bodyPreview || 'No plain-text copy stored.'}
+              </pre>
+            )}
+          </div>
+        </div>
+      ) : null}
+
       <ConfirmModal
         open={confirmTestOpen}
         title="Confirm Test Email Dispatch"
@@ -1260,6 +2357,15 @@ export function CentralEmailSettingsPanel({
         confirmLabel={sendingTest ? 'Dispatching...' : 'Send Test Email'}
         onCancel={() => setConfirmTestOpen(false)}
         onConfirm={() => void handleConfirmSendTestEmail()}
+      />
+
+      <ConfirmModal
+        open={confirmMaintOpen}
+        title="Confirm Scheduled Maintenance Broadcast"
+        description={`Dispatch branded Scheduled Maintenance notification (${maintWindow}) to audience "${maintAudience}" via ${OFFICIAL_PLATFORM_EMAIL}?`}
+        confirmLabel={sendingMaint ? 'Broadcasting...' : 'Broadcast Maintenance Notice'}
+        onCancel={() => setConfirmMaintOpen(false)}
+        onConfirm={() => void handleDispatchMaintenanceNotice()}
       />
 
       <ConfirmModal

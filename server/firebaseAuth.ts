@@ -2,7 +2,7 @@ import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { firebaseConfig } from './config.ts';
 
-function getAdminApp() {
+export function getAdminApp() {
   if (getApps().length > 0) {
     return getApp();
   }

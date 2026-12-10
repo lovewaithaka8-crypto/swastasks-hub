@@ -1,6 +1,16 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import nodemailer from 'nodemailer';
+import {
+  findEmailEventDefinition,
+  OFFICIAL_PLATFORM_URL,
+} from '../../src/config/platformIdentity.ts';
+import {
+  buildCorporateEmailHtml,
+  buildCorporateEmailPlainText,
+  replaceTemplatePlaceholders,
+  type EmailSummaryDetailRow,
+} from '../../src/lib/swasEmailBuilder.ts';
 import { firebaseConfig, getMessagingStatus, serverConfig } from '../config.ts';
 import {
   firestoreGetDoc,
@@ -78,6 +88,7 @@ export interface EmailLogEntry {
   bccEmails?: string[];
   subject: string;
   bodyPreview: string;
+  textBody?: string;
   htmlBody?: string;
   ctaLabel?: string;
   ctaUrl?: string;
@@ -463,14 +474,13 @@ export function extractPlainText(htmlOrText: string): string {
 
 export function renderPersonalizedVars(
   template: string,
-  vars: Record<string, string>,
+  vars: Record<string, string | number | undefined | null>,
   escapeForHtml: boolean
 ): string {
   if (!template) return '';
-  return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, keyRaw: string) => {
-    const key = keyRaw.toLowerCase();
-    const val = vars[key] ?? '';
-    return escapeForHtml ? escapeHtml(val) : val;
+  return replaceTemplatePlaceholders(template, vars, {
+    escapeHtml: escapeForHtml,
+    fallbackToEmpty: false,
   });
 }
 
@@ -575,7 +585,17 @@ export async function loadEmailConfigSettings(idToken?: string): Promise<{
   hourlyLimit: number;
   dailyLimit: number;
   notificationRules: Record<string, boolean>;
-  templates: Record<string, { subject?: string; body?: string }>;
+  templates: Record<
+    string,
+    {
+      customized?: boolean;
+      heading?: string;
+      subject?: string;
+      body?: string;
+      ctaLabel?: string;
+      footerText?: string;
+    }
+  >;
 }> {
   const normalizeLegacyEmailRefs = (val: string) =>
     val.replace(/swastaskorg@gmail\.com/gi, 'sswastasksorg@gmail.com');
@@ -591,7 +611,17 @@ export async function loadEmailConfigSettings(idToken?: string): Promise<{
     hourlyLimit: 500,
     dailyLimit: 2500,
     notificationRules: {} as Record<string, boolean>,
-    templates: {} as Record<string, { subject?: string; body?: string }>,
+    templates: {} as Record<
+      string,
+      {
+        customized?: boolean;
+        heading?: string;
+        subject?: string;
+        body?: string;
+        ctaLabel?: string;
+        footerText?: string;
+      }
+    >,
   };
 
   try {
@@ -630,14 +660,29 @@ export async function loadEmailConfigSettings(idToken?: string): Promise<{
         : {};
     const rawTemplates =
       cfg.templates && typeof cfg.templates === 'object'
-        ? (cfg.templates as Record<string, { subject?: string; body?: string }>)
+        ? (cfg.templates as Record<string, Record<string, unknown>>)
         : {};
-    const templates: Record<string, { subject?: string; body?: string }> = {};
+    const templates: Record<
+      string,
+      {
+        customized?: boolean;
+        heading?: string;
+        subject?: string;
+        body?: string;
+        ctaLabel?: string;
+        footerText?: string;
+      }
+    > = {};
     for (const [key, tpl] of Object.entries(rawTemplates)) {
       if (tpl && typeof tpl === 'object') {
         templates[key] = {
-          subject: typeof tpl.subject === 'string' ? normalizeLegacyEmailRefs(tpl.subject) : tpl.subject,
-          body: typeof tpl.body === 'string' ? normalizeLegacyEmailRefs(tpl.body) : tpl.body,
+          customized: tpl.customized === true,
+          heading: typeof tpl.heading === 'string' ? normalizeLegacyEmailRefs(tpl.heading) : undefined,
+          subject: typeof tpl.subject === 'string' ? normalizeLegacyEmailRefs(tpl.subject) : undefined,
+          body: typeof tpl.body === 'string' ? normalizeLegacyEmailRefs(tpl.body) : undefined,
+          ctaLabel: typeof tpl.ctaLabel === 'string' ? normalizeLegacyEmailRefs(tpl.ctaLabel) : undefined,
+          footerText:
+            typeof tpl.footerText === 'string' ? normalizeLegacyEmailRefs(tpl.footerText) : undefined,
         };
       }
     }
@@ -787,6 +832,12 @@ export function rememberAdminSessionToken(admin: {
   };
 }
 
+export function getCachedAdminIdToken(): string | undefined {
+  if (!latestAdminToken) return undefined;
+  if (Date.now() - latestAdminToken.cachedAtMs > 50 * 60 * 1000) return undefined;
+  return latestAdminToken.idToken;
+}
+
 export async function sendPlatformEmail(params: {
   toEmail: string;
   subject: string;
@@ -819,6 +870,12 @@ export async function sendPlatformEmail(params: {
   contentMode?: 'html' | 'plain';
   persistLog?: boolean;
   skipDuplicateGuard?: boolean;
+  vars?: Record<string, string | number | undefined | null>;
+  categoryLabel?: string;
+  securityNote?: string;
+  footerText?: string;
+  detailRows?: EmailSummaryDetailRow[];
+  useTemplateOverride?: boolean;
 }): Promise<{ delivery: DeliveryResult; emailLog: EmailLogEntry | null }> {
   const status = getMessagingStatus();
   const cfg = await loadEmailConfigSettings(params.idToken);
@@ -840,21 +897,94 @@ export async function sendPlatformEmail(params: {
     ? rawFromEmail
     : `${safeSenderName} <${rawFromEmail}>`;
 
-  const templateOverride = cfg.templates[params.eventType];
-  const effectiveSubject = sanitizeHeaderValue(
-    params.subject || templateOverride?.subject || 'SWAS TASKS Notification'
-  );
-  const rawSanitizedHtml = params.bodyHtml ? sanitizeEmailHtml(params.bodyHtml) : '';
-  const effectiveBodyText =
-    params.bodyText ||
-    (rawSanitizedHtml ? extractPlainText(rawSanitizedHtml) : '') ||
-    templateOverride?.body ||
-    '';
-
   const department = params.department || 'platform_settings';
   const kind: EmailKind = params.kind || 'manual';
 
   const normalizedToEmail = normalizeEmailAddress(params.toEmail || '');
+  const eventDef = findEmailEventDefinition(params.eventType);
+  const templateOverride =
+    cfg.templates[params.eventType] ?? (eventDef ? cfg.templates[eventDef.id] : undefined);
+  const applyOverride =
+    params.useTemplateOverride !== false &&
+    Boolean(templateOverride?.customized) &&
+    kind === 'automatic';
+
+  const resolvedVars: Record<string, string | number | undefined | null> = {
+    DISPLAY_NAME:
+      params.recipientName ||
+      (normalizedToEmail.includes('@') ? normalizedToEmail.split('@')[0] : 'Member'),
+    EMAIL: normalizedToEmail || params.toEmail,
+    PLATFORM_NAME: 'SWAS TASKS',
+    CURRENCY: 'KES',
+    LINK:
+      params.ctaUrl ||
+      (eventDef ? `${OFFICIAL_PLATFORM_URL}${eventDef.defaultCtaPath}` : OFFICIAL_PLATFORM_URL),
+    ...(params.vars || {}),
+  };
+
+  const bodyHtmlIsFullDoc = Boolean(
+    params.bodyHtml && /<!doctype\s+html|<html\b/i.test(params.bodyHtml)
+  );
+  const rawSanitizedHtml =
+    !applyOverride && params.bodyHtml && !bodyHtmlIsFullDoc
+      ? sanitizeEmailHtml(params.bodyHtml)
+      : '';
+
+  const rawSubjectTemplate =
+    applyOverride && templateOverride?.subject
+      ? templateOverride.subject
+      : params.subject || templateOverride?.subject || eventDef?.defaultSubject || 'SWAS TASKS Notification';
+  const effectiveSubject = sanitizeHeaderValue(
+    replaceTemplatePlaceholders(rawSubjectTemplate, resolvedVars, { escapeHtml: false })
+  );
+
+  const rawHeadingTemplate =
+    applyOverride && templateOverride?.heading
+      ? templateOverride.heading
+      : params.title || templateOverride?.heading || eventDef?.defaultHeading || effectiveSubject;
+  const effectiveHeading = replaceTemplatePlaceholders(rawHeadingTemplate, resolvedVars, {
+    escapeHtml: false,
+  });
+
+  const rawBodyTextTemplate =
+    applyOverride && templateOverride?.body
+      ? templateOverride.body
+      : params.bodyText ||
+        (rawSanitizedHtml ? extractPlainText(rawSanitizedHtml) : '') ||
+        templateOverride?.body ||
+        eventDef?.defaultBody ||
+        '';
+  const effectiveBodyText = replaceTemplatePlaceholders(rawBodyTextTemplate, resolvedVars, {
+    escapeHtml: false,
+  });
+
+  const effectiveGreeting = params.greeting
+    ? replaceTemplatePlaceholders(params.greeting, resolvedVars, { escapeHtml: false })
+    : undefined;
+  const rawCtaLabel =
+    applyOverride && templateOverride?.ctaLabel
+      ? templateOverride.ctaLabel
+      : params.ctaLabel ?? templateOverride?.ctaLabel ?? eventDef?.defaultCtaLabel;
+  const effectiveCtaLabel = rawCtaLabel
+    ? replaceTemplatePlaceholders(rawCtaLabel, resolvedVars, { escapeHtml: false })
+    : undefined;
+  const rawCtaUrl =
+    params.ctaUrl ??
+    (eventDef ? `${OFFICIAL_PLATFORM_URL}${eventDef.defaultCtaPath}` : undefined);
+  const effectiveCtaUrl = rawCtaUrl
+    ? replaceTemplatePlaceholders(rawCtaUrl, resolvedVars, { escapeHtml: false })
+    : undefined;
+  const rawFooterText =
+    applyOverride && templateOverride?.footerText
+      ? templateOverride.footerText
+      : params.footerText || templateOverride?.footerText || eventDef?.defaultFooter || cfg.footerText;
+  const effectiveFooterText = replaceTemplatePlaceholders(rawFooterText, resolvedVars, {
+    escapeHtml: false,
+  });
+  const effectiveCategoryLabel =
+    params.categoryLabel || eventDef?.category || 'OFFICIAL COMMUNICATION';
+  const effectiveSecurityNote = params.securityNote || eventDef?.securityNote;
+
   if (!isValidEmailAddress(normalizedToEmail)) {
     const errMsg = `Invalid recipient email address: "${params.toEmail || '(empty)'}".`;
     return {
@@ -923,25 +1053,25 @@ export async function sendPlatformEmail(params: {
   }
 
   const isPlainMode = params.contentMode === 'plain';
-  const renderedBodyHtml =
-    rawSanitizedHtml ||
-    `<p style="margin:0;">${escapeHtml(effectiveBodyText).replace(/\n/g, '<br />')}</p>`;
+  const corporateTemplateInput = {
+    subject: effectiveSubject,
+    title: effectiveHeading,
+    categoryLabel: effectiveCategoryLabel,
+    greeting: effectiveGreeting,
+    bodyText: rawSanitizedHtml ? undefined : effectiveBodyText,
+    bodyHtml: rawSanitizedHtml || undefined,
+    ctaLabel: effectiveCtaLabel,
+    ctaUrl: effectiveCtaUrl,
+    footerText: effectiveFooterText,
+    securityNote: effectiveSecurityNote,
+    detailRows: params.detailRows,
+    signatureHtml: params.includeSignature !== false ? cfg.signatureHtml : undefined,
+    includeSignature: params.includeSignature,
+    vars: resolvedVars,
+  };
 
-  const html = isPlainMode
-    ? undefined
-    : buildSwasBrandedHtml({
-        title: params.title || effectiveSubject,
-        greeting: params.greeting,
-        bodyHtml: renderedBodyHtml,
-        ctaLabel: params.ctaLabel,
-        ctaUrl: params.ctaUrl,
-        signatureHtml: params.includeSignature !== false ? cfg.signatureHtml : undefined,
-        footerText: cfg.footerText,
-        logoUrl: cfg.logoUrl,
-        replyToEmail,
-        officialEmail,
-        senderDisplayName: safeSenderName,
-      });
+  const effectivePlainText = buildCorporateEmailPlainText(corporateTemplateInput);
+  const html = isPlainMode ? undefined : buildCorporateEmailHtml(corporateTemplateInput);
 
   const ccParsed = dedupeEmailList(params.ccEmails, normalizedToEmail, 20);
   const bccParsed = dedupeEmailList(params.bccEmails, normalizedToEmail, 50);
@@ -1003,7 +1133,7 @@ export async function sendPlatformEmail(params: {
           bcc: safeBcc.length > 0 ? safeBcc : undefined,
           replyTo: `${safeSenderName} <${replyToEmail}>`,
           subject: effectiveSubject,
-          text: `${effectiveBodyText}\n\n---\n${safeSenderName} · ${officialEmail}\nReply-To: ${replyToEmail}`,
+          text: effectivePlainText,
           html,
           attachments:
             resolvedAttachments.length > 0
@@ -1119,7 +1249,7 @@ export async function sendPlatformEmail(params: {
         bcc: safeBcc.length > 0 ? safeBcc : undefined,
         replyTo: `${safeSenderName} <${replyToEmail}>`,
         subject: effectiveSubject,
-        text: `${effectiveBodyText}\n\n---\n${safeSenderName} · ${officialEmail}\nReply-To: ${replyToEmail}`,
+        text: effectivePlainText,
         html,
         attachments:
           resolvedAttachments.length > 0
@@ -1198,7 +1328,7 @@ export async function sendPlatformEmail(params: {
         to: [normalizedToEmail],
         reply_to: replyToEmail,
         subject: effectiveSubject,
-        text: effectiveBodyText,
+        text: effectivePlainText,
       };
       if (html) resendPayload.html = html;
       if (safeCc.length > 0) resendPayload.cc = safeCc;
@@ -1280,9 +1410,10 @@ export async function sendPlatformEmail(params: {
       ...(safeBcc.length > 0 ? { bccEmails: safeBcc } : {}),
       subject: effectiveSubject.slice(0, 240),
       bodyPreview: effectiveBodyText.slice(0, 4000),
-      ...(isPlainMode ? {} : { htmlBody: renderedBodyHtml.slice(0, 32000) }),
-      ...(params.ctaLabel ? { ctaLabel: params.ctaLabel.slice(0, 80) } : {}),
-      ...(params.ctaUrl ? { ctaUrl: params.ctaUrl.slice(0, 500) } : {}),
+      textBody: effectivePlainText.slice(0, 16000),
+      ...(isPlainMode || !html ? {} : { htmlBody: html.slice(0, 32000) }),
+      ...(effectiveCtaLabel ? { ctaLabel: effectiveCtaLabel.slice(0, 80) } : {}),
+      ...(effectiveCtaUrl ? { ctaUrl: effectiveCtaUrl.slice(0, 500) } : {}),
       ...(params.attachments && params.attachments.length > 0
         ? { attachments: params.attachments.slice(0, 5) }
         : {}),
@@ -1352,6 +1483,7 @@ export async function schedulePlatformEmail(params: {
   const emailLogId = `eml_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   const now = new Date().toISOString();
   const sanitizedHtml = params.bodyHtml ? sanitizeEmailHtml(params.bodyHtml) : '';
+  const bodyPlain = (params.bodyText || extractPlainText(sanitizedHtml)).slice(0, 16000);
 
   const record: EmailLogEntry = {
     emailLogId,
@@ -1367,7 +1499,8 @@ export async function schedulePlatformEmail(params: {
     ...(params.ccEmails && params.ccEmails.length > 0 ? { ccEmails: params.ccEmails.slice(0, 20) } : {}),
     ...(params.bccEmails && params.bccEmails.length > 0 ? { bccEmails: params.bccEmails.slice(0, 50) } : {}),
     subject: sanitizeHeaderValue(params.subject).slice(0, 240),
-    bodyPreview: (params.bodyText || extractPlainText(sanitizedHtml)).slice(0, 4000),
+    bodyPreview: bodyPlain.slice(0, 4000),
+    textBody: bodyPlain,
     ...(sanitizedHtml ? { htmlBody: sanitizedHtml.slice(0, 32000) } : {}),
     ...(params.ctaLabel ? { ctaLabel: params.ctaLabel.slice(0, 80) } : {}),
     ...(params.ctaUrl ? { ctaUrl: params.ctaUrl.slice(0, 500) } : {}),
@@ -1748,11 +1881,19 @@ export async function triggerAutomaticWorkflowEmail(params: {
   triggeredByEmail?: string;
   idToken: string;
   gmailAccessToken?: string;
+  vars?: Record<string, string | number | undefined | null>;
+  categoryLabel?: string;
+  securityNote?: string;
+  detailRows?: EmailSummaryDetailRow[];
 }): Promise<void> {
   if (!params.toEmail || !params.toEmail.includes('@')) return;
   try {
     const cfg = await loadEmailConfigSettings(params.idToken);
-    if (cfg.notificationRules[params.eventType] === false) {
+    const eventDef = findEmailEventDefinition(params.eventType);
+    if (
+      cfg.notificationRules[params.eventType] === false ||
+      (eventDef && cfg.notificationRules[eventDef.id] === false)
+    ) {
       return;
     }
     await sendPlatformEmail({
@@ -1766,7 +1907,11 @@ export async function triggerAutomaticWorkflowEmail(params: {
       bodyText: params.bodyText,
       ctaLabel: params.ctaLabel,
       ctaUrl: params.ctaUrl,
-      scope: params.department === 'api_management' || params.department === 'activity_logs' ? 'control_centre' : 'public_website',
+      scope:
+        eventDef?.scope ||
+        (params.department === 'api_management' || params.department === 'activity_logs'
+          ? 'control_centre'
+          : 'public_website'),
       department: params.department,
       kind: 'automatic',
       eventType: params.eventType,
@@ -1776,6 +1921,10 @@ export async function triggerAutomaticWorkflowEmail(params: {
       triggeredByEmail: params.triggeredByEmail,
       idToken: params.idToken,
       gmailAccessToken: params.gmailAccessToken,
+      vars: params.vars,
+      categoryLabel: params.categoryLabel,
+      securityNote: params.securityNote,
+      detailRows: params.detailRows,
       persistLog: true,
       skipDuplicateGuard: false,
     });
@@ -1800,17 +1949,20 @@ export async function sendInvitationEmail(params: {
   gmailAccessToken?: string;
 }): Promise<DeliveryResult> {
   const isClientInvite = params.invitationType === 'client_account';
+  const isWorkerInvite = params.invitationType === 'worker_account';
   const displayName = (
-    params.fullName || (isClientInvite ? 'Valued Client' : 'Team Member')
+    params.fullName ||
+    (isClientInvite ? 'Valued Client' : isWorkerInvite ? 'Valued Specialist' : 'Team Member')
   ).trim();
   const safeName = escapeHtml(displayName);
   const safeDept = escapeHtml(params.departmentLabel);
   const safeRole = escapeHtml(params.departmentRole);
   const safeEmail = escapeHtml(params.toEmail);
   const safeInviter = escapeHtml(params.inviterName || 'SWAS TASKS Administration');
-  const safeExpiry = escapeHtml(new Date(params.expiresAt).toUTCString());
+  const expiryStr = new Date(params.expiresAt).toUTCString();
+  const safeExpiry = escapeHtml(expiryStr);
   const customNoteHtml = params.shareMessage?.trim()
-    ? `<div style="margin:0 0 12px;padding:10px 12px;background:#F3F6FA;border-left:3px solid #1265C8;border-radius:4px;font-size:13px;color:#172B46;">${escapeHtml(
+    ? `<div style="margin:0 0 12px;padding:10px 12px;background:#F3F6FA;border-left:3px solid #00D98B;border-radius:4px;font-size:13px;color:#101828;">${escapeHtml(
         params.shareMessage.trim()
       ).replace(/\n/g, '<br />')}</div>`
     : '';
@@ -1822,9 +1974,15 @@ export async function sendInvitationEmail(params: {
         params.shareMessage?.trim() ? `${params.shareMessage.trim()}\n\n` : ''
       }Open your secure registration link: ${
         params.inviteUrl
-      }\n\nNote: Once you verify your email address and complete registration, your Client Dashboard is activated immediately so you can post tasks and manage deliverables. Link expires on ${new Date(
-        params.expiresAt
-      ).toUTCString()}.`
+      }\n\nNote: Once you verify your email address and complete registration, your Client Dashboard is activated immediately so you can post tasks and manage deliverables. Link expires on ${expiryStr}.`
+    : isWorkerInvite
+    ? `Hello ${displayName},\n\nYou have been invited by ${
+        params.inviterName || 'SWAS TASKS Operations'
+      } to join SWAS TASKS as a verified Freelance Worker / Specialist.\n\n${
+        params.shareMessage?.trim() ? `${params.shareMessage.trim()}\n\n` : ''
+      }Open your secure registration link: ${
+        params.inviteUrl
+      }\n\nOnce you verify your email address and complete registration, you can browse published tasks, submit bids, and earn in KES. Link expires on ${expiryStr}.`
     : `Hello ${displayName},\n\nYou have been invited by ${
         params.inviterName || 'SWAS TASKS Administration'
       } to register for the ${params.departmentLabel} workplace as ${
@@ -1833,9 +1991,7 @@ export async function sendInvitationEmail(params: {
         params.shareMessage?.trim() ? `${params.shareMessage.trim()}\n\n` : ''
       }Open your secure registration link: ${
         params.inviteUrl
-      }\n\nNote: After completing registration and email verification, your account will await Super Administrator approval before workplace access is activated. Link expires on ${new Date(
-        params.expiresAt
-      ).toUTCString()}.`;
+      }\n\nNote: After completing registration and email verification, your account will await Super Administrator approval before workplace access is activated. Link expires on ${expiryStr}.`;
 
   const bodyHtml = isClientInvite
     ? `
@@ -1846,8 +2002,20 @@ export async function sendInvitationEmail(params: {
         ? `This private client invitation link is bound to <strong>${safeEmail}</strong> and `
         : 'This private client invitation link '
     }expires on <strong>${safeExpiry}</strong>.</p>
-    <p style="margin:0 0 12px;font-size:13px;color:#172B46;">Once your email address is verified and registration is completed, your <strong>Client Workspace</strong> becomes active immediately.</p>
-    <p style="margin:0;font-size:12px;color:#75869D;">If you did not expect this invitation, please ignore this email or report it to sswastasksorg@gmail.com.</p>
+    <p style="margin:0 0 12px;font-size:13px;color:#101828;">Once your email address is verified and registration is completed, your <strong>Client Workspace</strong> becomes active immediately.</p>
+    <p style="margin:0;font-size:12px;color:#667085;">If you did not expect this invitation, please ignore this email or report it to sswastasksorg@gmail.com.</p>
+  `
+    : isWorkerInvite
+    ? `
+    <p style="margin:0 0 12px;">You have been invited by <strong>${safeInviter}</strong> to create your verified <strong>SWAS TASKS Worker Account</strong>.</p>
+    ${customNoteHtml}
+    <p style="margin:0 0 12px;">${
+      params.emailRestricted !== false
+        ? `This private worker invitation link is bound to <strong>${safeEmail}</strong> and `
+        : 'This private worker invitation link '
+    }expires on <strong>${safeExpiry}</strong>.</p>
+    <p style="margin:0 0 12px;font-size:13px;color:#101828;">Complete registration to browse open tasks, submit bids, and receive approved KES payouts directly into your wallet.</p>
+    <p style="margin:0;font-size:12px;color:#667085;">If you did not expect this invitation, please ignore this email or report it to sswastasksorg@gmail.com.</p>
   `
     : `
     <p style="margin:0 0 12px;">You have been invited by <strong>${safeInviter}</strong> to register for the <strong>${safeDept}</strong> workplace as <strong>${safeRole}</strong>.</p>
@@ -1857,27 +2025,54 @@ export async function sendInvitationEmail(params: {
         ? `This private invitation link is bound to <strong>${safeEmail}</strong> and `
         : 'This private invitation link '
     }expires on <strong>${safeExpiry}</strong>.</p>
-    <p style="margin:0 0 12px;font-size:13px;color:#172B46;">After completing registration, your staff account will enter <strong>Pending Verification</strong> until approved by the Super Administrator.</p>
-    <p style="margin:0;font-size:12px;color:#75869D;">If you did not expect this invitation, please ignore this email or report it to sswastasksorg@gmail.com.</p>
+    <p style="margin:0 0 12px;font-size:13px;color:#101828;">After completing registration, your staff account will enter <strong>Pending Verification</strong> until approved by the Super Administrator.</p>
+    <p style="margin:0;font-size:12px;color:#667085;">If you did not expect this invitation, please ignore this email or report it to sswastasksorg@gmail.com.</p>
   `;
+
+  const eventType = isClientInvite
+    ? 'client_invitation'
+    : isWorkerInvite
+    ? 'worker_invitation'
+    : 'staff_invitation';
 
   const { delivery } = await sendPlatformEmail({
     toEmail: params.toEmail,
     recipientName: displayName,
-    recipientType: isClientInvite ? 'client' : 'admin',
+    recipientType: isClientInvite ? 'client' : isWorkerInvite ? 'worker' : 'admin',
     subject: isClientInvite
       ? 'SWAS TASKS Client Invitation – Create Your Client Workspace'
+      : isWorkerInvite
+      ? 'SWAS TASKS Worker Invitation – Join Our Verified Talent Network'
       : `SWAS TASKS Control Centre Invitation – ${params.departmentLabel}`,
-    title: isClientInvite ? 'Client Account Invitation' : 'Department Workplace Invitation',
+    title: isClientInvite
+      ? 'Client Account Invitation'
+      : isWorkerInvite
+      ? 'Worker Account Invitation'
+      : 'Department Workplace Invitation',
     greeting: `Hello ${safeName},`,
     bodyText,
     bodyHtml,
-    ctaLabel: isClientInvite ? 'Complete Client Registration' : 'Complete Staff Registration',
+    ctaLabel: isClientInvite
+      ? 'COMPLETE CLIENT REGISTRATION →'
+      : isWorkerInvite
+      ? 'JOIN AS WORKER →'
+      : 'COMPLETE STAFF REGISTRATION →',
     ctaUrl: params.inviteUrl,
-    scope: isClientInvite ? 'public_website' : 'control_centre',
+    scope: isClientInvite || isWorkerInvite ? 'public_website' : 'control_centre',
     department: isClientInvite ? 'client_management' : 'user_management',
     kind: 'automatic',
-    eventType: isClientInvite ? 'client_invitation' : 'staff_invitation',
+    eventType,
+    vars: {
+      DISPLAY_NAME: displayName,
+      EMAIL: params.toEmail,
+      INVITATION_ROLE: isClientInvite
+        ? 'Client Account'
+        : isWorkerInvite
+        ? 'Worker Account'
+        : `${params.departmentLabel} · ${params.departmentRole}`,
+      INVITATION_EXPIRY: expiryStr,
+      LINK: params.inviteUrl,
+    },
     triggeredByUid: params.triggeredByUid,
     idToken: params.idToken,
     gmailAccessToken: params.gmailAccessToken,
@@ -1963,6 +2158,8 @@ export async function sendStaffVerificationEmail(params: {
     `;
   }
 
+  const eventType = params.stage === 'approved' ? 'account_activated' : 'staff_registration';
+
   const { delivery } = await sendPlatformEmail({
     toEmail: params.toEmail,
     recipientName: params.stage === 'admin_new_registration' ? 'Super Administrator' : params.staffName,
@@ -1977,7 +2174,13 @@ export async function sendStaffVerificationEmail(params: {
     scope: 'control_centre',
     department: 'user_management',
     kind: 'automatic',
-    eventType: 'staff_registration',
+    eventType,
+    vars: {
+      DISPLAY_NAME: params.staffName,
+      EMAIL: params.staffEmail,
+      INVITATION_ROLE: `${params.departmentLabel} · ${params.departmentRole}`,
+      LINK: params.loginUrl || `${OFFICIAL_PLATFORM_URL}/login`,
+    },
     triggeredByUid: params.triggeredByUid,
     idToken: params.idToken,
     gmailAccessToken: params.gmailAccessToken,

@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
+import firebaseConfigJson from '../firebase-applet-config.json' with { type: 'json' };
 
 export interface FirebaseAppletConfig {
   projectId: string;
@@ -12,16 +11,11 @@ export interface FirebaseAppletConfig {
   messagingSenderId: string;
 }
 
-function loadFirebaseConfig(): FirebaseAppletConfig {
-  const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  const raw = fs.readFileSync(configPath, 'utf8');
-  return JSON.parse(raw) as FirebaseAppletConfig;
-}
-
-export const firebaseConfig = loadFirebaseConfig();
+export const firebaseConfig: FirebaseAppletConfig = firebaseConfigJson as FirebaseAppletConfig;
 
 const fallbackHmacSecret = crypto.randomBytes(32).toString('hex');
 const fallbackInviteSecret = crypto.randomBytes(32).toString('hex');
+const fallbackEncryptionSecret = crypto.randomBytes(32).toString('hex');
 
 export const serverConfig = {
   port: Number(process.env.PORT || 3000),
@@ -31,6 +25,11 @@ export const serverConfig = {
   allowedOriginsRaw: process.env.ALLOWED_ORIGINS || '',
   apiKeyHmacSecret: process.env.API_KEY_HMAC_SECRET || fallbackHmacSecret,
   invitationSigningSecret: process.env.INVITATION_SIGNING_SECRET || fallbackInviteSecret,
+  payoutEncryptionSecret:
+    process.env.PAYOUT_ENCRYPTION_KEY ||
+    process.env.API_KEY_HMAC_SECRET ||
+    fallbackEncryptionSecret,
+  payoutWebhookSecret: process.env.PAYOUT_WEBHOOK_SECRET || '',
   bootstrapSuperAdminEmail: (
     process.env.BOOTSTRAP_SUPER_ADMIN_EMAIL || 'lovewaithaka8@gmail.com'
   ).toLowerCase(),
@@ -86,7 +85,109 @@ export const serverConfig = {
   mpesaShortcode: process.env.MPESA_SHORTCODE || '',
   mpesaPasskey: process.env.MPESA_PASSKEY || '',
   mpesaCallbackUrl: process.env.MPESA_CALLBACK_URL || '',
+  mpesaInitiatorName: process.env.MPESA_INITIATOR_NAME || '',
+  mpesaSecurityCredential: process.env.MPESA_SECURITY_CREDENTIAL || '',
+  mpesaB2CResultUrl: process.env.MPESA_B2C_RESULT_URL || '',
+  mpesaB2CTimeoutUrl: process.env.MPESA_B2C_TIMEOUT_URL || '',
+  airtelEnv: process.env.AIRTEL_ENV || 'sandbox',
+  airtelClientId: process.env.AIRTEL_CLIENT_ID || '',
+  airtelClientSecret: process.env.AIRTEL_CLIENT_SECRET || '',
+  mtnMomoEnv: process.env.MTN_MOMO_ENV || 'sandbox',
+  mtnMomoSubscriptionKey: process.env.MTN_MOMO_SUBSCRIPTION_KEY || '',
+  mtnMomoApiUser: process.env.MTN_MOMO_API_USER || '',
+  mtnMomoApiKey: process.env.MTN_MOMO_API_KEY || '',
+  paystackSecretKey: process.env.PAYSTACK_SECRET_KEY || '',
+  mixxYasApiKey: process.env.MIXX_YAS_API_KEY || '',
+  mixxYasMerchantId: process.env.MIXX_YAS_MERCHANT_ID || '',
+  mixxYasBaseUrl: process.env.MIXX_YAS_BASE_URL || '',
+  bankPayoutApiKey: process.env.BANK_PAYOUT_API_KEY || '',
+  bankPayoutBaseUrl: process.env.BANK_PAYOUT_BASE_URL || '',
 };
+
+export interface GatewayCredentialCapabilities {
+  gatewayId: string;
+  configured: boolean;
+  environment: 'sandbox' | 'production';
+  missingEnvKeys: string[];
+}
+
+export function getGatewayEnvCapabilities(): Record<string, GatewayCredentialCapabilities> {
+  const mpesaB2cMissing = [
+    !serverConfig.mpesaConsumerKey ? 'MPESA_CONSUMER_KEY' : '',
+    !serverConfig.mpesaConsumerSecret ? 'MPESA_CONSUMER_SECRET' : '',
+    !serverConfig.mpesaShortcode ? 'MPESA_SHORTCODE' : '',
+    !serverConfig.mpesaInitiatorName ? 'MPESA_INITIATOR_NAME' : '',
+    !serverConfig.mpesaSecurityCredential ? 'MPESA_SECURITY_CREDENTIAL' : '',
+  ].filter(Boolean);
+
+  const airtelMissing = [
+    !serverConfig.airtelClientId ? 'AIRTEL_CLIENT_ID' : '',
+    !serverConfig.airtelClientSecret ? 'AIRTEL_CLIENT_SECRET' : '',
+  ].filter(Boolean);
+
+  const mtnMissing = [
+    !serverConfig.mtnMomoSubscriptionKey ? 'MTN_MOMO_SUBSCRIPTION_KEY' : '',
+    !serverConfig.mtnMomoApiUser ? 'MTN_MOMO_API_USER' : '',
+    !serverConfig.mtnMomoApiKey ? 'MTN_MOMO_API_KEY' : '',
+  ].filter(Boolean);
+
+  const paystackMissing = [!serverConfig.paystackSecretKey ? 'PAYSTACK_SECRET_KEY' : ''].filter(Boolean);
+
+  const mixxMissing = [
+    !serverConfig.mixxYasApiKey ? 'MIXX_YAS_API_KEY' : '',
+    !serverConfig.mixxYasMerchantId ? 'MIXX_YAS_MERCHANT_ID' : '',
+  ].filter(Boolean);
+
+  const bankMissing = [
+    !serverConfig.bankPayoutApiKey ? 'BANK_PAYOUT_API_KEY' : '',
+    !serverConfig.bankPayoutBaseUrl ? 'BANK_PAYOUT_BASE_URL' : '',
+  ].filter(Boolean);
+
+  return {
+    daraja_b2c: {
+      gatewayId: 'daraja_b2c',
+      configured: mpesaB2cMissing.length === 0,
+      environment: serverConfig.mpesaEnv === 'production' ? 'production' : 'sandbox',
+      missingEnvKeys: mpesaB2cMissing,
+    },
+    airtel_money: {
+      gatewayId: 'airtel_money',
+      configured: airtelMissing.length === 0,
+      environment: serverConfig.airtelEnv === 'production' ? 'production' : 'sandbox',
+      missingEnvKeys: airtelMissing,
+    },
+    mtn_momo: {
+      gatewayId: 'mtn_momo',
+      configured: mtnMissing.length === 0,
+      environment: serverConfig.mtnMomoEnv === 'production' ? 'production' : 'sandbox',
+      missingEnvKeys: mtnMissing,
+    },
+    paystack: {
+      gatewayId: 'paystack',
+      configured: paystackMissing.length === 0,
+      environment: serverConfig.paystackSecretKey.startsWith('sk_live_') ? 'production' : 'sandbox',
+      missingEnvKeys: paystackMissing,
+    },
+    mixx_by_yas: {
+      gatewayId: 'mixx_by_yas',
+      configured: mixxMissing.length === 0,
+      environment: serverConfig.nodeEnv === 'production' && mixxMissing.length === 0 ? 'production' : 'sandbox',
+      missingEnvKeys: mixxMissing,
+    },
+    bank_aggregator: {
+      gatewayId: 'bank_aggregator',
+      configured: bankMissing.length === 0,
+      environment: serverConfig.nodeEnv === 'production' && bankMissing.length === 0 ? 'production' : 'sandbox',
+      missingEnvKeys: bankMissing,
+    },
+    binance_payout: {
+      gatewayId: 'binance_payout',
+      configured: false,
+      environment: 'sandbox',
+      missingEnvKeys: ['LICENSED_CRYPTO_PAYOUT_COMPLIANCE_DISABLED'],
+    },
+  };
+}
 
 export function getPaymentGatewayStatus(): {
   mpesaConfigured: boolean;

@@ -873,7 +873,8 @@ export function ClientManagementView({
           />
         ) : (
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <table className="w-full typo-table">
+            <div className="overflow-x-auto">
+              <table className="w-full typo-table">
               <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                 <tr>
                   <th className="px-4 py-3 font-medium">Subject</th>
@@ -909,6 +910,7 @@ export function ClientManagementView({
                 ))}
               </tbody>
             </table>
+            </div>
             <TablePagination
               page={ticketPagination.page}
               pageSize={ticketPagination.pageSize}
@@ -927,7 +929,8 @@ export function ClientManagementView({
           />
         ) : (
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <table className="w-full typo-table">
+            <div className="overflow-x-auto">
+              <table className="w-full typo-table">
               <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                 <tr>
                   <th className="px-4 py-3 font-medium">Action</th>
@@ -951,6 +954,7 @@ export function ClientManagementView({
                 ))}
               </tbody>
             </table>
+            </div>
             <TablePagination
               page={logPagination.page}
               pageSize={logPagination.pageSize}
@@ -969,7 +973,8 @@ export function ClientManagementView({
           />
         ) : (
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <table className="w-full typo-table">
+            <div className="overflow-x-auto">
+              <table className="w-full typo-table">
               <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                 <tr>
                   <th className="px-4 py-3 font-medium">Project / Task</th>
@@ -993,6 +998,7 @@ export function ClientManagementView({
                 ))}
               </tbody>
             </table>
+            </div>
             <TablePagination
               page={projectPagination.page}
               pageSize={projectPagination.pageSize}

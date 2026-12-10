@@ -63,7 +63,7 @@
         "shortCode": { "type": "string", "minLength": 6, "maxLength": 32 },
         "codeHash": { "type": "string", "minLength": 32, "maxLength": 128 },
         "tokenHash": { "type": "string", "minLength": 32, "maxLength": 128 },
-        "invitationType": { "type": "string", "enum": ["staff_account", "department_member", "department_admin", "client_account"] },
+        "invitationType": { "type": "string", "enum": ["staff_account", "department_member", "department_admin", "client_account", "worker_account"] },
         "fullName": { "type": "string", "maxLength": 140 },
         "email": { "type": "string", "maxLength": 254 },
         "emailRestricted": { "type": "boolean" },
@@ -112,7 +112,7 @@
       "properties": {
         "codeHash": { "type": "string", "minLength": 32, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "invitationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "invitationType": { "type": "string", "enum": ["staff_account", "department_member", "department_admin", "client_account"] },
+        "invitationType": { "type": "string", "enum": ["staff_account", "department_member", "department_admin", "client_account", "worker_account"] },
         "department": {
           "type": "string",
           "enum": [
@@ -373,6 +373,7 @@
         "reviewedAt": { "type": "string", "maxLength": 64 },
         "approvedByUid": { "type": "string", "maxLength": 128 },
         "approvedAt": { "type": "string", "maxLength": 64 },
+        "reviewDeadlineAt": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -395,6 +396,7 @@
         "revisionCount": { "type": "number" },
         "status": { "type": "string", "enum": ["submitted", "revision_requested", "approved", "rejected"] },
         "reviewerNote": { "type": "string", "maxLength": 1000 },
+        "reviewDeadlineAt": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -432,8 +434,11 @@
         "ownerName": { "type": "string", "maxLength": 140 },
         "currency": { "type": "string", "enum": ["KES"] },
         "availableBalanceKes": { "type": "number" },
+        "reservedBalanceKes": { "type": "number" },
         "pendingEscrowKes": { "type": "number" },
         "totalEarnedKes": { "type": "number" },
+        "totalWithdrawnKes": { "type": "number" },
+        "preferredCountry": { "type": "string", "maxLength": 8 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["walletId", "ownerUid", "currency", "availableBalanceKes", "pendingEscrowKes", "totalEarnedKes", "updatedAt"]
@@ -666,6 +671,7 @@
         "bccEmails": { "type": "array" },
         "subject": { "type": "string", "minLength": 1, "maxLength": 240 },
         "bodyPreview": { "type": "string", "maxLength": 4000 },
+        "textBody": { "type": "string", "maxLength": 16000 },
         "htmlBody": { "type": "string", "maxLength": 32000 },
         "ctaLabel": { "type": "string", "maxLength": 80 },
         "ctaUrl": { "type": "string", "maxLength": 500 },
@@ -734,9 +740,13 @@
           ]
         },
         "department": { "type": "string", "maxLength": 64 },
+        "heading": { "type": "string", "maxLength": 200 },
         "subject": { "type": "string", "minLength": 1, "maxLength": 240 },
         "bodyHtml": { "type": "string", "maxLength": 32000 },
         "bodyText": { "type": "string", "maxLength": 16000 },
+        "ctaLabel": { "type": "string", "maxLength": 80 },
+        "ctaUrl": { "type": "string", "maxLength": 500 },
+        "footerText": { "type": "string", "maxLength": 500 },
         "variables": { "type": "array" },
         "usageCount": { "type": "number" },
         "active": { "type": "boolean" },
@@ -844,7 +854,7 @@
         "notificationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "recipientUid": { "type": "string", "maxLength": 128 },
         "department": { "type": "string", "maxLength": 64 },
-        "type": { "type": "string", "enum": ["user_registration", "client_registration", "new_task", "reported_account", "dispute", "withdrawal", "failed_payment", "api_failure", "security_alert", "system_error", "staff_invitation", "staff_verification", "bid_update", "assignment_update", "message", "job_funding", "payment_release"] },
+        "type": { "type": "string", "enum": ["user_registration", "client_registration", "new_task", "reported_account", "dispute", "withdrawal", "failed_payment", "api_failure", "security_alert", "system_error", "staff_invitation", "staff_verification", "bid_update", "assignment_update", "message", "job_funding", "payment_release", "gateway_alert", "reconciliation_alert"] },
         "title": { "type": "string", "maxLength": 160 },
         "message": { "type": "string", "maxLength": 600 },
         "read": { "type": "boolean" },
@@ -869,6 +879,158 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["messageId", "assignmentId", "senderUid", "recipientUid", "senderName", "body", "createdAt"]
+    },
+    "PaymentGateway": {
+      "title": "PaymentGateway",
+      "description": "Public gateway health, rule limits, and environment status (no API secrets).",
+      "type": "object",
+      "properties": {
+        "gatewayId": { "type": "string" },
+        "name": { "type": "string" },
+        "environment": { "type": "string", "enum": ["sandbox", "production"] },
+        "enabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["gatewayId", "name", "environment", "enabled", "updatedAt"]
+    },
+    "PayoutInstitution": {
+      "title": "PayoutInstitution",
+      "description": "Dynamic payout institution configuration, fee/limit overrides, country availability, required fields, and logo URL.",
+      "type": "object",
+      "properties": {
+        "institutionId": { "type": "string" },
+        "name": { "type": "string" },
+        "shortName": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "supportedCountries": { "type": "array", "items": { "type": "string" } },
+        "category": { "type": "string", "enum": ["mobile_money", "bank", "aggregator", "crypto"] },
+        "gatewayId": { "type": "string" },
+        "defaultCurrency": { "type": "string" },
+        "logoUrl": { "type": "string" },
+        "supportedPaymentMethods": { "type": "array", "items": { "type": "string" } },
+        "active": { "type": "boolean" },
+        "feePercent": { "type": "number" },
+        "fixedFeeKes": { "type": "number" },
+        "minAmountKes": { "type": "number" },
+        "maxAmountKes": { "type": "number" },
+        "requiresBankName": { "type": "boolean" },
+        "requiresBankCode": { "type": "boolean" },
+        "requiresBranchCode": { "type": "boolean" },
+        "requiresPhone": { "type": "boolean" },
+        "requiresAccountNumber": { "type": "boolean" },
+        "isCustom": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["institutionId", "active", "updatedAt"]
+    },
+    "InstitutionLogo": {
+      "title": "InstitutionLogo",
+      "description": "Uploaded official financial institution logo image payload.",
+      "type": "object",
+      "properties": {
+        "institutionId": { "type": "string" },
+        "mimeType": { "type": "string", "enum": ["image/png", "image/jpeg", "image/webp", "image/svg+xml"] },
+        "fileName": { "type": "string" },
+        "dataBase64": { "type": "string" },
+        "sizeBytes": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["institutionId", "mimeType", "dataBase64", "updatedAt"]
+    },
+    "ClientPayoutMethod": {
+      "title": "ClientPayoutMethod",
+      "description": "Client payout destination with encrypted payload and masked UI identifier.",
+      "type": "object",
+      "properties": {
+        "methodId": { "type": "string" },
+        "clientUid": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "institutionId": { "type": "string" },
+        "maskedIdentifier": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["methodId", "clientUid", "countryCode", "institutionId", "maskedIdentifier", "status", "createdAt", "updatedAt"]
+    },
+    "ClientWithdrawalRequest": {
+      "title": "ClientWithdrawalRequest",
+      "description": "Client payout withdrawal request lifecycle record with gross, fee, net, 2-hour verification SLA, checklist, and timeline.",
+      "type": "object",
+      "properties": {
+        "withdrawalId": { "type": "string" },
+        "withdrawalReference": { "type": "string", "maxLength": 64 },
+        "clientUid": { "type": "string" },
+        "institutionId": { "type": "string" },
+        "grossAmountKes": { "type": "number" },
+        "feeAmountKes": { "type": "number" },
+        "netAmountKes": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "pending_verification", "under_review", "approved", "rejected", "processing", "paid", "failed", "cancelled"] },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "verificationDeadlineAt": { "type": "string", "format": "date-time" },
+        "verificationWindowMinutes": { "type": "number" },
+        "verificationChecklist": { "type": "object" },
+        "overdue": { "type": "boolean" },
+        "overdueFlaggedAt": { "type": "string", "format": "date-time" },
+        "slaWarningSentAt": { "type": "string", "format": "date-time" },
+        "overdueAlertSentAt": { "type": "string", "format": "date-time" },
+        "fundsReleasedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["withdrawalId", "clientUid", "institutionId", "grossAmountKes", "feeAmountKes", "netAmountKes", "status", "createdAt", "updatedAt"]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Outbound gateway transfer tracking record.",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string" },
+        "withdrawalId": { "type": "string" },
+        "clientUid": { "type": "string" },
+        "gatewayId": { "type": "string" },
+        "status": { "type": "string", "enum": ["processing", "paid", "failed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transactionId", "withdrawalId", "clientUid", "gatewayId", "status", "createdAt", "updatedAt"]
+    },
+    "FinancialLedgerEntry": {
+      "title": "FinancialLedgerEntry",
+      "description": "Immutable double-entry financial ledger event.",
+      "type": "object",
+      "properties": {
+        "entryId": { "type": "string" },
+        "ownerUid": { "type": "string" },
+        "entryType": { "type": "string" },
+        "grossAmountKes": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["entryId", "ownerUid", "entryType", "grossAmountKes", "createdAt"]
+    },
+    "FinancialAuditLog": {
+      "title": "FinancialAuditLog",
+      "description": "Immutable finance audit record.",
+      "type": "object",
+      "properties": {
+        "auditId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "action": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["auditId", "actorUid", "action", "createdAt"]
+    },
+    "GatewayLog": {
+      "title": "GatewayLog",
+      "description": "Masked external gateway request and webhook audit log.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string" },
+        "gatewayId": { "type": "string" },
+        "operation": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "gatewayId", "operation", "createdAt"]
     }
   },
   "firestore": {
@@ -1019,6 +1181,42 @@
     "/email_campaigns/{campaignId}": {
       "schema": { "$ref": "#/entities/EmailCampaign" },
       "description": "Bulk personalized email campaigns and execution metrics."
+    },
+    "/payment_gateways/{gatewayId}": {
+      "schema": { "$ref": "#/entities/PaymentGateway" },
+      "description": "Payment gateway toggle, environment, and limit metadata."
+    },
+    "/payout_institutions/{institutionId}": {
+      "schema": { "$ref": "#/entities/PayoutInstitution" },
+      "description": "Dynamic financial institution settings, limits, supported countries, required fields, and logos."
+    },
+    "/institution_logos/{institutionId}": {
+      "schema": { "$ref": "#/entities/InstitutionLogo" },
+      "description": "Uploaded binary logo assets for financial institutions."
+    },
+    "/client_payout_methods/{methodId}": {
+      "schema": { "$ref": "#/entities/ClientPayoutMethod" },
+      "description": "Encrypted client bank and mobile money payout destinations."
+    },
+    "/client_withdrawal_requests/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/ClientWithdrawalRequest" },
+      "description": "Client withdrawal lifecycle requests and approvals."
+    },
+    "/payment_transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/PaymentTransaction" },
+      "description": "Outbound gateway payout transaction tracking."
+    },
+    "/financial_ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/FinancialLedgerEntry" },
+      "description": "Immutable client & platform ledger entries."
+    },
+    "/financial_audit_logs/{auditId}": {
+      "schema": { "$ref": "#/entities/FinancialAuditLog" },
+      "description": "Immutable financial action audit trail."
+    },
+    "/gateway_logs/{logId}": {
+      "schema": { "$ref": "#/entities/GatewayLog" },
+      "description": "External payment gateway API and webhook trace logs."
     }
   }
 }

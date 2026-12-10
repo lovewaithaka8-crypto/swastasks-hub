@@ -504,34 +504,36 @@ export function ApiManagementView({
               description="Issue an API key to inspect active rate-limit quotas and rotation posture."
             />
           ) : (
-            <table className="w-full typo-table">
-              <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
-                <tr>
-                  <th className="px-4 py-3 font-medium">Key Name</th>
-                  <th className="px-4 py-3 font-medium">Prefix</th>
-                  <th className="px-4 py-3 font-medium">Configured Limit</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium text-right">Expires</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {apiKeys.map((k) => (
-                  <tr key={k.keyId}>
-                    <td className="px-4 py-3 font-medium text-[#172B46]">{k.name}</td>
-                    <td className="px-4 py-3 font-mono typo-meta">{k.prefix}…</td>
-                    <td className="px-4 py-3 font-mono tabular-nums typo-meta">
-                      {k.rateLimitPerMin} req / min
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusText status={k.status} />
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums typo-meta text-[#75869D]">
-                      {k.expiresAt ? new Date(k.expiresAt).toLocaleDateString() : 'No expiry'}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full typo-table">
+                <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Key Name</th>
+                    <th className="px-4 py-3 font-medium">Prefix</th>
+                    <th className="px-4 py-3 font-medium">Configured Limit</th>
+                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 font-medium text-right">Expires</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {apiKeys.map((k) => (
+                    <tr key={k.keyId}>
+                      <td className="px-4 py-3 font-medium text-[#172B46]">{k.name}</td>
+                      <td className="px-4 py-3 font-mono typo-meta">{k.prefix}…</td>
+                      <td className="px-4 py-3 font-mono tabular-nums typo-meta">
+                        {k.rateLimitPerMin} req / min
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusText status={k.status} />
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums typo-meta text-[#75869D]">
+                        {k.expiresAt ? new Date(k.expiresAt).toLocaleDateString() : 'No expiry'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       ) : subId === 'connected_websites' ? (
@@ -730,32 +732,34 @@ export function ApiManagementView({
           />
         ) : (
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-            <table className="w-full typo-table">
-              <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
-                <tr>
-                  <th className="px-4 py-3 font-medium">Method</th>
-                  <th className="px-4 py-3 font-medium">Path</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium text-right">Duration</th>
-                  <th className="px-4 py-3 font-medium text-right">Time</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {logsPagination.pagedItems.map((l) => (
-                  <tr key={l.logId}>
-                    <td className="px-4 py-3 font-mono font-semibold">{l.method}</td>
-                    <td className="px-4 py-3 font-mono typo-meta">{l.path}</td>
-                    <td className="px-4 py-3 font-mono tabular-nums">{l.statusCode}</td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums">
-                      {l.durationMs || 0} ms
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums typo-meta text-[#75869D]">
-                      {new Date(l.createdAt).toLocaleString()}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full typo-table">
+                <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Method</th>
+                    <th className="px-4 py-3 font-medium">Path</th>
+                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 font-medium text-right">Duration</th>
+                    <th className="px-4 py-3 font-medium text-right">Time</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {logsPagination.pagedItems.map((l) => (
+                    <tr key={l.logId}>
+                      <td className="px-4 py-3 font-mono font-semibold">{l.method}</td>
+                      <td className="px-4 py-3 font-mono typo-meta">{l.path}</td>
+                      <td className="px-4 py-3 font-mono tabular-nums">{l.statusCode}</td>
+                      <td className="px-4 py-3 text-right font-mono tabular-nums">
+                        {l.durationMs || 0} ms
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums typo-meta text-[#75869D]">
+                        {new Date(l.createdAt).toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             <TablePagination
               page={logsPagination.page}
               pageSize={logsPagination.pageSize}
@@ -782,39 +786,41 @@ export function ApiManagementView({
               description="Generate a cryptographic API key first."
             />
           ) : (
-            <table className="w-full typo-table">
-              <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
-                <tr>
-                  <th className="px-4 py-3 font-medium">Key Name</th>
-                  <th className="px-4 py-3 font-medium">Prefix</th>
-                  <th className="px-4 py-3 font-medium">Last Updated</th>
-                  <th className="px-4 py-3 font-medium text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {activeKeys.map((k) => (
-                  <tr key={k.keyId}>
-                    <td className="px-4 py-3 font-medium text-[#172B46]">{k.name}</td>
-                    <td className="px-4 py-3 font-mono typo-meta">{k.prefix}…</td>
-                    <td className="px-4 py-3 tabular-nums typo-meta text-[#75869D]">
-                      {new Date(k.updatedAt).toLocaleString()}
-                    </td>
-                    <td className="px-4 py-3 text-right">
-                      {hasAction('update') ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleRotateKey(k.keyId)}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
-                        >
-                          <RefreshCw className="w-3 h-3" />
-                          Rotate Secret Now
-                        </button>
-                      ) : null}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full typo-table">
+                <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Key Name</th>
+                    <th className="px-4 py-3 font-medium">Prefix</th>
+                    <th className="px-4 py-3 font-medium">Last Updated</th>
+                    <th className="px-4 py-3 font-medium text-right">Action</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {activeKeys.map((k) => (
+                    <tr key={k.keyId}>
+                      <td className="px-4 py-3 font-medium text-[#172B46]">{k.name}</td>
+                      <td className="px-4 py-3 font-mono typo-meta">{k.prefix}…</td>
+                      <td className="px-4 py-3 tabular-nums typo-meta text-[#75869D]">
+                        {new Date(k.updatedAt).toLocaleString()}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        {hasAction('update') ? (
+                          <button
+                            type="button"
+                            onClick={() => void handleRotateKey(k.keyId)}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            Rotate Secret Now
+                          </button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       ) : (
@@ -909,74 +915,76 @@ export function ApiManagementView({
               />
             ) : (
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full typo-table">
-                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
-                    <tr>
-                      <th className="px-4 py-3 font-medium">Key Name</th>
-                      <th className="px-4 py-3 font-medium">Prefix</th>
-                      <th className="px-4 py-3 font-medium">Rate Limit</th>
-                      <th className="px-4 py-3 font-medium">Status</th>
-                      <th className="px-4 py-3 font-medium text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {keysPagination.pagedItems.map((k) => (
-                      <tr key={k.keyId}>
-                        <td className="px-4 py-3">
-                          <p className="font-medium text-[#172B46]">{k.name}</p>
-                          <p className="text-[11px] font-mono text-[#75869D]">
-                            {k.scopes.join(', ')}
-                          </p>
-                        </td>
-                        <td className="px-4 py-3 font-mono text-xs">{k.prefix}…</td>
-                        <td className="px-4 py-3 font-mono tabular-nums text-xs">
-                          {k.rateLimitPerMin}/min
-                        </td>
-                        <td className="px-4 py-3">
-                          <StatusText status={k.status} />
-                        </td>
-                        <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
-                          {hasAction('update') && k.status === 'active' ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleRotateKey(k.keyId)}
-                              className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
-                            >
-                              <RefreshCw className="w-3 h-3" />
-                              Rotate
-                            </button>
-                          ) : null}
-                          {hasAction('revoke') && k.status !== 'revoked' ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleRevokeKey(k.keyId)}
-                              className="inline-flex items-center gap-1 text-xs font-medium text-[#D34552] hover:underline"
-                            >
-                              <ShieldAlert className="w-3 h-3" />
-                              Revoke
-                            </button>
-                          ) : null}
-                          {canEmail ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEmailDefaults({
-                                  subject: `API Key Security Notice: ${k.name} (${k.prefix}...)`,
-                                  body: `Hello,\n\nThis notice concerns API credential "${k.name}" (prefix: ${k.prefix}..., status: ${k.status}, rate limit: ${k.rateLimitPerMin}/min):\n\n`,
-                                });
-                                setEmailModalOpen(true);
-                              }}
-                              className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
-                            >
-                              <Mail className="w-3 h-3" />
-                              Email
-                            </button>
-                          ) : null}
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="w-full typo-table">
+                    <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Key Name</th>
+                        <th className="px-4 py-3 font-medium">Prefix</th>
+                        <th className="px-4 py-3 font-medium">Rate Limit</th>
+                        <th className="px-4 py-3 font-medium">Status</th>
+                        <th className="px-4 py-3 font-medium text-right">Actions</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {keysPagination.pagedItems.map((k) => (
+                        <tr key={k.keyId}>
+                          <td className="px-4 py-3">
+                            <p className="font-medium text-[#172B46]">{k.name}</p>
+                            <p className="text-[11px] font-mono text-[#75869D]">
+                              {k.scopes.join(', ')}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs">{k.prefix}…</td>
+                          <td className="px-4 py-3 font-mono tabular-nums text-xs">
+                            {k.rateLimitPerMin}/min
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusText status={k.status} />
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                            {hasAction('update') && k.status === 'active' ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleRotateKey(k.keyId)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                Rotate
+                              </button>
+                            ) : null}
+                            {hasAction('revoke') && k.status !== 'revoked' ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleRevokeKey(k.keyId)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#D34552] hover:underline"
+                              >
+                                <ShieldAlert className="w-3 h-3" />
+                                Revoke
+                              </button>
+                            ) : null}
+                            {canEmail ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEmailDefaults({
+                                    subject: `API Key Security Notice: ${k.name} (${k.prefix}...)`,
+                                    body: `Hello,\n\nThis notice concerns API credential "${k.name}" (prefix: ${k.prefix}..., status: ${k.status}, rate limit: ${k.rateLimitPerMin}/min):\n\n`,
+                                  });
+                                  setEmailModalOpen(true);
+                                }}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                <Mail className="w-3 h-3" />
+                                Email
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
                 <TablePagination
                   page={keysPagination.page}
                   pageSize={keysPagination.pageSize}

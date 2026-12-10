@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ChevronRight,
@@ -7,15 +7,30 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import {
-  POLICIES,
-  POLICY_CATEGORIES,
-  POLICY_REVISIONS,
-  findPolicyBySlug,
-  type PolicyCategory,
-  type PolicyDocument,
-  type PolicyRevision,
+import type {
+  PolicyCategory,
+  PolicyDocument,
+  PolicyRevision,
 } from '../../data/policies';
+import { applyRouteSeo } from '../../lib/seo';
+
+interface LoadedPolicyBundle {
+  categories: PolicyCategory[];
+  policies: PolicyDocument[];
+  revisions: PolicyRevision[];
+  findPolicyBySlug: (policies: PolicyDocument[], slug?: string | null) => PolicyDocument | null | undefined;
+}
+
+function localFindPolicy(
+  policies: PolicyDocument[],
+  slug?: string | null
+): PolicyDocument | undefined {
+  if (!slug) return undefined;
+  const clean = slug.trim().toLowerCase();
+  return policies.find(
+    (p) => p.slug.toLowerCase() === clean || p.id.toLowerCase() === clean
+  );
+}
 
 export function getPolicyStatusBadge(status: PolicyDocument['status']): {
   text: string;
@@ -56,18 +71,29 @@ export const QuickPolicyModal: React.FC<QuickPolicyModalProps> = ({
   onClose,
   onViewFullCentre,
 }) => {
+  useEffect(() => {
+    if (!policy) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [policy, onClose]);
+
   if (!policy) return null;
   const badge = getPolicyStatusBadge(policy.status);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b203d]/65 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b203d]/65 p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="policy-modal-title"
     >
       <div className="bg-white border border-[#dce5f0] rounded-[16px] shadow-[0_24px_64px_rgba(11,32,61,0.3)] max-w-3xl w-full max-h-[88vh] flex flex-col overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#dce5f0] flex items-start justify-between gap-4 bg-[#f8fbff]">
+        <div className="px-4 sm:px-6 py-4 border-b border-[#dce5f0] flex items-start justify-between gap-4 bg-[#f8fbff]">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#5b6d85] tabular-nums">
               <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${badge.classes}`}>
@@ -81,7 +107,7 @@ export const QuickPolicyModal: React.FC<QuickPolicyModalProps> = ({
             </div>
             <h2
               id="policy-modal-title"
-              className="mt-1.5 font-display text-[20px] font-bold text-[#102b50]"
+              className="mt-1.5 font-display text-[18px] sm:text-[20px] font-bold text-[#102b50]"
             >
               {policy.title}
             </h2>
@@ -91,13 +117,13 @@ export const QuickPolicyModal: React.FC<QuickPolicyModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close policy reader"
-            className="p-2 rounded-[9px] border border-[#dce5f0] text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8] cursor-pointer"
+            className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[9px] border border-[#dce5f0] text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
           <p className="text-[14px] text-[#172b46] bg-[#f3f6fa] border border-[#dce5f0] rounded-[10px] p-4 leading-relaxed">
             {policy.summary}
           </p>
@@ -137,11 +163,11 @@ export const QuickPolicyModal: React.FC<QuickPolicyModalProps> = ({
           ))}
         </div>
 
-        <div className="px-6 py-4 border-t border-[#dce5f0] bg-[#f8fbff] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="px-4 sm:px-6 py-4 border-t border-[#dce5f0] bg-[#f8fbff] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <span className="text-[12px] text-[#5b6d85]">
             SWAS TASKS Official Governance &middot; sswastasksorg@gmail.com
           </span>
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             {onViewFullCentre ? (
               <button
                 type="button"
@@ -150,7 +176,7 @@ export const QuickPolicyModal: React.FC<QuickPolicyModalProps> = ({
                   onClose();
                   onViewFullCentre(slug);
                 }}
-                className="px-4 py-2 rounded-[9px] border border-[#dce5f0] bg-white text-[13px] font-semibold text-[#1265c8] hover:bg-[#e9f2ff] cursor-pointer"
+                className="min-h-[40px] px-4 py-2 rounded-[9px] border border-[#dce5f0] bg-white text-[13px] font-semibold text-[#1265c8] hover:bg-[#e9f2ff] cursor-pointer"
               >
                 Open in Policy Centre
               </button>
@@ -158,7 +184,7 @@ export const QuickPolicyModal: React.FC<QuickPolicyModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-[9px] border border-[#dce5f0] bg-white text-[13px] font-semibold text-[#172b46] hover:bg-[#f3f6fa] cursor-pointer"
+              className="min-h-[40px] px-4 py-2 rounded-[9px] border border-[#dce5f0] bg-white text-[13px] font-semibold text-[#172b46] hover:bg-[#f3f6fa] cursor-pointer"
             >
               Close
             </button>
@@ -179,20 +205,78 @@ interface PolicyLibraryPageProps {
 
 export const PolicyLibraryPage: React.FC<PolicyLibraryPageProps> = ({
   activeSlug,
-  categories = POLICY_CATEGORIES,
-  policies = POLICIES,
-  revisions = POLICY_REVISIONS,
+  categories: propCategories,
+  policies: propPolicies,
+  revisions: propRevisions,
   onOpenPolicy,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'updated'>('all');
   const [activeTab, setActiveTab] = useState<'library' | 'updates'>('library');
+  const [loadedBundle, setLoadedBundle] = useState<LoadedPolicyBundle | null>(null);
+  const [bundleLoading, setBundleLoading] = useState(
+    !(propCategories && propPolicies && propRevisions)
+  );
+
+  useEffect(() => {
+    if (propCategories && propPolicies && propRevisions) {
+      setBundleLoading(false);
+      return;
+    }
+    let active = true;
+    setBundleLoading(true);
+    import('../../data/policies')
+      .then((mod) => {
+        if (!active) return;
+        setLoadedBundle({
+          categories: mod.POLICY_CATEGORIES,
+          policies: mod.POLICIES,
+          revisions: mod.POLICY_REVISIONS,
+          findPolicyBySlug: mod.findPolicyBySlug,
+        });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setBundleLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [propCategories, propPolicies, propRevisions]);
+
+  const categories = propCategories ?? loadedBundle?.categories ?? [];
+  const policies = propPolicies ?? loadedBundle?.policies ?? [];
+  const revisions = propRevisions ?? loadedBundle?.revisions ?? [];
+  const findPolicy = loadedBundle?.findPolicyBySlug ?? localFindPolicy;
 
   const activePolicy = useMemo(
-    () => findPolicyBySlug(policies, activeSlug),
-    [policies, activeSlug]
+    () => findPolicy(policies, activeSlug),
+    [findPolicy, policies, activeSlug]
   );
+
+  useEffect(() => {
+    if (activePolicy) {
+      applyRouteSeo({
+        pathname: `/policies/${activePolicy.slug}`,
+        policyTitle: activePolicy.title,
+        policyDescription: activePolicy.summary,
+        policyEffectiveDate: activePolicy.effectiveDate,
+        policyUpdatedAt: activePolicy.lastUpdatedDate,
+      });
+    }
+  }, [activePolicy]);
+
+  const handlePolicyAnchor = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    slug: string | null
+  ) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    onOpenPolicy(slug);
+  };
 
   const countByCategory = useMemo(() => {
     const map = new Map<string, number>();
@@ -254,31 +338,44 @@ export const PolicyLibraryPage: React.FC<PolicyLibraryPageProps> = ({
       .slice(0, 40);
   }, [revisions]);
 
+  if (bundleLoading && policies.length === 0) {
+    return (
+      <div className="max-w-[1160px] mx-auto px-5 py-12">
+        <div className="swas-card rounded-[14px] p-8 text-center space-y-2">
+          <p className="text-[15px] font-semibold text-[#102b50]">
+            Loading SWAS TASKS Policy Centre...
+          </p>
+          <p className="swas-desc">Fetching governance documents and version history.</p>
+        </div>
+      </div>
+    );
+  }
+
   if (activeSlug) {
     if (!activePolicy) {
       return (
         <div className="max-w-[960px] mx-auto px-5 py-12">
-          <button
-            type="button"
-            onClick={() => onOpenPolicy(null)}
-            className="inline-flex items-center gap-2 text-[14px] font-semibold text-[#1265c8] hover:text-[#0d4fa5] cursor-pointer"
+          <a
+            href="/policies"
+            onClick={(e) => handlePolicyAnchor(e, null)}
+            className="inline-flex items-center gap-2 min-h-[40px] text-[14px] font-semibold text-[#1265c8] hover:text-[#0d4fa5]"
           >
             <ArrowLeft className="w-4 h-4" />
             Back to SWAS TASKS Policy Centre
-          </button>
-          <div className="mt-6 swas-card rounded-[14px] p-8 space-y-3">
+          </a>
+          <div className="mt-6 swas-card rounded-[14px] p-6 sm:p-8 space-y-3">
             <h1 className="swas-heading-page">Policy Document Not Found</h1>
             <p className="swas-body">
               The requested policy document ({activeSlug}) is unavailable, drafted, or archived.
               Browse all active platform rules in the Policy Centre library.
             </p>
-            <button
-              type="button"
-              onClick={() => onOpenPolicy(null)}
-              className="px-4 py-2 rounded-[9px] swas-btn-primary swas-btn-text cursor-pointer"
+            <a
+              href="/policies"
+              onClick={(e) => handlePolicyAnchor(e, null)}
+              className="inline-flex items-center min-h-[40px] px-4 py-2 rounded-[9px] swas-btn-primary swas-btn-text"
             >
               Browse All Policies
-            </button>
+            </a>
           </div>
         </div>
       );
@@ -287,7 +384,7 @@ export const PolicyLibraryPage: React.FC<PolicyLibraryPageProps> = ({
     const badge = getPolicyStatusBadge(activePolicy.status);
     const policyRevs = revisions.filter((r) => r.policyId === activePolicy.id);
     const relatedDocs = activePolicy.relatedPolicySlugs
-      .map((slug) => findPolicyBySlug(policies, slug))
+      .map((slug) => findPolicy(policies, slug))
       .filter((doc): doc is PolicyDocument => Boolean(doc));
 
     const scrollToSection = (sectionId: string) => {
@@ -298,25 +395,28 @@ export const PolicyLibraryPage: React.FC<PolicyLibraryPageProps> = ({
     return (
       <div className="max-w-[1160px] mx-auto px-5 py-8 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 text-[13px] text-[#5b6d85]">
-            <button
-              type="button"
-              onClick={() => onOpenPolicy(null)}
-              className="inline-flex items-center gap-1.5 font-semibold text-[#1265c8] hover:text-[#0d4fa5] cursor-pointer"
+          <nav
+            aria-label="Policy breadcrumb"
+            className="flex flex-wrap items-center gap-2 text-[13px] text-[#5b6d85]"
+          >
+            <a
+              href="/policies"
+              onClick={(e) => handlePolicyAnchor(e, null)}
+              className="inline-flex items-center gap-1.5 min-h-[36px] font-semibold text-[#1265c8] hover:text-[#0d4fa5]"
             >
               <ArrowLeft className="w-4 h-4" />
               Policy Centre
-            </button>
-            <span>/</span>
+            </a>
+            <span aria-hidden="true">/</span>
             <span>{activePolicy.categoryTitle}</span>
-            <span>/</span>
+            <span aria-hidden="true">/</span>
             <span className="text-[#172b46] font-medium">{activePolicy.title}</span>
-          </div>
+          </nav>
 
           <button
             type="button"
             onClick={() => window.print()}
-            className="no-print inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] border border-[#dce5f0] bg-white text-[13px] font-medium text-[#42556f] hover:text-[#1265c8] cursor-pointer"
+            className="no-print inline-flex items-center gap-1.5 min-h-[40px] px-3 py-1.5 rounded-[8px] border border-[#dce5f0] bg-white text-[13px] font-medium text-[#42556f] hover:text-[#1265c8] cursor-pointer"
           >
             <Printer className="w-4 h-4" />
             Print Document
@@ -350,15 +450,15 @@ export const PolicyLibraryPage: React.FC<PolicyLibraryPageProps> = ({
                 </p>
                 <div className="space-y-1.5">
                   {relatedDocs.map((rel) => (
-                    <button
+                    <a
                       key={rel.id}
-                      type="button"
-                      onClick={() => onOpenPolicy(rel.slug)}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-[8px] bg-[#f8fbff] border border-[#e3ebf5] text-left text-[13px] font-medium text-[#172b46] hover:border-[#1265c8] hover:text-[#1265c8] cursor-pointer"
+                      href={`/policies/${rel.slug}`}
+                      onClick={(e) => handlePolicyAnchor(e, rel.slug)}
+                      className="w-full flex items-center justify-between gap-2 min-h-[40px] px-2.5 py-2 rounded-[8px] bg-[#f8fbff] border border-[#e3ebf5] text-left text-[13px] font-medium text-[#172b46] hover:border-[#1265c8] hover:text-[#1265c8]"
                     >
                       <span className="truncate">{rel.title}</span>
                       <ChevronRight className="w-4 h-4 shrink-0 text-[#75869d]" />
-                    </button>
+                    </a>
                   ))}
                 </div>
               </div>
@@ -546,13 +646,13 @@ export const PolicyLibraryPage: React.FC<PolicyLibraryPageProps> = ({
                   <p className="text-[13px] text-[#42556f]">{rev.changeReason}</p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => onOpenPolicy(rev.policyId)}
-                  className="px-3.5 py-2 rounded-[8px] border border-[#dce5f0] bg-[#f8fbff] text-[13px] font-semibold text-[#1265c8] hover:bg-[#e9f2ff] cursor-pointer shrink-0"
+                <a
+                  href={`/policies/${rev.policyId}`}
+                  onClick={(e) => handlePolicyAnchor(e, rev.policyId)}
+                  className="inline-flex items-center justify-center min-h-[40px] px-3.5 py-2 rounded-[8px] border border-[#dce5f0] bg-[#f8fbff] text-[13px] font-semibold text-[#1265c8] hover:bg-[#e9f2ff] shrink-0"
                 >
                   Read Policy
-                </button>
+                </a>
               </div>
             ))}
           </div>
@@ -659,11 +759,11 @@ export const PolicyLibraryPage: React.FC<PolicyLibraryPageProps> = ({
                     {items.map((policy) => {
                       const badge = getPolicyStatusBadge(policy.status);
                       return (
-                        <button
+                        <a
                           key={policy.id}
-                          type="button"
-                          onClick={() => onOpenPolicy(policy.slug)}
-                          className="text-left p-4 rounded-[11px] border border-[#dce5f0] bg-[#fcfdff] hover:border-[#1265c8] hover:bg-[#f7fbff] transition-colors flex flex-col justify-between gap-2.5 cursor-pointer"
+                          href={`/policies/${policy.slug}`}
+                          onClick={(e) => handlePolicyAnchor(e, policy.slug)}
+                          className="text-left p-4 rounded-[11px] border border-[#dce5f0] bg-[#fcfdff] hover:border-[#1265c8] hover:bg-[#f7fbff] transition-colors flex flex-col justify-between gap-2.5"
                         >
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2 text-[11px] text-[#5b6d85] tabular-nums">
@@ -687,7 +787,7 @@ export const PolicyLibraryPage: React.FC<PolicyLibraryPageProps> = ({
                           <span className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1265c8]">
                             Read full policy <ChevronRight className="w-3.5 h-3.5" />
                           </span>
-                        </button>
+                        </a>
                       );
                     })}
                   </div>

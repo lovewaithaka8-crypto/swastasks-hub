@@ -1,21 +1,22 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   Briefcase,
+  RefreshCw,
   Search,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import {
-  POLICIES,
-  POLICY_CATEGORIES,
-  POLICY_REVISIONS,
-  findPolicyBySlug,
-} from '../../data/policies';
-import { PolicyLibraryPage } from './PolicyModalsAndLibrary';
+import { fetchJsonWithRetry } from '../../lib/network';
 import { PublicFooter } from './PublicFooter';
 import { PublicHeader, type PublicRouteKey } from './PublicHeader';
+
+const PolicyLibraryPage = lazy(() =>
+  import('./PolicyModalsAndLibrary').then((m) => ({
+    default: m.PolicyLibraryPage,
+  }))
+);
 
 export interface PublicTaskItem {
   taskId: string;
@@ -116,6 +117,8 @@ interface ImageWithFallbackProps {
   alt: string;
   className?: string;
   fallbackLabel?: string;
+  loading?: 'lazy' | 'eager';
+  fetchPriority?: 'high' | 'low' | 'auto';
 }
 
 const ImageWithFallback: React.FC<ImageWithFallbackProps> = ({
@@ -123,6 +126,8 @@ const ImageWithFallback: React.FC<ImageWithFallbackProps> = ({
   alt,
   className = '',
   fallbackLabel = 'SWAS TASKS',
+  loading = 'eager',
+  fetchPriority = 'auto',
 }) => {
   const [failed, setFailed] = useState(false);
   if (failed) {
@@ -143,6 +148,9 @@ const ImageWithFallback: React.FC<ImageWithFallbackProps> = ({
     <img
       src={src}
       alt={alt}
+      loading={loading}
+      decoding="async"
+      fetchPriority={fetchPriority}
       onError={() => setFailed(true)}
       className={className}
     />
@@ -163,40 +171,55 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
   const { firebaseUser, resolvedRole } = useAuth();
   const [tasks, setTasks] = useState<PublicTaskItem[]>([]);
   const [tasksLoading, setTasksLoading] = useState(true);
+  const [tasksError, setTasksError] = useState<string | null>(null);
   const [publicConfig, setPublicConfig] = useState<PublicConfigData | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'newest' | 'highest' | 'lowest'>('newest');
   const [selectedTask, setSelectedTask] = useState<PublicTaskItem | null>(null);
 
+  const loadMarketplaceData = useCallback(async () => {
+    setTasksLoading(true);
+    setTasksError(null);
+    try {
+      const [tasksRes, cfgRes] = await Promise.all([
+        fetchJsonWithRetry<{ tasks?: PublicTaskItem[] }>('/api/v1/public/tasks', {
+          timeoutMs: 9000,
+          retries: 2,
+        }),
+        fetchJsonWithRetry<PublicConfigData>('/api/v1/config/public', {
+          timeoutMs: 9000,
+          retries: 1,
+        }).catch(() => null),
+      ]);
+      setTasks(Array.isArray(tasksRes.tasks) ? tasksRes.tasks : []);
+      if (cfgRes) setPublicConfig(cfgRes);
+    } catch (err) {
+      setTasks([]);
+      setTasksError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load published marketplace tasks right now.'
+      );
+    } finally {
+      setTasksLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
-    let active = true;
-    const load = async () => {
-      setTasksLoading(true);
-      try {
-        const [tasksRes, cfgRes] = await Promise.all([
-          fetch('/api/v1/public/tasks').then((r) =>
-            r.ok ? (r.json() as Promise<{ tasks?: PublicTaskItem[] }>) : { tasks: [] }
-          ),
-          fetch('/api/v1/config/public').then((r) =>
-            r.ok ? (r.json() as Promise<PublicConfigData>) : null
-          ),
-        ]);
-        if (!active) return;
-        setTasks(Array.isArray(tasksRes.tasks) ? tasksRes.tasks : []);
-        if (cfgRes) setPublicConfig(cfgRes);
-      } catch {
-        if (!active) return;
-        setTasks([]);
-      } finally {
-        if (active) setTasksLoading(false);
+    void loadMarketplaceData();
+  }, [loadMarketplaceData]);
+
+  useEffect(() => {
+    if (!selectedTask) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedTask(null);
       }
     };
-    void load();
-    return () => {
-      active = false;
-    };
-  }, []);
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedTask]);
 
   const siteName =
     (publicConfig?.settings?.platformName || 'SWAS TASKS').trim() || 'SWAS TASKS';
@@ -261,34 +284,39 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
     return matched;
   }, [tasks, selectedCategory, searchQuery, sortBy]);
 
-  const handleCategoryPick = (categoryName: string) => {
-    setSelectedCategory(categoryName);
-    onNavigate('/tasks');
+  const handleLinkClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    path: string,
+    after?: () => void
+  ) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+      return;
+    }
+    e.preventDefault();
+    if (after) after();
+    onNavigate(path);
   };
 
-  const handlePrimaryTaskAction = () => {
-    if (!isSignedIn) {
-      onNavigate('/tasks');
-      return;
-    }
-    if (resolvedRole === 'client') {
-      onNavigate('/client/post-task');
-      return;
-    }
-    if (resolvedRole === 'worker') {
-      onNavigate('/worker/tasks');
-      return;
-    }
-    onNavigate(workspacePath);
-  };
+  const primaryTaskHref = !isSignedIn
+    ? '/tasks'
+    : resolvedRole === 'client'
+    ? '/client/post-task'
+    : resolvedRole === 'worker'
+    ? '/worker/tasks'
+    : workspacePath;
+
+  const secondaryAuthHref = isSignedIn
+    ? workspacePath
+    : registrationClosed
+    ? '/login'
+    : '/register';
 
   const openPolicySlug = (slug: string | null) => {
     if (!slug) {
       onNavigate('/policies');
       return;
     }
-    const found = findPolicyBySlug(POLICIES, slug);
-    onNavigate(`/policies/${found ? found.slug : slug}`);
+    onNavigate(`/policies/${encodeURIComponent(slug)}`);
   };
 
   return (
@@ -308,7 +336,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
       />
 
       {maintenanceMode ? (
-        <div className="bg-[#fff8e6] border-b border-[#f0d590] px-5 py-2.5 text-[13px] text-[#8a5d00]">
+        <div className="bg-[#fff8e6] border-b border-[#f0d590] px-4 sm:px-5 py-2.5 text-[13px] text-[#8a5d00]">
           <div className="max-w-[1160px] mx-auto flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>
@@ -318,36 +346,36 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
           </div>
         </div>
       ) : registrationClosed ? (
-        <div className="bg-[#fff8e6] border-b border-[#f0d590] px-5 py-2.5 text-[13px] text-[#8a5d00]">
+        <div className="bg-[#fff8e6] border-b border-[#f0d590] px-4 sm:px-5 py-2.5 text-[13px] text-[#8a5d00]">
           <div className="max-w-[1160px] mx-auto flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{registrationClosedNotice}</span>
             </div>
             {!isSignedIn ? (
-              <button
-                type="button"
-                onClick={() => onNavigate('/login')}
+              <a
+                href="/login"
+                onClick={(e) => handleLinkClick(e, '/login')}
                 className="font-semibold text-[#1265c8] hover:underline cursor-pointer"
               >
                 Sign In &rarr;
-              </button>
+              </a>
             ) : null}
           </div>
         </div>
       ) : null}
 
-      <main className="flex-1">
+      <main id="main-content" className="flex-1">
         {route === 'home' ? (
-          <div className="max-w-[1160px] mx-auto px-5 pt-8 space-y-14">
+          <div className="max-w-[1160px] mx-auto px-4 sm:px-5 pt-6 sm:pt-8 space-y-12 sm:space-y-14">
             {/* 1. Hero Section */}
-            <section className="swas-hero relative overflow-hidden rounded-[18px] p-7 md:p-12 grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch text-white">
+            <section className="swas-hero relative overflow-hidden rounded-[18px] p-6 sm:p-8 md:p-12 grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-8 items-stretch text-white">
               <div className="relative z-10 lg:col-span-7 flex flex-col justify-center">
                 <p className="text-[12px] font-medium text-[#dce7f5] tracking-wide mb-3">
                   {tagline || 'Two-Sided Task Marketplace · Settled in Kenyan Shillings (KES)'}
                 </p>
                 <h1
-                  className="font-display text-[28px] md:text-[38px] font-bold text-white leading-[1.15] tracking-tight max-w-2xl"
+                  className="font-display text-[26px] sm:text-[30px] md:text-[38px] font-bold text-white leading-[1.15] tracking-tight max-w-2xl"
                   style={{ textWrap: 'balance' }}
                 >
                   Hire reliable talent. Bid on real tasks. Deliver in KES.
@@ -359,10 +387,10 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 </p>
 
                 <div className="mt-7 flex flex-wrap items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={handlePrimaryTaskAction}
-                    className="px-5 py-3 bg-white text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#e9f2ff] transition inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
+                  <a
+                    href={primaryTaskHref}
+                    onClick={(e) => handleLinkClick(e, primaryTaskHref)}
+                    className="min-h-[44px] px-5 py-3 bg-white text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#e9f2ff] transition inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
                   >
                     {isSignedIn
                       ? resolvedRole === 'client'
@@ -372,28 +400,27 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                         : 'Open Workspace'
                       : 'Browse Open Tasks'}
                     <ArrowRight className="w-4 h-4 text-[#1265c8]" />
-                  </button>
+                  </a>
 
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onNavigate(isSignedIn ? workspacePath : registrationClosed ? '/login' : '/register')
-                    }
-                    className="px-5 py-3 bg-white/12 border border-white/25 text-white swas-btn-text rounded-[9px] hover:bg-white/20 transition whitespace-nowrap shrink-0 cursor-pointer"
+                  <a
+                    href={secondaryAuthHref}
+                    onClick={(e) => handleLinkClick(e, secondaryAuthHref)}
+                    className="min-h-[44px] px-5 py-3 bg-white/12 border border-white/25 text-white swas-btn-text rounded-[9px] hover:bg-white/20 transition inline-flex items-center justify-center whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {isSignedIn
                       ? 'Enter Workspace'
                       : registrationClosed
                       ? 'Sign In'
                       : 'Create Account'}
-                  </button>
+                  </a>
                 </div>
               </div>
 
-              <div className="relative z-10 lg:col-span-5 bg-white/10 border border-white/22 backdrop-blur-md rounded-2xl p-3 flex items-stretch min-h-[250px] lg:min-h-[340px]">
+              <div className="relative z-10 lg:col-span-5 bg-white/10 border border-white/22 backdrop-blur-md rounded-2xl p-2.5 sm:p-3 flex items-stretch min-h-[220px] sm:min-h-[260px] lg:min-h-[340px]">
                 <ImageWithFallback
                   src="/assets/images/hero_marketplace_workspace_1795470718131.jpg"
                   alt="Professionals collaborating on task deliverables at a bright studio desk"
+                  fetchPriority="high"
                   className="w-full h-full object-cover rounded-xl"
                 />
               </div>
@@ -408,13 +435,13 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     Explore active tasks across core business and technical disciplines.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('/tasks')}
+                <a
+                  href="/tasks"
+                  onClick={(e) => handleLinkClick(e, '/tasks')}
                   className="text-[14px] font-semibold swas-link hover:underline self-start md:self-auto whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   View all open tasks
-                </button>
+                </a>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -423,11 +450,13 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     (t) => t.category.toLowerCase() === category.toLowerCase()
                   ).length;
                   return (
-                    <button
+                    <a
                       key={category}
-                      type="button"
-                      onClick={() => handleCategoryPick(category)}
-                      className="text-left swas-card-hover rounded-[13px] p-6 cursor-pointer group"
+                      href="/tasks"
+                      onClick={(e) =>
+                        handleLinkClick(e, '/tasks', () => setSelectedCategory(category))
+                      }
+                      className="block text-left swas-card-hover rounded-[13px] p-5 sm:p-6 cursor-pointer group"
                     >
                       <div className="flex items-baseline justify-between gap-2 mb-2">
                         <span className="text-[12px] font-semibold text-[#1265c8] tabular-nums">
@@ -441,7 +470,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                         {category}
                       </h3>
                       <p className="mt-2 swas-body">{CATEGORY_DESCRIPTIONS[category]}</p>
-                    </button>
+                    </a>
                   );
                 })}
               </div>
@@ -456,18 +485,18 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     A four-stage workflow from task publication to verified completion.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('/how-it-works')}
+                <a
+                  href="/how-it-works"
+                  onClick={(e) => handleLinkClick(e, '/how-it-works')}
                   className="text-[14px] font-semibold swas-link hover:underline self-start md:self-auto whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Full workflow overview
-                </button>
+                </a>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
                 {HOW_IT_WORKS_STEPS.map((step) => (
-                  <div key={step.num} className="swas-card rounded-[13px] p-6">
+                  <div key={step.num} className="swas-card rounded-[13px] p-5 sm:p-6">
                     <span className="swas-stat text-[#2877d5]">{step.num}</span>
                     <h3 className="mt-3 swas-heading-section">{step.title}</h3>
                     <p className="mt-2 swas-body">{step.desc}</p>
@@ -483,10 +512,11 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                   <ImageWithFallback
                     src="/assets/images/feature_client_brief_1795470718562.jpg"
                     alt="Structured task brief and project schedule on a stone desk"
+                    loading="lazy"
                     className="w-full h-full object-cover"
                   />
                 </div>
-                <div className="p-7 flex-1 flex flex-col justify-between">
+                <div className="p-6 sm:p-7 flex-1 flex flex-col justify-between">
                   <div>
                     <p className="text-[12px] font-medium text-[#1265c8] mb-1.5">
                       Client Workspace
@@ -501,10 +531,17 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     </p>
                   </div>
                   <div className="mt-6">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onNavigate(
+                    <a
+                      href={
+                        isSignedIn
+                          ? workspacePath
+                          : registrationClosed
+                          ? '/login'
+                          : '/register?role=client'
+                      }
+                      onClick={(e) =>
+                        handleLinkClick(
+                          e,
                           isSignedIn
                             ? workspacePath
                             : registrationClosed
@@ -512,10 +549,10 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                             : '/register?role=client'
                         )
                       }
-                      className="px-4 py-2 swas-btn-text text-[#1265c8] hover:text-[#0d4fa5] bg-[#e9f2ff] rounded-[9px] hover:bg-[#dcebff] transition whitespace-nowrap shrink-0 cursor-pointer"
+                      className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 swas-btn-text text-[#1265c8] hover:text-[#0d4fa5] bg-[#e9f2ff] rounded-[9px] hover:bg-[#dcebff] transition whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {registrationClosed && !isSignedIn ? 'Sign In as Client' : 'Start as a Client'}
-                    </button>
+                    </a>
                   </div>
                 </div>
               </div>
@@ -525,10 +562,11 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                   <ImageWithFallback
                     src="/assets/images/feature_worker_delivery_1795470718506.jpg"
                     alt="Focused specialist completing a digital deliverable on a laptop"
+                    loading="lazy"
                     className="w-full h-full object-cover"
                   />
                 </div>
-                <div className="p-7 flex-1 flex flex-col justify-between">
+                <div className="p-6 sm:p-7 flex-1 flex flex-col justify-between">
                   <div>
                     <p className="text-[12px] font-medium text-[#1265c8] mb-1.5">
                       Worker Workspace
@@ -543,10 +581,17 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     </p>
                   </div>
                   <div className="mt-6">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onNavigate(
+                    <a
+                      href={
+                        isSignedIn
+                          ? workspacePath
+                          : registrationClosed
+                          ? '/login'
+                          : '/register?role=worker'
+                      }
+                      onClick={(e) =>
+                        handleLinkClick(
+                          e,
                           isSignedIn
                             ? workspacePath
                             : registrationClosed
@@ -554,10 +599,10 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                             : '/register?role=worker'
                         )
                       }
-                      className="px-4 py-2 swas-btn-text text-[#1265c8] hover:text-[#0d4fa5] bg-[#e9f2ff] rounded-[9px] hover:bg-[#dcebff] transition whitespace-nowrap shrink-0 cursor-pointer"
+                      className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 swas-btn-text text-[#1265c8] hover:text-[#0d4fa5] bg-[#e9f2ff] rounded-[9px] hover:bg-[#dcebff] transition whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {registrationClosed && !isSignedIn ? 'Sign In as Worker' : 'Start as a Worker'}
-                    </button>
+                    </a>
                   </div>
                 </div>
               </div>
@@ -572,13 +617,13 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     Live published briefs available in the SWAS TASKS marketplace.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('/tasks')}
+                <a
+                  href="/tasks"
+                  onClick={(e) => handleLinkClick(e, '/tasks')}
                   className="text-[14px] font-semibold swas-link hover:underline self-start md:self-auto whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Browse all open tasks
-                </button>
+                </a>
               </div>
 
               {tasksLoading ? (
@@ -587,25 +632,43 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     <div key={i} className="swas-card rounded-[13px] p-6 h-48 animate-pulse" />
                   ))}
                 </div>
+              ) : tasksError ? (
+                <div className="swas-card rounded-[13px] p-8 text-center space-y-3 border-[#f1c7c7] bg-[#fff9f9]">
+                  <h3 className="swas-heading-section text-[#172b46]">
+                    Unable to load live open tasks
+                  </h3>
+                  <p className="swas-body max-w-lg mx-auto">{tasksError}</p>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void loadMarketplaceData()}
+                      className="min-h-[44px] px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-2 cursor-pointer"
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                      Retry Loading Tasks
+                    </button>
+                  </div>
+                </div>
               ) : latestTasks.length === 0 ? (
-                <div className="swas-card rounded-[13px] p-10 text-center space-y-3">
+                <div className="swas-card rounded-[13px] p-8 sm:p-10 text-center space-y-3">
                   <h3 className="swas-heading-section">No open tasks are published right now</h3>
                   <p className="swas-body max-w-lg mx-auto">
                     Published client tasks appear here immediately from the backend marketplace.
                     Register or sign in as a Client to post a new task brief.
                   </p>
                   <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onNavigate(
+                    <a
+                      href={isSignedIn ? workspacePath : '/register?role=client'}
+                      onClick={(e) =>
+                        handleLinkClick(
+                          e,
                           isSignedIn ? workspacePath : '/register?role=client'
                         )
                       }
-                      className="px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+                      className="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
                     >
                       {isSignedIn ? 'Open Workspace' : 'Post a Task as Client'}
-                    </button>
+                    </a>
                   </div>
                 </div>
               ) : (
@@ -634,7 +697,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                         <button
                           type="button"
                           onClick={() => setSelectedTask(task)}
-                          className="px-3.5 py-2 swas-btn-text swas-btn-primary rounded-[9px] whitespace-nowrap shrink-0 cursor-pointer"
+                          className="min-h-[40px] px-3.5 py-2 swas-btn-text swas-btn-primary rounded-[9px] whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           View &amp; Bid
                         </button>
@@ -648,7 +711,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
         ) : null}
 
         {route === 'about' ? (
-          <div className="max-w-[1160px] mx-auto px-5 pt-10 space-y-10">
+          <div className="max-w-[1160px] mx-auto px-4 sm:px-5 pt-8 sm:pt-10 space-y-10">
             <div className="max-w-2xl">
               <h1 className="swas-heading-main">About {siteName}</h1>
               <p className="mt-3 swas-body leading-relaxed">
@@ -685,18 +748,18 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => onNavigate('/tasks')}
-              className="px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+            <a
+              href="/tasks"
+              onClick={(e) => handleLinkClick(e, '/tasks')}
+              className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
             >
               Explore Open Tasks
-            </button>
+            </a>
           </div>
         ) : null}
 
         {route === 'how' ? (
-          <div className="max-w-[1160px] mx-auto px-5 pt-10 space-y-10">
+          <div className="max-w-[1160px] mx-auto px-4 sm:px-5 pt-8 sm:pt-10 space-y-10">
             <div className="max-w-2xl">
               <h1 className="swas-heading-main">How SWAS TASKS Works</h1>
               <p className="mt-3 swas-body">
@@ -715,26 +778,28 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
             </div>
 
             <div className="flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={() => onNavigate('/tasks')}
-                className="px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+              <a
+                href="/tasks"
+                onClick={(e) => handleLinkClick(e, '/tasks')}
+                className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
               >
                 Browse Tasks
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate(registrationClosed ? '/login' : '/register')}
-                className="px-5 py-2.5 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#e9f2ff] cursor-pointer"
+              </a>
+              <a
+                href={registrationClosed ? '/login' : '/register'}
+                onClick={(e) =>
+                  handleLinkClick(e, registrationClosed ? '/login' : '/register')
+                }
+                className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#e9f2ff] cursor-pointer"
               >
                 {registrationClosed ? 'Sign In to Existing Account' : 'Create Account'}
-              </button>
+              </a>
             </div>
           </div>
         ) : null}
 
         {route === 'tasks' ? (
-          <div className="max-w-[1160px] mx-auto px-5 pt-10 space-y-6">
+          <div className="max-w-[1160px] mx-auto px-4 sm:px-5 pt-8 sm:pt-10 space-y-6">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
               <div>
                 <h1 className="swas-heading-main">Browse Open Tasks</h1>
@@ -742,10 +807,19 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                   Inspect live client briefs and sign in as a Worker to submit bids.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onNavigate(
+              <a
+                href={
+                  isSignedIn
+                    ? resolvedRole === 'client'
+                      ? '/client/post-task'
+                      : workspacePath
+                    : registrationClosed
+                    ? '/login'
+                    : '/register'
+                }
+                onClick={(e) =>
+                  handleLinkClick(
+                    e,
                     isSignedIn
                       ? resolvedRole === 'client'
                         ? '/client/post-task'
@@ -755,14 +829,14 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                       : '/register'
                   )
                 }
-                className="px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] whitespace-nowrap shrink-0 self-start md:self-auto cursor-pointer"
+                className="inline-flex items-center justify-center min-h-[44px] px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] whitespace-nowrap shrink-0 self-start md:self-auto cursor-pointer"
               >
                 {isSignedIn
                   ? 'Go to Workspace'
                   : registrationClosed
                   ? 'Sign In to Bid or Post'
                   : 'Register to Bid or Post'}
-              </button>
+              </a>
             </div>
 
             <div className="swas-card rounded-[13px] p-4 space-y-4">
@@ -771,6 +845,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                   <Search className="w-4 h-4 text-[#75869d] absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="search"
+                    aria-label="Search tasks by title, skills, or client"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="Search tasks by title, skills, or client..."
@@ -797,7 +872,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     key={cat}
                     type="button"
                     onClick={() => setSelectedCategory(cat)}
-                    className={`px-3 py-1.5 swas-btn-text rounded-lg transition whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`min-h-[38px] px-3 py-1.5 swas-btn-text rounded-lg transition whitespace-nowrap shrink-0 cursor-pointer ${
                       selectedCategory === cat
                         ? 'bg-[#1265c8] text-white'
                         : 'bg-[#f3f6fa] text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8]'
@@ -815,8 +890,21 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                   <div key={i} className="swas-card rounded-[13px] p-6 h-52 animate-pulse" />
                 ))}
               </div>
+            ) : tasksError ? (
+              <div className="swas-card rounded-[13px] p-10 text-center space-y-3 border-[#f1c7c7] bg-[#fff9f9]">
+                <h2 className="swas-heading-section">Unable to reach the tasks feed</h2>
+                <p className="swas-desc max-w-md mx-auto">{tasksError}</p>
+                <button
+                  type="button"
+                  onClick={() => void loadMarketplaceData()}
+                  className="min-h-[44px] px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Retry
+                </button>
+              </div>
             ) : filteredTasks.length === 0 ? (
-              <div className="swas-card rounded-[13px] p-12 text-center">
+              <div className="swas-card rounded-[13px] p-10 sm:p-12 text-center">
                 <h2 className="swas-heading-section">No open tasks match your filters</h2>
                 <p className="mt-2 swas-desc max-w-md mx-auto">
                   {tasks.length === 0
@@ -836,7 +924,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                         {task.category}
                         {task.deadline ? ` · Due ${task.deadline}` : ''}
                       </p>
-                      <h3 className="swas-heading-card text-[#172b46]">{task.title}</h3>
+                      <h2 className="swas-heading-card text-[#172b46]">{task.title}</h2>
                       <p className="mt-2 swas-body line-clamp-3">{task.description}</p>
                       {task.skills.length > 0 ? (
                         <p className="mt-3 swas-desc">Skills: {task.skills.join(' · ')}</p>
@@ -849,7 +937,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                       <button
                         type="button"
                         onClick={() => setSelectedTask(task)}
-                        className="px-3.5 py-2 swas-btn-text swas-btn-primary rounded-[9px] whitespace-nowrap shrink-0 cursor-pointer"
+                        className="min-h-[40px] px-3.5 py-2 swas-btn-text swas-btn-primary rounded-[9px] whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         View &amp; Bid
                       </button>
@@ -862,18 +950,24 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
         ) : null}
 
         {route === 'policies' ? (
-          <PolicyLibraryPage
-            activeSlug={policySlug}
-            categories={POLICY_CATEGORIES}
-            policies={POLICIES}
-            revisions={POLICY_REVISIONS}
-            onOpenPolicy={openPolicySlug}
-          />
+          <Suspense
+            fallback={
+              <div className="max-w-[1160px] mx-auto px-5 py-16 text-center space-y-2.5">
+                <div className="w-8 h-8 border-2 border-[#1265c8] border-t-transparent rounded-full animate-spin mx-auto" />
+                <p className="text-sm text-[#5b6d85]">Loading Policy &amp; Governance Centre...</p>
+              </div>
+            }
+          >
+            <PolicyLibraryPage
+              activeSlug={policySlug}
+              onOpenPolicy={openPolicySlug}
+            />
+          </Suspense>
         ) : null}
 
         {route === 'contact' ? (
-          <div className="max-w-xl mx-auto px-5 pt-10">
-            <div className="swas-card rounded-[13px] p-8 space-y-4">
+          <div className="max-w-xl mx-auto px-4 sm:px-5 pt-8 sm:pt-10">
+            <div className="swas-card rounded-[13px] p-6 sm:p-8 space-y-4">
               <h1 className="swas-heading-page">Contact {siteName} Support</h1>
               <p className="swas-body">
                 All support inquiries are linked directly to your verified workspace account so our
@@ -883,7 +977,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 <span className="block swas-desc">Official {siteName} Email</span>
                 <a
                   href={`mailto:${officialEmail}`}
-                  className="text-[15px] font-bold text-[#1265c8] hover:underline"
+                  className="text-[15px] font-bold text-[#1265c8] hover:underline break-all"
                 >
                   {officialEmail}
                 </a>
@@ -891,10 +985,19 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                   Sender Display Name: {senderDisplayName} &middot; Reply-To: {replyToEmail}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onNavigate(
+              <a
+                href={
+                  isSignedIn
+                    ? resolvedRole === 'client'
+                      ? '/client/support'
+                      : resolvedRole === 'worker'
+                      ? '/worker/support'
+                      : workspacePath
+                    : '/login'
+                }
+                onClick={(e) =>
+                  handleLinkClick(
+                    e,
                     isSignedIn
                       ? resolvedRole === 'client'
                         ? '/client/support'
@@ -904,10 +1007,10 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                       : '/login'
                   )
                 }
-                className="px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+                className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
               >
                 {isSignedIn ? 'Open Workspace Support Desk' : 'Sign In to Open Support Ticket'}
-              </button>
+              </a>
             </div>
           </div>
         ) : null}
@@ -924,15 +1027,19 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
       {/* Task Detail & Bid Redirect Modal */}
       {selectedTask ? (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b203d]/65 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0b203d]/65 p-3 sm:p-4"
           role="dialog"
           aria-modal="true"
+          aria-labelledby="selected-task-title"
         >
           <div className="bg-white border border-[#dce5f0] rounded-[16px] shadow-[0_24px_64px_rgba(11,32,61,0.3)] max-w-xl w-full max-h-[88vh] flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#dce5f0] bg-[#f8fbff] flex items-start justify-between gap-4">
-              <div>
+            <div className="px-5 sm:px-6 py-4 border-b border-[#dce5f0] bg-[#f8fbff] flex items-start justify-between gap-4">
+              <div className="min-w-0">
                 <p className="text-[12px] font-medium text-[#1265c8]">{selectedTask.category}</p>
-                <h2 className="mt-1 font-display text-[20px] font-bold text-[#102b50]">
+                <h2
+                  id="selected-task-title"
+                  className="mt-1 font-display text-[18px] sm:text-[20px] font-bold text-[#102b50]"
+                >
                   {selectedTask.title}
                 </h2>
               </div>
@@ -940,14 +1047,14 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 type="button"
                 onClick={() => setSelectedTask(null)}
                 aria-label="Close task preview"
-                className="p-2 rounded-[9px] border border-[#dce5f0] text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8] cursor-pointer"
+                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-[9px] border border-[#dce5f0] text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4">
-              <div className="grid grid-cols-2 gap-3 p-3.5 rounded-[10px] bg-[#f8fbff] border border-[#dce5f0]">
+            <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-[10px] bg-[#f8fbff] border border-[#dce5f0]">
                 <div>
                   <span className="block swas-meta">Published Budget</span>
                   <span className="text-[16px] font-bold text-[#172b46] tabular-nums">
@@ -989,11 +1096,11 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
               ) : null}
             </div>
 
-            <div className="px-6 py-4 border-t border-[#dce5f0] bg-[#f8fbff] flex flex-wrap items-center justify-between gap-3">
+            <div className="px-5 sm:px-6 py-4 border-t border-[#dce5f0] bg-[#f8fbff] flex flex-wrap items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => setSelectedTask(null)}
-                className="px-4 py-2 rounded-[9px] border border-[#dce5f0] bg-white text-[13px] font-semibold text-[#42556f] hover:bg-[#f3f6fa] cursor-pointer"
+                className="min-h-[40px] px-4 py-2 rounded-[9px] border border-[#dce5f0] bg-white text-[13px] font-semibold text-[#42556f] hover:bg-[#f3f6fa] cursor-pointer"
               >
                 Close
               </button>
@@ -1009,7 +1116,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                     onNavigate('/login');
                   }
                 }}
-                className="px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+                className="min-h-[40px] px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
               >
                 {isSignedIn && resolvedRole === 'worker'
                   ? 'Submit Bid in Worker Workspace'

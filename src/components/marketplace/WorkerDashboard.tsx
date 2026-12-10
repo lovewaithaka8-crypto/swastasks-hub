@@ -33,7 +33,14 @@ import {
 } from 'lucide-react';
 import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
-import { POLICIES, findPolicyBySlug, type PolicyDocument } from '../../data/policies';
+import type { PolicyDocument } from '../../data/policies';
+
+const WORKER_POLICY_TITLES: Record<string, string> = {
+  'workplace-operating-rules': 'Workplace Operating Rules',
+  earnings: 'Earnings Policy',
+  'withdrawal-governance': 'Withdrawal Governance Policy',
+  'user-conduct': 'User Conduct Policy',
+};
 import {
   markNotificationRead,
   openMarketplaceDispute,
@@ -244,7 +251,14 @@ function formatTxType(type: string): string {
 }
 
 export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerDashboardProps) {
-  const { firebaseUser, userProfile, refreshProfile, sendResetEmail, logout } = useAuth();
+  const {
+    firebaseUser,
+    userProfile,
+    refreshProfile,
+    sendResetEmail,
+    requestEmailChange,
+    logout,
+  } = useAuth();
   const uid = firebaseUser?.uid || '';
 
   const [activeTab, setActiveTab] = useState<WorkerTab>(initialTab);
@@ -323,10 +337,31 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   const [profPhone, setProfPhone] = useState(userProfile?.phone || '');
   const [profTown, setProfTown] = useState(userProfile?.town || '');
   const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
+  const [newEmailInput, setNewEmailInput] = useState('');
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
+  const [emailChangeBusy, setEmailChangeBusy] = useState(false);
+  const [emailChangeMsg, setEmailChangeMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen && !profileMenuOpen && !bidTask && !submitAssignment && !disputeAssignment) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+        setProfileMenuOpen(false);
+        setBidTask(null);
+        setSubmitAssignment(null);
+        setDisputeAssignment(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen, profileMenuOpen, bidTask, submitAssignment, disputeAssignment]);
 
   useEffect(() => {
     if (!uid) return;
@@ -545,13 +580,18 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
     }
   };
 
-  const openPolicySlug = (slug: string | null) => {
+  const openPolicySlug = async (slug: string | null) => {
     if (!slug) {
       onNavigate('/policies');
       return;
     }
-    const found = findPolicyBySlug(POLICIES, slug);
-    if (found) setPolicyModalDoc(found);
+    try {
+      const { POLICIES, findPolicyBySlug } = await import('../../data/policies');
+      const found = findPolicyBySlug(POLICIES, slug);
+      if (found) setPolicyModalDoc(found);
+    } catch {
+      onNavigate(`/policies/${slug}`);
+    }
   };
 
   const handleSignOut = async () => {
@@ -561,7 +601,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
 
   const handleSubmitBid = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!bidTask) return;
+    if (busyAction || !bidTask) return;
     const amountKes = Number(bidAmount);
     if (!Number.isFinite(amountKes) || amountKes < 50 || bidProposal.trim().length < 10) {
       setFeedback({ type: 'err', text: 'Enter a valid KES amount (min 50) and detailed proposal.' });
@@ -647,6 +687,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
 
   const handleRequestWithdrawal = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyAction) return;
     const amountKes = Number(withdrawAmount);
     const avail = wallet?.availableBalanceKes || 0;
     if (!Number.isFinite(amountKes) || amountKes < minWithdrawalKes) {
@@ -749,13 +790,40 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   };
 
   const handleSendPasswordReset = async () => {
-    if (!userProfile?.email) return;
+    const emailTarget = firebaseUser?.email || userProfile?.email;
+    if (!emailTarget) return;
     setResetSentMsg(null);
     try {
-      await sendResetEmail(userProfile.email);
-      setResetSentMsg(`Password reset email sent to ${userProfile.email}.`);
+      await sendResetEmail(emailTarget);
+      setResetSentMsg(
+        `Password reset link sent to ${emailTarget}. Follow the SWAS TASKS verification link to set your new password.`
+      );
     } catch (err) {
       setResetSentMsg(err instanceof Error ? err.message : 'Unable to send password reset email.');
+    }
+  };
+
+  const handleRequestEmailChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newEmailInput.trim()) return;
+    setEmailChangeBusy(true);
+    setEmailChangeMsg(null);
+    try {
+      const targetEmail = newEmailInput.trim().toLowerCase();
+      await requestEmailChange(targetEmail, currentPasswordInput || undefined);
+      setEmailChangeMsg({
+        type: 'ok',
+        text: `Verification link sent to ${targetEmail}. Confirm that email to complete the update.`,
+      });
+      setNewEmailInput('');
+      setCurrentPasswordInput('');
+    } catch (err) {
+      setEmailChangeMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to initiate email address change.',
+      });
+    } finally {
+      setEmailChangeBusy(false);
     }
   };
 
@@ -865,7 +933,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
           }`}
         >
           <ShieldCheck className="w-[19px] h-[19px] text-[#d5e4f5] shrink-0" />
-          {!collapsed ? <span>Policy Centre ({POLICIES.length})</span> : null}
+          {!collapsed ? <span>Policy Centre</span> : null}
         </button>
 
         <button
@@ -922,13 +990,13 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative w-72 max-w-[85vw] swas-sidebar text-[#dce7f5] flex flex-col z-10 h-full">
-            <div className="h-[68px] flex items-center justify-between px-5 border-b border-white/10 shrink-0">
+            <div className="h-[56px] md:h-[68px] flex items-center justify-between px-4 sm:px-5 border-b border-white/10 shrink-0">
               <span className="font-display text-[18px] font-bold text-white">SWAS TASKS</span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close navigation"
-                className="p-1.5 rounded-[8px] text-[#dce7f5] hover:bg-white/10 cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[#dce7f5] hover:bg-white/10 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -945,8 +1013,8 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
         }`}
       >
         {/* Top Header */}
-        <header className="sticky top-0 z-20 h-[68px] bg-white border-b border-[#dce5f0] px-4 md:px-6 flex items-center justify-between gap-4 shadow-[0_2px_12px_rgba(16,43,80,0.04)]">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-20 h-[56px] md:h-[68px] bg-white border-b border-[#dce5f0] px-3 sm:px-4 md:px-6 flex items-center justify-between gap-3 sm:gap-4 shadow-[0_2px_12px_rgba(16,43,80,0.04)]">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarCollapsed((c) => !c)}
@@ -964,7 +1032,8 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open workspace menu"
-              className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-[9px] border border-[#dce5f0] text-[#172b46] bg-white cursor-pointer"
+              aria-expanded={mobileMenuOpen}
+              className="lg:hidden inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-[9px] border border-[#dce5f0] text-[#172b46] bg-white cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -1078,7 +1147,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
         </header>
 
         {/* Workspace Main */}
-        <main className="flex-1 p-4 md:p-6 max-w-7xl w-full mx-auto space-y-6">
+        <main id="main-content" className="flex-1 p-3 sm:p-4 md:p-6 max-w-7xl w-full mx-auto space-y-6">
           {feedback ? (
             <div
               className={`rounded-[10px] p-3.5 text-[13px] border flex items-center justify-between gap-3 ${
@@ -2011,7 +2080,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                     <span>Account Security</span>
                   </h3>
                   <p className="swas-desc">
-                    Signed in as <strong className="text-[#172b46]">{userProfile?.email}</strong>
+                    Signed in as <strong className="text-[#172b46]">{firebaseUser?.email || userProfile?.email}</strong>
                   </p>
                   {resetSentMsg ? (
                     <div className="p-3 rounded-[9px] bg-[#eaf8f2] border border-[#bce8d4] text-[12px] text-[#15966b]">
@@ -2021,10 +2090,57 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                   <button
                     type="button"
                     onClick={() => void handleSendPasswordReset()}
-                    className="px-4 py-2 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#f3f6fa] cursor-pointer"
+                    className="px-4 py-2 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#f3f6fa] cursor-pointer whitespace-nowrap"
                   >
                     Send Password Reset Email
                   </button>
+
+                  <form
+                    onSubmit={handleRequestEmailChange}
+                    className="pt-4 mt-2 border-t border-[#e5edf6] space-y-3"
+                  >
+                    <p className="text-[13px] font-semibold text-[#172b46]">
+                      Update Account Email Address
+                    </p>
+                    <p className="text-[12px] text-[#5b6d85]">
+                      A verification link is sent to your new address before the change takes effect.
+                    </p>
+                    {emailChangeMsg ? (
+                      <div
+                        className={`p-3 rounded-[9px] border text-[12px] ${
+                          emailChangeMsg.type === 'ok'
+                            ? 'bg-[#eaf8f2] border-[#bce8d4] text-[#15966b]'
+                            : 'bg-[#fff2f2] border-[#f2c6c6] text-[#b42318]'
+                        }`}
+                      >
+                        {emailChangeMsg.text}
+                      </div>
+                    ) : null}
+                    <div className="space-y-2">
+                      <input
+                        type="email"
+                        required
+                        value={newEmailInput}
+                        onChange={(e) => setNewEmailInput(e.target.value)}
+                        placeholder="New email address"
+                        className="w-full px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] text-[13px]"
+                      />
+                      <input
+                        type="password"
+                        value={currentPasswordInput}
+                        onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                        placeholder="Current password (required for password accounts)"
+                        className="w-full px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] text-[13px]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={emailChangeBusy || !newEmailInput.trim()}
+                      className="px-4 py-2 bg-[#1265c8] hover:bg-[#0d52a7] text-white swas-btn-text rounded-[9px] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {emailChangeBusy ? 'Sending Verification Link...' : 'Verify & Change Email'}
+                    </button>
+                  </form>
                 </div>
 
                 <div className="swas-card rounded-[13px] p-6 space-y-3">
@@ -2037,7 +2153,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                         onClick={() => openPolicySlug(slug)}
                         className="px-3 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold hover:bg-[#dcebff] cursor-pointer"
                       >
-                        {findPolicyBySlug(POLICIES, slug)?.title || slug}
+                        {WORKER_POLICY_TITLES[slug] || slug}
                       </button>
                     ))}
                   </div>
@@ -2050,7 +2166,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
 
       {/* Mobile Bottom 5-Button Bar */}
       <nav
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#dce5f0] grid grid-cols-5 h-16"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#dce5f0] grid grid-cols-5 h-14 pb-safe box-content"
         aria-label="Mobile Worker Navigation"
       >
         {MOBILE_BOTTOM_NAV.map((item) => {

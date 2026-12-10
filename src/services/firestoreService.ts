@@ -13,6 +13,7 @@ import {
 } from 'firebase/firestore';
 import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { auth, db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
+import { buildCorporateEmailHtml } from '../lib/swasEmailBuilder';
 import { getActiveGmailAccessToken } from './gmailOAuth';
 import type {
   AccountResolutionResponse,
@@ -20,7 +21,10 @@ import type {
   AdminRoleId,
   AdminUser,
   AssignmentRecord,
+  AuthorizedWithdrawalDestination,
   BidRecord,
+  ClientPayoutMethodRecord,
+  ClientWithdrawalRequest,
   DepartmentId,
   DisputeRecord,
   EightDepartmentId,
@@ -31,9 +35,16 @@ import type {
   EmailRecipientOption,
   EmailTemplateCategory,
   EmailTemplateRecord,
+  FinancialAuditLog,
+  FinancialLedgerEntry,
+  FinancialSettingsConfig,
+  GatewayLogRecord,
   JobFundingRecord,
   MarketplaceMessage,
   PaymentArrangement,
+  PaymentGatewayRecord,
+  PaymentTransactionRecord,
+  PayoutInstitutionRecord,
   SupportTicket,
   TaskCategory,
   TaskRecord,
@@ -946,53 +957,49 @@ export function sanitizeClientHtml(rawHtml: string): string {
 
 export function buildEmailPreviewSrcDoc(params: {
   subject: string;
-  bodyHtml: string;
+  title?: string;
+  heading?: string;
+  categoryLabel?: string;
+  greeting?: string;
+  bodyHtml?: string;
+  bodyText?: string;
   ctaLabel?: string;
   ctaUrl?: string;
   signatureHtml?: string;
   footerText?: string;
+  securityNote?: string;
   includeSignature?: boolean;
+  vars?: Record<string, string | number | undefined | null>;
 }): string {
-  const safeBody = sanitizeClientHtml(params.bodyHtml || '');
-  const safeSig = params.includeSignature !== false && params.signatureHtml ? sanitizeClientHtml(params.signatureHtml) : '';
-  const escapeTxt = (v: string) =>
-    v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const safeCtaUrl =
-    params.ctaUrl && /^https?:\/\//i.test(params.ctaUrl.trim()) ? params.ctaUrl.trim() : '';
+  const rawHtml = (params.bodyHtml || '').trim();
+  if (/^\s*(<!doctype|<html)/i.test(rawHtml)) {
+    // Stored full corporate email document from email_logs — strip scripts and return safely for sandboxed iframe
+    return rawHtml
+      .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+  }
 
-  return `<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8" />
-<style>
-  body { margin: 0; padding: 16px; background: #F3F6FA; font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; color: #16243D; font-size: 14px; line-height: 1.6; }
-  .card { max-width: 620px; margin: 0 auto; background: #FFFFFF; border: 1px solid #D8E2EF; border-radius: 6px; overflow: hidden; }
-  .hdr { background: #102B50; padding: 18px 24px; color: #FFFFFF; }
-  .brand { font-size: 15px; font-weight: 700; letter-spacing: 0.04em; }
-  .sub { font-size: 11px; color: #BFD4F2; margin-top: 2px; }
-  .content { padding: 24px; }
-  .subject { font-size: 17px; font-weight: 600; color: #16243D; margin: 0 0 14px; }
-  .cta { display: inline-block; margin-top: 16px; padding: 10px 18px; background: #1265C8; color: #FFFFFF; text-decoration: none; border-radius: 4px; font-weight: 600; font-size: 13px; }
-  .sig { margin-top: 20px; padding-top: 14px; border-top: 1px solid #E5ECF5; color: #4A5B73; font-size: 13px; }
-  .ftr { background: #F8FAFC; padding: 12px 24px; border-top: 1px solid #E5ECF5; font-size: 11px; color: #64748B; }
-</style>
-</head>
-<body>
-  <div class="card">
-    <div class="hdr">
-      <div class="brand">SWAS TASKS Organization</div>
-      <div class="sub">Official Communication &middot; sswastasksorg@gmail.com</div>
-    </div>
-    <div class="content">
-      <div class="subject">${escapeTxt(params.subject || '(No Subject)')}</div>
-      <div>${safeBody || '<p>No content yet.</p>'}</div>
-      ${safeCtaUrl && params.ctaLabel ? `<a class="cta" href="${escapeTxt(safeCtaUrl)}" target="_blank" rel="noopener noreferrer">${escapeTxt(params.ctaLabel)}</a>` : ''}
-      ${safeSig ? `<div class="sig">${safeSig}</div>` : ''}
-    </div>
-    <div class="ftr">${escapeTxt(params.footerText || 'Sent via SWAS TASKS Central Control Centre · Reply-To: sswastasksorg@gmail.com')}</div>
-  </div>
-</body>
-</html>`;
+  const safeBody = rawHtml ? sanitizeClientHtml(rawHtml) : '';
+  const safeSig =
+    params.includeSignature !== false && params.signatureHtml
+      ? sanitizeClientHtml(params.signatureHtml)
+      : undefined;
+
+  return buildCorporateEmailHtml({
+    subject: params.subject || '(No Subject)',
+    title: params.heading || params.title || params.subject || '(No Subject)',
+    categoryLabel: params.categoryLabel,
+    greeting: params.greeting,
+    bodyHtml: safeBody || undefined,
+    bodyText: !safeBody ? params.bodyText || 'No content yet.' : undefined,
+    ctaLabel: params.ctaLabel,
+    ctaUrl: params.ctaUrl,
+    footerText: params.footerText,
+    securityNote: params.securityNote,
+    signatureHtml: safeSig,
+    includeSignature: params.includeSignature,
+    vars: params.vars,
+  });
 }
 
 export async function fetchEmailRecipients(department?: string): Promise<EmailRecipientOption[]> {
@@ -1143,17 +1150,59 @@ export async function cancelEmailCampaign(campaignId: string): Promise<void> {
 export async function saveEmailTemplate(payload: {
   templateId?: string;
   name: string;
-  category: EmailTemplateCategory;
+  category: EmailTemplateCategory | string;
   department: 'all' | EightDepartmentId;
+  heading?: string;
   subject: string;
   htmlBody: string;
   textBody?: string;
   ctaLabel?: string;
   ctaUrl?: string;
+  footerText?: string;
   variables?: string[];
   isActive?: boolean;
 }): Promise<{ template: EmailTemplateRecord }> {
   return apiFetch('/api/v1/admin/email/templates', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function sendTemplateTestEmail(payload: {
+  recipientEmail: string;
+  templateId: string;
+  subject?: string;
+  heading?: string;
+  bodyText?: string;
+  bodyHtml?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  footerText?: string;
+  vars?: Record<string, string | number>;
+}): Promise<{
+  delivery: { sent?: boolean; status: string; provider: string; detail?: string; error?: string };
+  emailLog?: EmailLogRecord;
+}> {
+  return apiFetch('/api/v1/admin/email/test-template', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function sendMaintenanceNoticeEmail(payload: {
+  audience?: 'all' | 'workers' | 'clients' | 'admins';
+  subject?: string;
+  heading?: string;
+  bodyText?: string;
+  scheduledWindow?: string;
+  ctaUrl?: string;
+  recipientEmails?: string[];
+}): Promise<{
+  targetedCount: number;
+  sentCount: number;
+  scheduledWindow: string;
+}> {
+  return apiFetch('/api/v1/admin/email/maintenance-notice', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
@@ -1604,5 +1653,427 @@ export async function fetchWorkerWorkload(): Promise<WorkerWorkloadRow[]> {
   const data = await apiFetch<{ workload: WorkerWorkloadRow[] }>('/api/v1/admin/jobs/workload');
   return Array.isArray(data.workload) ? data.workload : [];
 }
+
+// --- Client Payouts, Gateways, Review, Execution & Reconciliation APIs ---
+
+export interface ClientFinanceOverviewResponse {
+  wallet: WalletRecord;
+  countryCode: string;
+  countries: Array<{
+    code: 'KE' | 'UG' | 'TZ' | 'RW' | 'NG';
+    name: string;
+    currency: string;
+    dialCode: string;
+    paystackTransferSupported: boolean;
+    flagLabel: string;
+  }>;
+  settings: FinancialSettingsConfig;
+  institutions: PayoutInstitutionRecord[];
+  payoutMethods: ClientPayoutMethodRecord[];
+  withdrawals: ClientWithdrawalRequest[];
+  ledger: FinancialLedgerEntry[];
+  receipts: Array<{
+    receiptNumber: string;
+    withdrawalId: string;
+    withdrawalReference?: string;
+    institutionName: string;
+    destinationMasked: string;
+    grossAmountKes: number;
+    feeAmountKes: number;
+    netAmountKes: number;
+    currency: string;
+    providerReference: string;
+    paidAt: string;
+  }>;
+}
+
+export async function fetchClientFinanceOverview(
+  countryCode?: string
+): Promise<ClientFinanceOverviewResponse> {
+  const qs = countryCode ? `?country=${encodeURIComponent(countryCode)}` : '';
+  return apiFetch<ClientFinanceOverviewResponse>(`/api/v1/client/finance/overview${qs}`);
+}
+
+export async function addClientPayoutMethod(payload: {
+  countryCode: string;
+  institutionId: string;
+  identifier: string;
+  accountHolderName: string;
+  bankName?: string;
+  bankCode?: string;
+  branchCode?: string;
+  setAsDefault?: boolean;
+}): Promise<{ payoutMethod: ClientPayoutMethodRecord }> {
+  return apiFetch('/api/v1/client/payout-methods', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateClientPayoutMethodApi(
+  methodId: string,
+  payload: {
+    accountHolderName?: string;
+    identifier?: string;
+    bankName?: string;
+    bankCode?: string;
+    branchCode?: string;
+    setAsDefault?: boolean;
+    reverificationConfirmed?: boolean;
+  }
+): Promise<{ payoutMethod: ClientPayoutMethodRecord }> {
+  return apiFetch(`/api/v1/client/payout-methods/${methodId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function verifyClientPayoutMethodApi(
+  methodId: string
+): Promise<{ payoutMethod: ClientPayoutMethodRecord }> {
+  return apiFetch(`/api/v1/client/payout-methods/${methodId}/verify`, {
+    method: 'POST',
+  });
+}
+
+export async function deleteClientPayoutMethodApi(methodId: string): Promise<void> {
+  await apiFetch(`/api/v1/client/payout-methods/${methodId}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function previewClientWithdrawalFee(payload: {
+  institutionId: string;
+  countryCode: string;
+  grossAmountKes: number;
+}): Promise<{
+  grossAmountKes: number;
+  feeAmountKes: number;
+  netAmountKes: number;
+  currency: string;
+  minAmountKes: number;
+  maxAmountKes: number;
+  availabilityStatus: string;
+  canSelectForWithdrawal: boolean;
+  availabilityReason: string;
+}> {
+  return apiFetch('/api/v1/client/withdrawals/preview-fee', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createClientWithdrawalRequest(payload: {
+  payoutMethodId: string;
+  grossAmountKes: number;
+  idempotencyKey?: string;
+}): Promise<{ withdrawal: ClientWithdrawalRequest }> {
+  return apiFetch('/api/v1/client/withdrawals', {
+    method: 'POST',
+    headers: payload.idempotencyKey ? { 'Idempotency-Key': payload.idempotencyKey } : undefined,
+    body: JSON.stringify({
+      payoutMethodId: payload.payoutMethodId,
+      grossAmountKes: payload.grossAmountKes,
+    }),
+  });
+}
+
+export async function cancelClientWithdrawalRequest(
+  withdrawalId: string
+): Promise<{ withdrawal: ClientWithdrawalRequest }> {
+  return apiFetch(`/api/v1/client/withdrawals/${withdrawalId}/cancel`, {
+    method: 'POST',
+  });
+}
+
+export async function fetchFinanceOverview(): Promise<{
+  summary: Record<string, number>;
+  gateways: PaymentGatewayRecord[];
+  institutions: PayoutInstitutionRecord[];
+  settings: FinancialSettingsConfig;
+}> {
+  return apiFetch('/api/v1/finance/overview');
+}
+
+export async function fetchAdminClientWithdrawals(filters?: {
+  status?: string;
+  country?: string;
+  institution?: string;
+  search?: string;
+}): Promise<ClientWithdrawalRequest[]> {
+  const params = new URLSearchParams();
+  if (filters?.status) params.set('status', filters.status);
+  if (filters?.country) params.set('country', filters.country);
+  if (filters?.institution) params.set('institution', filters.institution);
+  if (filters?.search) params.set('search', filters.search);
+  const qs = params.toString();
+  const data = await apiFetch<{ withdrawals: ClientWithdrawalRequest[] }>(
+    `/api/v1/finance/withdrawals${qs ? `?${qs}` : ''}`
+  );
+  return Array.isArray(data.withdrawals) ? data.withdrawals : [];
+}
+
+export async function fetchAdminClientWithdrawalDetail(withdrawalId: string): Promise<{
+  withdrawal: ClientWithdrawalRequest;
+  wallet: WalletRecord | null;
+  payoutMethod: ClientPayoutMethodRecord | null;
+  priorWithdrawals: ClientWithdrawalRequest[];
+  ledgerEntries: FinancialLedgerEntry[];
+  paymentTransaction: PaymentTransactionRecord | null;
+  gatewayLogs: GatewayLogRecord[];
+}> {
+  return apiFetch(`/api/v1/finance/withdrawals/${withdrawalId}`);
+}
+
+export async function reviewAdminClientWithdrawal(
+  withdrawalId: string,
+  payload: {
+    action: 'start_review' | 'approve' | 'reject' | 'escalate' | 'note';
+    note?: string;
+    reason?: string;
+  }
+): Promise<{ withdrawal: ClientWithdrawalRequest }> {
+  return apiFetch(`/api/v1/finance/withdrawals/${withdrawalId}/review`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminWithdrawalChecklist(
+  withdrawalId: string,
+  checklist: Partial<import('../types/admin').WithdrawalVerificationChecklist>
+): Promise<{ withdrawal: ClientWithdrawalRequest }> {
+  return apiFetch(`/api/v1/finance/withdrawals/${withdrawalId}/checklist`, {
+    method: 'PATCH',
+    body: JSON.stringify(checklist),
+  });
+}
+
+export async function triggerVerificationSlaCheck(): Promise<{
+  checked: number;
+  warningCount: number;
+  overdueCount: number;
+}> {
+  return apiFetch('/api/v1/finance/withdrawals/check-sla', {
+    method: 'POST',
+  });
+}
+
+export async function processAdminClientPayout(
+  withdrawalId: string,
+  idempotencyKey?: string
+): Promise<{ withdrawal: ClientWithdrawalRequest; transaction: PaymentTransactionRecord }> {
+  return apiFetch(`/api/v1/finance/withdrawals/${withdrawalId}/process-payout`, {
+    method: 'POST',
+    headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+  });
+}
+
+export async function checkAdminClientPayoutStatus(withdrawalId: string): Promise<{
+  withdrawal: ClientWithdrawalRequest;
+  providerStatus: string;
+  message: string;
+}> {
+  return apiFetch(`/api/v1/finance/withdrawals/${withdrawalId}/check-status`, {
+    method: 'POST',
+  });
+}
+
+export async function reconcileAdminClientWithdrawal(
+  withdrawalId: string,
+  payload: {
+    resolutionStatus: 'mark_paid_with_evidence' | 'mark_failed_and_release_funds';
+    externalReference: string;
+    evidenceUrl?: string;
+    notes: string;
+  }
+): Promise<{ withdrawal: ClientWithdrawalRequest }> {
+  return apiFetch(`/api/v1/finance/withdrawals/${withdrawalId}/reconcile`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function revealAdminWithdrawalDestination(
+  withdrawalId: string
+): Promise<{ destination: AuthorizedWithdrawalDestination }> {
+  return apiFetch(`/api/v1/finance/withdrawals/${withdrawalId}/reveal-destination`, {
+    method: 'POST',
+  });
+}
+
+export async function completeAdminClientPayout(
+  withdrawalId: string,
+  payload: {
+    providerReference: string;
+    paymentChannelNote?: string;
+  }
+): Promise<{ withdrawal: ClientWithdrawalRequest }> {
+  return apiFetch(`/api/v1/finance/withdrawals/${withdrawalId}/complete`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminClientPayoutMethods(): Promise<ClientPayoutMethodRecord[]> {
+  const data = await apiFetch<{ payoutMethods: ClientPayoutMethodRecord[] }>(
+    '/api/v1/finance/client-payout-methods'
+  );
+  return Array.isArray(data.payoutMethods) ? data.payoutMethods : [];
+}
+
+export async function fetchAdminFinancialLedger(): Promise<FinancialLedgerEntry[]> {
+  const data = await apiFetch<{ ledger: FinancialLedgerEntry[] }>('/api/v1/finance/ledger');
+  return Array.isArray(data.ledger) ? data.ledger : [];
+}
+
+export async function fetchAdminPaymentTransactions(): Promise<PaymentTransactionRecord[]> {
+  const data = await apiFetch<{ transactions: PaymentTransactionRecord[] }>(
+    '/api/v1/finance/transactions'
+  );
+  return Array.isArray(data.transactions) ? data.transactions : [];
+}
+
+export async function fetchAdminGatewayLogs(): Promise<GatewayLogRecord[]> {
+  const data = await apiFetch<{ gatewayLogs: GatewayLogRecord[] }>('/api/v1/finance/gateway-logs');
+  return Array.isArray(data.gatewayLogs) ? data.gatewayLogs : [];
+}
+
+export async function fetchAdminFinancialAuditLogs(): Promise<FinancialAuditLog[]> {
+  const data = await apiFetch<{ auditLogs: FinancialAuditLog[] }>('/api/v1/finance/audit-logs');
+  return Array.isArray(data.auditLogs) ? data.auditLogs : [];
+}
+
+export async function fetchAdminPaymentGateways(): Promise<{
+  gateways: PaymentGatewayRecord[];
+  institutions: PayoutInstitutionRecord[];
+}> {
+  return apiFetch('/api/v1/admin/payment-gateways');
+}
+
+export async function testAdminPaymentGateway(
+  gatewayId: string,
+  environment?: 'sandbox' | 'production'
+): Promise<{ success: boolean; message: string }> {
+  return apiFetch(`/api/v1/admin/payment-gateways/${gatewayId}/test`, {
+    method: 'POST',
+    body: JSON.stringify(environment ? { environment } : {}),
+  });
+}
+
+export async function updateAdminPaymentGateway(
+  gatewayId: string,
+  payload: {
+    enabled?: boolean;
+    environment?: 'sandbox' | 'production';
+    feePercent?: number;
+    fixedFeeKes?: number;
+    minAmountKes?: number;
+    maxAmountKes?: number;
+  }
+): Promise<{ gateway: PaymentGatewayRecord }> {
+  return apiFetch(`/api/v1/admin/payment-gateways/${gatewayId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface AdminPayoutInstitutionPayload {
+  institutionId?: string;
+  name?: string;
+  shortName?: string;
+  countryCode?: string;
+  supportedCountries?: string[];
+  category?: 'mobile_money' | 'bank' | 'aggregator';
+  gatewayId?: string;
+  defaultCurrency?: string;
+  active?: boolean;
+  feePercent?: number;
+  fixedFeeKes?: number;
+  minAmountKes?: number;
+  maxAmountKes?: number;
+  requiresBankName?: boolean;
+  requiresBankCode?: boolean;
+  requiresBranchCode?: boolean;
+  requiresPhone?: boolean;
+  requiresAccountNumber?: boolean;
+  supportedPaymentMethods?: string[];
+  accountHint?: string;
+  identifierPattern?: string;
+  identifierExample?: string;
+  processingEta?: string;
+  description?: string;
+  logoUrl?: string;
+}
+
+export async function createAdminPayoutInstitution(
+  payload: AdminPayoutInstitutionPayload & { institutionId: string; name: string }
+): Promise<{ institution: Record<string, unknown> }> {
+  return apiFetch('/api/v1/admin/payout-institutions', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminPayoutInstitution(
+  institutionId: string,
+  payload: AdminPayoutInstitutionPayload
+): Promise<{ institution: Record<string, unknown> }> {
+  return apiFetch(`/api/v1/admin/payout-institutions/${institutionId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function uploadAdminInstitutionLogo(
+  institutionId: string,
+  file: File
+): Promise<{ institutionId: string; logoUrl: string; mimeType: string; sizeBytes: number }> {
+  const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
+  if (!allowed.includes(file.type)) {
+    throw new Error('Logo must be PNG, JPEG, WebP, or SVG.');
+  }
+  if (file.size > 256 * 1024) {
+    throw new Error('Logo image must be 256 KB or smaller.');
+  }
+  const dataBase64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Failed to read selected logo file.'));
+    reader.readAsDataURL(file);
+  });
+  return apiFetch('/api/v1/admin/payout-institutions/logo', {
+    method: 'POST',
+    body: JSON.stringify({
+      institutionId,
+      fileName: file.name,
+      mimeType: file.type,
+      dataBase64,
+    }),
+  });
+}
+
+export async function fetchAdminFinanceSettings(): Promise<FinancialSettingsConfig> {
+  const data = await apiFetch<{ settings: FinancialSettingsConfig }>(
+    '/api/v1/admin/finance-settings'
+  );
+  return data.settings;
+}
+
+export async function updateAdminFinanceSettings(payload: {
+  minWithdrawalKes?: number;
+  maxWithdrawalKes?: number;
+  dailyClientLimitKes?: number;
+  defaultFeePercent?: number;
+  defaultFixedFeeKes?: number;
+  withdrawalsPaused?: boolean;
+  emergencyPauseReason?: string;
+}): Promise<{ settings: FinancialSettingsConfig }> {
+  return apiFetch('/api/v1/admin/finance-settings', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
 
 

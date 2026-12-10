@@ -49,6 +49,18 @@ export type JobPermission =
   | 'job.approve'
   | 'job.pay';
 
+export type FinancePermission =
+  | 'finance.view'
+  | 'finance.review'
+  | 'finance.approve'
+  | 'finance.reject'
+  | 'finance.escalate'
+  | 'finance.process_payout'
+  | 'finance.manage_gateways'
+  | 'finance.reconcile'
+  | 'finance.export'
+  | 'finance.emergency_control';
+
 export type PaymentArrangement =
   | 'advance_before_work'
   | 'post_approval'
@@ -84,13 +96,15 @@ export type AdminAction =
   | 'export'
   | 'manage'
   | EmailPermission
-  | JobPermission;
+  | JobPermission
+  | FinancePermission;
 
 export type InvitationType =
   | 'staff_account'
   | 'department_member'
   | 'department_admin'
-  | 'client_account';
+  | 'client_account'
+  | 'worker_account';
 
 export interface AdminUser {
   uid: string;
@@ -271,13 +285,15 @@ export type EmailTemplateCategory =
 export interface EmailTemplateRecord {
   templateId: string;
   name: string;
-  category: EmailTemplateCategory;
+  category: EmailTemplateCategory | string;
   department: 'all' | EightDepartmentId;
+  heading?: string;
   subject: string;
   htmlBody: string;
   textBody?: string;
   ctaLabel?: string;
   ctaUrl?: string;
+  footerText?: string;
   variables?: string[];
   isActive?: boolean;
   usageCount?: number;
@@ -344,6 +360,7 @@ export interface EmailLogRecord {
   bccEmails?: string[];
   subject: string;
   bodyPreview?: string;
+  textBody?: string;
   htmlBody?: string;
   ctaLabel?: string;
   ctaUrl?: string;
@@ -567,6 +584,7 @@ export interface AssignmentRecord {
   lastReassignmentReason?: string;
   reviewedByUid?: string;
   reviewedAt?: string;
+  reviewDeadlineAt?: string;
   approvedByUid?: string;
   approvedAt?: string;
   createdAt: string;
@@ -586,6 +604,7 @@ export interface WorkSubmission {
   revisionCount?: number;
   status: 'submitted' | 'revision_requested' | 'approved' | 'rejected';
   reviewerNote?: string;
+  reviewDeadlineAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -622,7 +641,322 @@ export interface WalletRecord {
   availableBalanceKes: number;
   pendingEscrowKes: number;
   totalEarnedKes: number;
+  reservedBalanceKes?: number;
+  totalWithdrawnKes?: number;
+  preferredCountry?: string;
   updatedAt: string;
+}
+
+export type ClientWithdrawalStatus =
+  | 'pending'
+  | 'pending_verification'
+  | 'under_review'
+  | 'approved'
+  | 'rejected'
+  | 'processing'
+  | 'paid'
+  | 'failed'
+  | 'cancelled';
+
+export interface WithdrawalVerificationChecklist {
+  confirmClientIdentity: boolean;
+  verifyAccountHolderDetails: boolean;
+  checkInstitutionAndDestination: boolean;
+  verifyAvailableFunds: boolean;
+  checkDuplicateRequests: boolean;
+  confirmWithdrawalEligibility: boolean;
+  completedCount?: number;
+  updatedByUid?: string;
+  updatedByEmail?: string;
+  updatedAt?: string;
+}
+
+export type InstitutionAvailabilityStatus =
+  | 'available'
+  | 'not_connected'
+  | 'temporarily_unavailable'
+  | 'verification_required'
+  | 'unsupported_in_country';
+
+export interface PayoutInstitutionRecord {
+  institutionId: string;
+  name: string;
+  shortName: string;
+  countryCode: string;
+  supportedCountries: string[];
+  category: 'mobile_money' | 'bank' | 'aggregator' | 'crypto';
+  gatewayId: string;
+  defaultCurrency: string;
+  logoUrl?: string;
+  supportedPaymentMethods?: string[];
+  availabilityStatus: InstitutionAvailabilityStatus;
+  settlementMode?: 'automated_gateway' | 'finance_settlement';
+  canSelectForWithdrawal: boolean;
+  canSaveMethod: boolean;
+  availabilityReason: string;
+  institutionActive: boolean;
+  minAmountKes: number;
+  maxAmountKes: number;
+  feePercent: number;
+  fixedFeeKes: number;
+  processingEta: string;
+  supportsAccountVerification: boolean;
+  requiresBankName: boolean;
+  requiresBankCode: boolean;
+  requiresBranchCode: boolean;
+  requiresPhone: boolean;
+  requiresAccountNumber: boolean;
+  accountHint: string;
+  identifierPattern?: string;
+  identifierExample: string;
+  description: string;
+  isCustom?: boolean;
+  updatedAt?: string;
+}
+
+export interface AuthorizedWithdrawalDestination {
+  identifier: string;
+  accountHolderName: string;
+  countryCode: string;
+  institutionId: string;
+  bankName?: string;
+  bankCode?: string;
+  branchCode?: string;
+  currency: string;
+}
+
+export interface PaymentGatewayRecord {
+  gatewayId: string;
+  name: string;
+  providerType: string;
+  environment: 'sandbox' | 'production';
+  enabled: boolean;
+  configured: boolean;
+  connectionStatus: 'connected' | 'not_connected' | 'error' | 'paused';
+  missingEnvKeys: string[];
+  supportedCountries: string[];
+  supportedCurrencies: string[];
+  feePercent: number;
+  fixedFeeKes: number;
+  minAmountKes: number;
+  maxAmountKes: number;
+  webhookUrl: string;
+  lastTestedAt?: string;
+  lastTestSuccess?: boolean;
+  lastTestMessage?: string;
+  updatedAt: string;
+  updatedByUid?: string;
+}
+
+export interface ClientPayoutMethodRecord {
+  methodId: string;
+  clientUid: string;
+  clientEmail?: string;
+  countryCode: string;
+  institutionId: string;
+  institutionName: string;
+  gatewayId: string;
+  currency: string;
+  category: 'mobile_money' | 'bank' | 'aggregator' | 'crypto';
+  accountHolderName: string;
+  maskedIdentifier: string;
+  lastFour: string;
+  bankName?: string;
+  bankCode?: string;
+  branchCode?: string;
+  isDefault: boolean;
+  verificationStatus: 'unverified' | 'pending' | 'verified' | 'failed';
+  verifiedAccountName?: string;
+  verificationNote?: string;
+  reverificationRequired?: boolean;
+  lastVerifiedAt?: string;
+  status: 'active' | 'inactive' | 'archived';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClientWithdrawalTimelineEvent {
+  status: ClientWithdrawalStatus | string;
+  label: string;
+  actorUid?: string;
+  actorEmail?: string;
+  actorRole?: string;
+  note?: string;
+  timestamp: string;
+}
+
+export interface ClientWithdrawalRequest {
+  withdrawalId: string;
+  withdrawalReference?: string;
+  clientUid: string;
+  clientName: string;
+  clientEmail: string;
+  countryCode: string;
+  institutionId: string;
+  institutionName: string;
+  gatewayId: string;
+  payoutMethodId: string;
+  destinationMasked: string;
+  accountHolderName: string;
+  currency: string;
+  grossAmountKes: number;
+  feeAmountKes: number;
+  netAmountKes: number;
+  balanceBeforeKes: number;
+  reservedBeforeKes: number;
+  status: ClientWithdrawalStatus;
+  submittedAt?: string;
+  verificationDeadlineAt?: string;
+  verificationWindowMinutes?: number;
+  verificationChecklist?: WithdrawalVerificationChecklist;
+  overdue?: boolean;
+  overdueFlaggedAt?: string;
+  slaWarningSentAt?: string;
+  overdueAlertSentAt?: string;
+  fundsReleasedAt?: string;
+  escalated?: boolean;
+  escalationReason?: string;
+  escalatedByUid?: string;
+  escalatedByEmail?: string;
+  escalatedAt?: string;
+  reviewedByUid?: string;
+  reviewedByEmail?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
+  rejectionReason?: string;
+  approvedByUid?: string;
+  approvedByEmail?: string;
+  approvedAt?: string;
+  processedByUid?: string;
+  processedByEmail?: string;
+  processedAt?: string;
+  paidAt?: string;
+  failedAt?: string;
+  cancelledAt?: string;
+  failureReason?: string;
+  providerReference?: string;
+  transactionId?: string;
+  idempotencyKey?: string;
+  riskFlags?: string[];
+  internalNotes?: Array<{
+    noteId: string;
+    authorUid: string;
+    authorEmail: string;
+    authorRole: string;
+    body: string;
+    createdAt: string;
+  }>;
+  timeline?: ClientWithdrawalTimelineEvent[];
+  receiptNumber?: string;
+  reconciled?: boolean;
+  reconciledAt?: string;
+  reconciledByUid?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentTransactionRecord {
+  transactionId: string;
+  withdrawalId: string;
+  clientUid: string;
+  clientName?: string;
+  gatewayId: string;
+  institutionId: string;
+  institutionName: string;
+  destinationMasked: string;
+  currency: string;
+  grossAmountKes: number;
+  feeAmountKes: number;
+  netAmountKes: number;
+  environment: 'sandbox' | 'production';
+  status: 'initiated' | 'processing' | 'paid' | 'failed' | 'reversed' | 'reconciled';
+  providerReference?: string;
+  providerResponseCode?: string;
+  providerMessage?: string;
+  webhookReceivedAt?: string;
+  initiatedByUid: string;
+  initiatedByEmail?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FinancialLedgerEntry {
+  entryId: string;
+  ownerUid: string;
+  ownerRole: 'client' | 'worker' | 'platform';
+  withdrawalId?: string;
+  transactionId?: string;
+  entryType:
+    | 'withdrawal_reservation'
+    | 'withdrawal_release'
+    | 'withdrawal_payout_settled'
+    | 'platform_fee'
+    | 'manual_reconciliation_adjustment';
+  direction: 'debit' | 'credit' | 'reserve' | 'release' | 'fee';
+  currency: string;
+  grossAmountKes: number;
+  feeAmountKes: number;
+  netAmountKes: number;
+  balanceBeforeKes: number;
+  balanceAfterKes: number;
+  reservedBeforeKes: number;
+  reservedAfterKes: number;
+  institutionId?: string;
+  gatewayId?: string;
+  providerReference?: string;
+  description: string;
+  createdAt: string;
+}
+
+export interface FinancialAuditLog {
+  auditId: string;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  previousStatus?: string;
+  newStatus?: string;
+  reason?: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface GatewayLogRecord {
+  logId: string;
+  gatewayId: string;
+  institutionId?: string;
+  withdrawalId?: string;
+  transactionId?: string;
+  environment: string;
+  operation: string;
+  httpMethod: string;
+  endpoint: string;
+  httpStatus?: number;
+  success: boolean;
+  providerReference?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  requestSummary?: Record<string, unknown>;
+  responseSummary?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface FinancialSettingsConfig {
+  settingId: 'client_payout_settings';
+  minWithdrawalKes: number;
+  maxWithdrawalKes: number;
+  dailyClientLimitKes: number;
+  defaultFeePercent: number;
+  defaultFixedFeeKes: number;
+  withdrawalsPaused: boolean;
+  emergencyPauseReason?: string;
+  pausedByUid?: string;
+  pausedByEmail?: string;
+  pausedAt?: string;
+  updatedAt: string;
+  updatedByUid?: string;
 }
 
 export interface TransactionRecord {
@@ -846,7 +1180,9 @@ export interface AdminNotification {
     | 'assignment_update'
     | 'message'
     | 'job_funding'
-    | 'payment_release';
+    | 'payment_release'
+    | 'gateway_alert'
+    | 'reconciliation_alert';
   department?: string;
   title: string;
   message: string;

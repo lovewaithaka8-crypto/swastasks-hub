@@ -1404,7 +1404,8 @@ export function BidsAssignmentsView({
               />
             ) : (
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full typo-table">
+                <div className="overflow-x-auto">
+                  <table className="w-full typo-table">
                   <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                     <tr>
                       <th className="px-4 py-3 font-medium">Worker</th>
@@ -1432,6 +1433,7 @@ export function BidsAssignmentsView({
                     ))}
                   </tbody>
                 </table>
+                </div>
                 <TablePagination
                   page={perfPagination.page}
                   pageSize={perfPagination.pageSize}
@@ -1450,7 +1452,8 @@ export function BidsAssignmentsView({
               />
             ) : (
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full typo-table">
+                <div className="overflow-x-auto">
+                  <table className="w-full typo-table">
                   <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                     <tr>
                       <th className="px-4 py-3 font-medium">Task / Assignment</th>
@@ -1556,6 +1559,7 @@ export function BidsAssignmentsView({
                       ))}
                   </tbody>
                 </table>
+                </div>
                 <TablePagination
                   page={submissionsPagination.page}
                   pageSize={submissionsPagination.pageSize}
@@ -1574,7 +1578,8 @@ export function BidsAssignmentsView({
               />
             ) : (
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full typo-table">
+                <div className="overflow-x-auto">
+                  <table className="w-full typo-table">
                   <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                     <tr>
                       <th className="px-4 py-3 font-medium">Dispute / Task</th>
@@ -1673,6 +1678,7 @@ export function BidsAssignmentsView({
                     ))}
                   </tbody>
                 </table>
+                </div>
                 <TablePagination
                   page={disputesPagination.page}
                   pageSize={disputesPagination.pageSize}
@@ -1691,7 +1697,8 @@ export function BidsAssignmentsView({
               />
             ) : (
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full typo-table">
+                <div className="overflow-x-auto">
+                  <table className="w-full typo-table">
                   <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                     <tr>
                       <th className="px-4 py-3 font-medium">Task</th>
@@ -1769,6 +1776,7 @@ export function BidsAssignmentsView({
                     ))}
                   </tbody>
                 </table>
+                </div>
                 <TablePagination
                   page={bidsPagination.page}
                   pageSize={bidsPagination.pageSize}
@@ -1786,7 +1794,8 @@ export function BidsAssignmentsView({
             />
           ) : (
             <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-              <table className="w-full typo-table">
+              <div className="overflow-x-auto">
+                <table className="w-full typo-table">
                 <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                   <tr>
                     <th className="px-4 py-3 font-medium">Assignment / Task</th>
@@ -1907,6 +1916,7 @@ export function BidsAssignmentsView({
                   })}
                 </tbody>
               </table>
+              </div>
               <TablePagination
                 page={assignmentsPagination.page}
                 pageSize={assignmentsPagination.pageSize}

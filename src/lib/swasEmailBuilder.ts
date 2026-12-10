@@ -47,6 +47,12 @@ const KEY_SYNONYMS: Record<string, string[]> = {
   AMOUNT: ['AMOUNT', 'amount', 'amountKes'],
   CURRENCY: ['CURRENCY', 'currency'],
   TRANSACTION_REFERENCE: ['TRANSACTION_REFERENCE', 'transactionReference', 'providerRef', 'reference'],
+  WITHDRAWAL_REFERENCE: ['WITHDRAWAL_REFERENCE', 'withdrawalReference', 'withdrawalRef', 'reference'],
+  INSTITUTION: ['INSTITUTION', 'institution', 'institutionName'],
+  MASKED_ACCOUNT: ['MASKED_ACCOUNT', 'maskedAccount', 'destinationMasked'],
+  REJECTION_REASON: ['REJECTION_REASON', 'rejectionReason', 'reason'],
+  PAYMENT_DATE: ['PAYMENT_DATE', 'paymentDate', 'paidAt'],
+  RECEIPT_NUMBER: ['RECEIPT_NUMBER', 'receiptNumber'],
   WITHDRAWAL_STATUS: ['WITHDRAWAL_STATUS', 'withdrawalStatus', 'status'],
   SUBMISSION_DEADLINE: ['SUBMISSION_DEADLINE', 'submissionDeadline', 'deadline'],
   REVIEW_DEADLINE: ['REVIEW_DEADLINE', 'reviewDeadline'],
@@ -259,7 +265,7 @@ export function buildCorporateEmailHtml(params: CorporateEmailTemplateInput): st
       vars,
       { escapeHtml: false }
     )
-  );
+  ).replace(/\r?\n/g, '<br />');
 
   const detailRows = (params.detailRows && params.detailRows.length > 0
     ? params.detailRows
@@ -578,7 +584,7 @@ export function buildFirebaseConsoleTemplateHtml(
           <tr>
             <td bgcolor="${EMAIL_THEME_COLORS.headerSlateBg}" style="background-color:${EMAIL_THEME_COLORS.headerSlateBg};padding:20px 28px;color:#94A3B8;font-family:Inter,Arial,sans-serif;font-size:12px;line-height:1.6;">
               <strong style="color:#FFFFFF;">${OFFICIAL_PLATFORM_NAME}</strong> &middot; <span style="color:${EMAIL_THEME_COLORS.ctaEmerald};">${OFFICIAL_PLATFORM_SLOGAN}</span><br />
-              ${escapeEmailHtml(spec.footerNote)}<br />
+              ${escapeEmailHtml(spec.footerNote).replace(/\r?\n/g, '<br />')}<br />
               Portal: <a href="${OFFICIAL_PLATFORM_URL}" style="color:${EMAIL_THEME_COLORS.accentBlue};text-decoration:none;">${OFFICIAL_PLATFORM_URL}</a>
             </td>
           </tr>

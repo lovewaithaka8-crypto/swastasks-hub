@@ -3,6 +3,7 @@ import {
   Activity,
   AlertCircle,
   AlertTriangle,
+  ArrowDownToLine,
   ArrowRight,
   Award,
   Bell,
@@ -22,6 +23,7 @@ import {
   HelpCircle,
   History,
   Home,
+  Landmark,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -42,7 +44,14 @@ import {
 } from 'lucide-react';
 import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
-import { POLICIES, findPolicyBySlug, type PolicyDocument } from '../../data/policies';
+import type { PolicyDocument } from '../../data/policies';
+
+const CLIENT_POLICY_TITLES: Record<string, string> = {
+  'terms-and-conditions': 'Terms & Conditions',
+  privacy: 'Privacy Policy',
+  'platform-rules': 'Platform Operating Rules',
+  refund: 'Refund Policy',
+};
 import {
   createClientTask,
   markNotificationRead,
@@ -69,6 +78,7 @@ import type {
   WalletRecord,
   WorkSubmission,
 } from '../../types/admin';
+import { ClientPayoutHub } from '../finance/ClientPayoutHub';
 import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
 
 export type ClientTab =
@@ -82,7 +92,12 @@ export type ClientTab =
   | 'completed'
   | 'task_center'
   | 'deliverables'
+  | 'finance_overview'
   | 'wallet'
+  | 'payout_methods'
+  | 'withdraw'
+  | 'withdrawal_history'
+  | 'receipts'
   | 'payments'
   | 'audit'
   | 'messages'
@@ -152,10 +167,15 @@ const CLIENT_SIDEBAR_GROUPS: Array<{
     ],
   },
   {
-    heading: 'FINANCE',
+    heading: 'FINANCE & PAYOUTS',
     items: [
-      { id: 'wallet', label: 'Finance & Wallet', path: '/client/wallet', icon: Wallet },
-      { id: 'payments', label: 'Payments & Receipts', path: '/client/payments', icon: Receipt },
+      { id: 'finance_overview', label: 'Finance Overview', path: '/client/finance', icon: LayoutDashboard },
+      { id: 'wallet', label: 'Wallet & Balances', path: '/client/wallet', icon: Wallet },
+      { id: 'payout_methods', label: 'Payout Methods', path: '/client/payout-methods', icon: Landmark },
+      { id: 'withdraw', label: 'Withdraw Funds', path: '/client/withdraw', icon: ArrowDownToLine },
+      { id: 'withdrawal_history', label: 'Withdrawal History', path: '/client/withdrawals', icon: History },
+      { id: 'receipts', label: 'Payout Receipts', path: '/client/receipts', icon: FileText },
+      { id: 'payments', label: 'Transaction Ledger', path: '/client/payments', icon: Receipt },
     ],
   },
   {
@@ -186,8 +206,13 @@ const TAB_META: Record<ClientTab, { section: string; title: string }> = {
   assignments: { section: 'Workspace', title: 'Active Projects' },
   deliverables: { section: 'Workspace', title: 'Deliverables & Docs' },
   completed: { section: 'Workspace', title: 'Completed Projects' },
-  wallet: { section: 'Finance', title: 'Finance & Wallet' },
-  payments: { section: 'Finance', title: 'Payments & Receipts' },
+  finance_overview: { section: 'Finance & Payouts', title: 'Finance Overview' },
+  wallet: { section: 'Finance & Payouts', title: 'Wallet & Balances' },
+  payout_methods: { section: 'Finance & Payouts', title: 'Payout Methods' },
+  withdraw: { section: 'Finance & Payouts', title: 'Withdraw Funds' },
+  withdrawal_history: { section: 'Finance & Payouts', title: 'Withdrawal History' },
+  receipts: { section: 'Finance & Payouts', title: 'Payout Receipts & Statements' },
+  payments: { section: 'Finance & Payouts', title: 'Transaction Ledger & Receipts' },
   messages: { section: 'Communication', title: 'Messages' },
   notifications: { section: 'Communication', title: 'Notifications' },
   support: { section: 'Communication', title: 'Help & Support' },
@@ -274,7 +299,15 @@ function formatTxType(type: string): string {
 }
 
 export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientDashboardProps) {
-  const { firebaseUser, userProfile, clientProfile, refreshProfile, sendResetEmail, logout } = useAuth();
+  const {
+    firebaseUser,
+    userProfile,
+    clientProfile,
+    refreshProfile,
+    sendResetEmail,
+    requestEmailChange,
+    logout,
+  } = useAuth();
   const uid = firebaseUser?.uid || '';
 
   const [activeTab, setActiveTab] = useState<ClientTab>(initialTab);
@@ -358,10 +391,31 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
   );
   const [profBusinessDesc, setProfBusinessDesc] = useState(clientProfile?.businessDescription || '');
   const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
+  const [newEmailInput, setNewEmailInput] = useState('');
+  const [currentPasswordInput, setCurrentPasswordInput] = useState('');
+  const [emailChangeBusy, setEmailChangeBusy] = useState(false);
+  const [emailChangeMsg, setEmailChangeMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen && !profileMenuOpen && !reviewTarget && !disputeAssignment && !receiptTx) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+        setProfileMenuOpen(false);
+        setReviewTarget(null);
+        setDisputeAssignment(null);
+        setReceiptTx(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen, profileMenuOpen, reviewTarget, disputeAssignment, receiptTx]);
 
   useEffect(() => {
     setProfPhone(userProfile?.phone || '');
@@ -596,13 +650,18 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     }
   };
 
-  const openPolicySlug = (slug: string | null) => {
+  const openPolicySlug = async (slug: string | null) => {
     if (!slug) {
       onNavigate('/policies');
       return;
     }
-    const found = findPolicyBySlug(POLICIES, slug);
-    if (found) setPolicyModalDoc(found);
+    try {
+      const { POLICIES, findPolicyBySlug } = await import('../../data/policies');
+      const found = findPolicyBySlug(POLICIES, slug);
+      if (found) setPolicyModalDoc(found);
+    } catch {
+      onNavigate(`/policies/${slug}`);
+    }
   };
 
   const handleSignOut = async () => {
@@ -612,6 +671,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
 
   const handlePostTask = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyAction) return;
     setFeedback(null);
     const budgetKes = Number(taskBudget);
     if (!taskTitle.trim() || !taskDesc.trim() || !Number.isFinite(budgetKes) || budgetKes < 50) {
@@ -772,13 +832,40 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
   };
 
   const handleSendPasswordReset = async () => {
-    if (!userProfile?.email) return;
+    const emailTarget = firebaseUser?.email || userProfile?.email;
+    if (!emailTarget) return;
     setResetSentMsg(null);
     try {
-      await sendResetEmail(userProfile.email);
-      setResetSentMsg(`Password reset email sent to ${userProfile.email}.`);
+      await sendResetEmail(emailTarget);
+      setResetSentMsg(
+        `Password reset link sent to ${emailTarget}. Follow the SWAS TASKS verification link to set your new password.`
+      );
     } catch (err) {
       setResetSentMsg(err instanceof Error ? err.message : 'Unable to send password reset email.');
+    }
+  };
+
+  const handleRequestEmailChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newEmailInput.trim()) return;
+    setEmailChangeBusy(true);
+    setEmailChangeMsg(null);
+    try {
+      const targetEmail = newEmailInput.trim().toLowerCase();
+      await requestEmailChange(targetEmail, currentPasswordInput || undefined);
+      setEmailChangeMsg({
+        type: 'ok',
+        text: `Verification link sent to ${targetEmail}. Confirm that email to complete the update.`,
+      });
+      setNewEmailInput('');
+      setCurrentPasswordInput('');
+    } catch (err) {
+      setEmailChangeMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to initiate email address change.',
+      });
+    } finally {
+      setEmailChangeBusy(false);
     }
   };
 
@@ -896,7 +983,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
           }`}
         >
           <ShieldCheck className="w-[19px] h-[19px] text-[#d5e4f5] shrink-0" />
-          {!collapsed ? <span>Policy Centre ({POLICIES.length})</span> : null}
+          {!collapsed ? <span>Policy Centre</span> : null}
         </button>
 
         <button
@@ -953,13 +1040,13 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
             onClick={() => setMobileMenuOpen(false)}
           />
           <aside className="relative w-72 max-w-[85vw] swas-sidebar text-[#dce7f5] flex flex-col z-10 h-full">
-            <div className="h-[68px] flex items-center justify-between px-5 border-b border-white/10 shrink-0">
+            <div className="h-[56px] md:h-[68px] flex items-center justify-between px-4 sm:px-5 border-b border-white/10 shrink-0">
               <span className="font-display text-[18px] font-bold text-white">SWAS TASKS</span>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
                 aria-label="Close navigation"
-                className="p-1.5 rounded-[8px] text-[#dce7f5] hover:bg-white/10 cursor-pointer"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[8px] text-[#dce7f5] hover:bg-white/10 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -976,8 +1063,8 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
         }`}
       >
         {/* Top Header */}
-        <header className="sticky top-0 z-20 h-[68px] bg-white border-b border-[#dce5f0] px-4 md:px-6 flex items-center justify-between gap-4 shadow-[0_2px_12px_rgba(16,43,80,0.04)]">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="sticky top-0 z-20 h-[56px] md:h-[68px] bg-white border-b border-[#dce5f0] px-3 sm:px-4 md:px-6 flex items-center justify-between gap-3 sm:gap-4 shadow-[0_2px_12px_rgba(16,43,80,0.04)]">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setSidebarCollapsed((c) => !c)}
@@ -995,7 +1082,8 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open workspace menu"
-              className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-[9px] border border-[#dce5f0] text-[#172b46] bg-white cursor-pointer"
+              aria-expanded={mobileMenuOpen}
+              className="lg:hidden inline-flex items-center justify-center min-w-[44px] min-h-[44px] rounded-[9px] border border-[#dce5f0] text-[#172b46] bg-white cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -1109,7 +1197,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
         </header>
 
         {/* Main Workspace Body */}
-        <main className="flex-1 p-4 md:p-6 max-w-7xl w-full mx-auto space-y-6">
+        <main id="main-content" className="flex-1 p-3 sm:p-4 md:p-6 max-w-7xl w-full mx-auto space-y-6">
           {feedback ? (
             <div
               className={`rounded-[10px] p-3.5 text-[13px] border flex items-center justify-between gap-3 ${
@@ -2209,63 +2297,43 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
             </div>
           ) : null}
 
-          {/* 10. FINANCE & WALLET */}
-          {activeTab === 'wallet' ? (
-            <div className="space-y-6">
-              <div className="grid sm:grid-cols-3 gap-4">
-                <div className="swas-card rounded-[13px] p-5">
-                  <p className="swas-meta">Available Wallet Balance</p>
-                  <p className="mt-1.5 swas-stat text-[#15966b]">{formatKes(wallet?.availableBalanceKes)}</p>
-                  <p className="mt-1 swas-meta">Currency: {wallet?.currency || 'KES'}</p>
-                </div>
-                <div className="swas-card rounded-[13px] p-5">
-                  <p className="swas-meta">Pending Escrow</p>
-                  <p className="mt-1.5 swas-stat text-[#d99527]">{formatKes(wallet?.pendingEscrowKes)}</p>
-                  <p className="mt-1 swas-meta">Held pending deliverable approval</p>
-                </div>
-                <div className="swas-card rounded-[13px] p-5">
-                  <p className="swas-meta">Platform Service Fee</p>
-                  <p className="mt-1.5 swas-stat text-[#102b50]">
-                    {publicConfig?.settings?.platformFeePercent ?? 10}%
-                  </p>
-                  <p className="mt-1 swas-meta">Configured via Central Control</p>
-                </div>
-              </div>
-
-              <div className="swas-card rounded-[13px] p-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="swas-heading-card flex items-center gap-2">
-                      <CreditCard className="w-4 h-4 text-[#1265c8]" />
-                      <span>Payment Gateway Connection</span>
-                    </h3>
-                    <p className="swas-desc mt-1">
-                      {gatewayStatus?.paymentGateway?.mpesaConfigured
-                        ? `M-Pesa (${gatewayStatus.paymentGateway.mpesaProvider || 'Daraja'}) configured in ${
-                            gatewayStatus.paymentGateway.mpesaEnvironment || 'production'
-                          } environment.`
-                        : 'M-Pesa STK Push gateway credentials are not currently provisioned on the backend server. Escrow and milestone settlements are logged via Finance Control until M-Pesa API keys are enabled.'}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => switchTab('payments')}
-                    className="px-4 py-2 bg-[#e9f2ff] text-[#1265c8] rounded-[9px] text-[13px] font-semibold hover:bg-[#dcebff] cursor-pointer"
-                  >
-                    View Payments &amp; Receipts
-                  </button>
-                </div>
-              </div>
-            </div>
+          {/* 10. CLIENT FINANCE & PAYOUTS HUB */}
+          {activeTab === 'finance_overview' ||
+          activeTab === 'wallet' ||
+          activeTab === 'payout_methods' ||
+          activeTab === 'withdraw' ||
+          activeTab === 'withdrawal_history' ||
+          activeTab === 'receipts' ? (
+            <ClientPayoutHub
+              mode={activeTab}
+              onNavigateTab={(tab) => switchTab(tab as ClientTab)}
+              platformFeePercent={publicConfig?.settings?.platformFeePercent ?? 10}
+            />
           ) : null}
 
           {/* 11. PAYMENTS & RECEIPTS */}
           {activeTab === 'payments' ? (
             <div className="swas-card rounded-[13px] overflow-hidden">
-              <div className="p-5 border-b border-[#e1e8f2] flex items-center justify-between">
+              <div className="p-5 border-b border-[#e1e8f2] flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="swas-heading-section">Transaction Ledger &amp; Receipts</h2>
                   <p className="swas-desc">Live Kenyan Shilling (KES) ledger synchronized from Finance Control.</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => switchTab('withdraw')}
+                    className="px-3.5 py-2 bg-[#1265c8] text-white rounded-[9px] text-[12px] font-semibold hover:bg-[#0e52a5] cursor-pointer"
+                  >
+                    Withdraw Funds
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('receipts')}
+                    className="px-3.5 py-2 bg-[#e9f2ff] text-[#1265c8] rounded-[9px] text-[12px] font-semibold hover:bg-[#dcebff] cursor-pointer"
+                  >
+                    Payout Receipts
+                  </button>
                 </div>
               </div>
               {sortedTransactions.length === 0 ? (
@@ -2650,7 +2718,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                     <span>Account Security</span>
                   </h3>
                   <p className="swas-desc">
-                    Signed in as <strong className="text-[#172b46]">{userProfile?.email}</strong>
+                    Signed in as <strong className="text-[#172b46]">{firebaseUser?.email || userProfile?.email}</strong>
                   </p>
                   {resetSentMsg ? (
                     <div className="p-3 rounded-[9px] bg-[#eaf8f2] border border-[#bce8d4] text-[12px] text-[#15966b]">
@@ -2660,10 +2728,57 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                   <button
                     type="button"
                     onClick={() => void handleSendPasswordReset()}
-                    className="px-4 py-2 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#f3f6fa] cursor-pointer"
+                    className="px-4 py-2 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#f3f6fa] cursor-pointer whitespace-nowrap"
                   >
                     Send Password Reset Email
                   </button>
+
+                  <form
+                    onSubmit={handleRequestEmailChange}
+                    className="pt-4 mt-2 border-t border-[#e5edf6] space-y-3"
+                  >
+                    <p className="text-[13px] font-semibold text-[#172b46]">
+                      Update Account Email Address
+                    </p>
+                    <p className="text-[12px] text-[#5b6d85]">
+                      A verification link is sent to your new address before the change takes effect.
+                    </p>
+                    {emailChangeMsg ? (
+                      <div
+                        className={`p-3 rounded-[9px] border text-[12px] ${
+                          emailChangeMsg.type === 'ok'
+                            ? 'bg-[#eaf8f2] border-[#bce8d4] text-[#15966b]'
+                            : 'bg-[#fff2f2] border-[#f2c6c6] text-[#b42318]'
+                        }`}
+                      >
+                        {emailChangeMsg.text}
+                      </div>
+                    ) : null}
+                    <div className="space-y-2">
+                      <input
+                        type="email"
+                        required
+                        value={newEmailInput}
+                        onChange={(e) => setNewEmailInput(e.target.value)}
+                        placeholder="New email address"
+                        className="w-full px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] text-[13px]"
+                      />
+                      <input
+                        type="password"
+                        value={currentPasswordInput}
+                        onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                        placeholder="Current password (required for password accounts)"
+                        className="w-full px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] text-[13px]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={emailChangeBusy || !newEmailInput.trim()}
+                      className="px-4 py-2 bg-[#1265c8] hover:bg-[#0d52a7] text-white swas-btn-text rounded-[9px] cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                    >
+                      {emailChangeBusy ? 'Sending Verification Link...' : 'Verify & Change Email'}
+                    </button>
+                  </form>
                 </div>
 
                 <div className="swas-card rounded-[13px] p-6 space-y-3">
@@ -2677,7 +2792,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                         onClick={() => openPolicySlug(slug)}
                         className="px-3 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold hover:bg-[#dcebff] cursor-pointer"
                       >
-                        {findPolicyBySlug(POLICIES, slug)?.title || slug}
+                        {CLIENT_POLICY_TITLES[slug] || slug}
                       </button>
                     ))}
                   </div>
@@ -2690,7 +2805,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
 
       {/* Mobile Bottom 5-Button Bar */}
       <nav
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#dce5f0] grid grid-cols-5 h-16"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-[#dce5f0] grid grid-cols-5 h-14 pb-safe box-content"
         aria-label="Mobile Client Navigation"
       >
         {MOBILE_BOTTOM_NAV.map((item) => {

@@ -73,6 +73,7 @@ export function LoginView({
 
   const handleEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     if (!email.trim() || (mode === 'login' && !password)) return;
     setBusy(true);
     setResetSent(null);
@@ -98,6 +99,7 @@ export function LoginView({
   };
 
   const handleGoogleSignIn = async () => {
+    if (busy) return;
     setBusy(true);
     setResetSent(null);
     setVerificationSent(null);
@@ -121,7 +123,7 @@ export function LoginView({
     try {
       try {
         await sendEmailVerification(firebaseUser, {
-          url: `${window.location.origin}/login`,
+          url: `${window.location.origin}/auth/action`,
           handleCodeInApp: false,
         });
       } catch (innerErr) {
@@ -162,9 +164,9 @@ export function LoginView({
         onNavigate={navigate}
       />
 
-      <main className="flex-1 py-10 sm:py-14 px-5">
+      <main id="main-content" className="flex-1 py-8 sm:py-14 px-4 sm:px-5">
         <div className="max-w-md mx-auto">
-          <div className="swas-card rounded-[14px] p-7 md:p-8">
+          <div className="swas-card rounded-[14px] p-5 sm:p-7 md:p-8">
             <div className="flex items-center gap-2 text-[12px] font-medium text-[#1265c8] mb-1.5">
               <ShieldCheck className="w-4 h-4 shrink-0" />
               <span>
@@ -377,7 +379,10 @@ export function LoginView({
                 ) : null}
 
                 {authError ? (
-                  <div className="mt-4 p-3.5 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552] leading-relaxed flex items-start gap-2">
+                  <div
+                    role="alert"
+                    className="mt-4 p-3.5 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552] leading-relaxed flex items-start gap-2"
+                  >
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{authError}</span>
                   </div>
@@ -407,6 +412,7 @@ export function LoginView({
                       id="login-email"
                       type="email"
                       required
+                      autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="you@example.com"
@@ -424,16 +430,17 @@ export function LoginView({
                           id="login-password"
                           type={showPassword ? 'text' : 'password'}
                           required
+                          autoComplete="current-password"
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="Enter your password"
-                          className="w-full px-3.5 py-2.5 pr-10 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                          className="w-full px-3.5 py-2.5 pr-11 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((prev) => !prev)}
                           aria-label={showPassword ? 'Hide password' : 'Show password'}
-                          className="absolute inset-y-0 right-0 px-3 flex items-center text-[#5b6d85] hover:text-[#172b46] cursor-pointer"
+                          className="absolute inset-y-0 right-0 min-w-[44px] px-3 flex items-center justify-center text-[#5b6d85] hover:text-[#172b46] cursor-pointer"
                         >
                           {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
@@ -442,8 +449,8 @@ export function LoginView({
                   ) : null}
 
                   {mode === 'login' ? (
-                    <div className="flex items-center justify-between text-[13px]">
-                      <label className="inline-flex items-center gap-2 text-[#42556f] cursor-pointer select-none">
+                    <div className="flex items-center justify-between gap-2 text-[13px]">
+                      <label className="inline-flex items-center gap-2 min-h-[36px] text-[#42556f] cursor-pointer select-none">
                         <input
                           type="checkbox"
                           checked={rememberMe}
@@ -452,38 +459,46 @@ export function LoginView({
                         />
                         <span>Remember me</span>
                       </label>
-                      <button
-                        type="button"
-                        onClick={() => {
+                      <a
+                        href="/forgot-password"
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                            return;
+                          }
+                          e.preventDefault();
                           clearAuthError();
                           setResetSent(null);
                           setMode('forgot-password');
                         }}
-                        className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                        className="inline-flex items-center min-h-[36px] text-[#1265c8] hover:underline font-medium"
                       >
                         Forgot Password?
-                      </button>
+                      </a>
                     </div>
                   ) : (
                     <div className="flex justify-end text-[13px]">
-                      <button
-                        type="button"
-                        onClick={() => {
+                      <a
+                        href="/login"
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                            return;
+                          }
+                          e.preventDefault();
                           clearAuthError();
                           setResetSent(null);
                           setMode('login');
                         }}
-                        className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                        className="inline-flex items-center min-h-[36px] text-[#1265c8] hover:underline font-medium"
                       >
                         Back to Sign In
-                      </button>
+                      </a>
                     </div>
                   )}
 
                   <button
                     type="submit"
                     disabled={busy}
-                    className="w-full py-2.5 px-4 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                    className="w-full min-h-[44px] py-2.5 px-4 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                   >
                     <span>
                       {busy
@@ -508,7 +523,7 @@ export function LoginView({
                       type="button"
                       onClick={() => void handleGoogleSignIn()}
                       disabled={busy}
-                      className="w-full py-2.5 px-4 bg-white hover:bg-[#f9fbfe] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2.5 disabled:opacity-60 cursor-pointer transition-colors"
+                      className="w-full min-h-[44px] py-2.5 px-4 bg-white hover:bg-[#f9fbfe] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2.5 disabled:opacity-60 cursor-pointer transition-colors"
                     >
                       <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                         <path
@@ -535,13 +550,19 @@ export function LoginView({
 
                 <div className="mt-6 pt-4 border-t border-[#e1e8f2] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px] text-[#5b6d85]">
                   <span>New to SWAS TASKS?</span>
-                  <button
-                    type="button"
-                    onClick={() => navigate('/register')}
-                    className="text-[#1265c8] hover:underline font-semibold text-left sm:text-right cursor-pointer"
+                  <a
+                    href="/register"
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                        return;
+                      }
+                      e.preventDefault();
+                      navigate('/register');
+                    }}
+                    className="inline-flex items-center min-h-[36px] text-[#1265c8] hover:underline font-semibold text-left sm:text-right"
                   >
                     Create Client or Worker Account &rarr;
-                  </button>
+                  </a>
                 </div>
               </div>
             )}

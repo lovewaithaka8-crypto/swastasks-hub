@@ -18,6 +18,7 @@ import {
 } from '../firestoreRest.ts';
 import {
   EMAIL_PERMISSIONS,
+  FINANCE_PERMISSIONS,
   JOB_PERMISSIONS,
   hasEmailPermission,
   hasJobPermission,
@@ -40,6 +41,7 @@ import { openApiSpec } from '../openapi.ts';
 import {
   checkEmailDomainAuthentication,
   extractPlainText,
+  getCachedAdminIdToken,
   inspectGmailOAuthToken,
   processDueScheduledEmails,
   recordWebhookDeliveryEvent,
@@ -60,10 +62,15 @@ import {
 } from '../services/messaging.ts';
 import {
   CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES,
+  findEmailEventDefinition,
+  OFFICIAL_PLATFORM_URL,
   PUBLIC_EMAIL_NOTIFICATION_TYPES,
+  SUPPORTED_TEMPLATE_PLACEHOLDERS,
 } from '../../src/config/platformIdentity.ts';
+import { clientFinanceRouter } from './clientFinance.ts';
 
 export const v1Router = express.Router();
+v1Router.use(clientFinanceRouter);
 
 function extractGmailAccessToken(req: AuthenticatedRequest): string | undefined {
   const raw = req.headers['x-gmail-access-token'];
@@ -109,6 +116,7 @@ const VALID_PERMISSIONS = [
   'manage',
   ...EMAIL_PERMISSIONS,
   ...JOB_PERMISSIONS,
+  ...FINANCE_PERMISSIONS,
 ] as const;
 
 const SHORT_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
@@ -119,6 +127,7 @@ const VALID_INVITATION_TYPES = [
   'department_member',
   'department_admin',
   'client_account',
+  'worker_account',
 ] as const;
 
 function normalizeInvitationEmailStatus(
@@ -150,6 +159,56 @@ const pendingSmsOtps = new Map<
   string,
   { otpHash: string; phone: string; expiresAtMs: number; verified: boolean }
 >();
+const loginAlertCooldowns = new Map<string, number>();
+
+function dispatchThrottledLoginAlert(params: {
+  uid: string;
+  email: string;
+  displayName: string;
+  recipientType: 'user' | 'client' | 'worker' | 'admin';
+  portalUrl: string;
+  idToken: string;
+}): void {
+  if (!params.email) return;
+  const nowMs = Date.now();
+  const prevMs = loginAlertCooldowns.get(params.uid) || 0;
+  if (nowMs - prevMs < 15 * 60 * 1000) return;
+  loginAlertCooldowns.set(params.uid, nowMs);
+  if (loginAlertCooldowns.size > 2000) {
+    for (const [k, ts] of loginAlertCooldowns.entries()) {
+      if (nowMs - ts > 15 * 60 * 1000) loginAlertCooldowns.delete(k);
+    }
+  }
+  const timestamp = new Date(nowMs).toUTCString();
+  void triggerAutomaticWorkflowEmail({
+    toEmail: params.email,
+    recipientName: params.displayName,
+    recipientUid: params.uid,
+    recipientType: params.recipientType,
+    department: 'platform_settings',
+    eventType: 'login_alert',
+    subject: 'SWAS TASKS – New Account Sign-In Alert',
+    title: 'New Sign-In Detected',
+    greeting: `Hello ${params.displayName},`,
+    bodyText: `A new sign-in to your SWAS TASKS account (${params.email}) occurred on ${timestamp}. If this was not you, reset your password immediately or contact sswastasksorg@gmail.com.`,
+    ctaLabel: 'Review Security Settings',
+    ctaUrl: params.portalUrl,
+    detailRows: [
+      { label: 'Account Email', value: params.email },
+      { label: 'Sign-In Time', value: timestamp },
+    ],
+    vars: {
+      DISPLAY_NAME: params.displayName,
+      EMAIL: params.email,
+      LINK: params.portalUrl,
+    },
+    sourceRecord: `auth/${params.uid}`,
+    idempotencyKey: `login_${params.uid}_${Math.floor(nowMs / (15 * 60 * 1000))}`,
+    triggeredByUid: params.uid,
+    triggeredByEmail: params.email,
+    idToken: params.idToken,
+  }).catch(() => undefined);
+}
 
 function generateShortInviteCode(length = 8): string {
   let out = '';
@@ -465,6 +524,7 @@ v1Router.get('/config/public', async (_req, res: Response) => {
     const allowClientRegistration = publicSettings?.allowClientRegistration !== false;
     const maintenanceMode = publicSettings?.maintenanceMode === true;
 
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     res.json({
       configured: Boolean(publicSettings),
       registrationPortal: {
@@ -1018,8 +1078,43 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
         greeting: `Hello ${trimmedName},`,
         bodyText:
           'Your invited SWAS TASKS Client account has been verified and activated. You can now post tasks, review worker bids, and manage project deliverables.',
+        ctaLabel: 'Open Client Dashboard',
+        ctaUrl: `${OFFICIAL_PLATFORM_URL}/client/dashboard`,
+        vars: {
+          DISPLAY_NAME: trimmedName,
+          CLIENT_NAME: trimmedName,
+          EMAIL: authedEmail,
+          LINK: `${OFFICIAL_PLATFORM_URL}/client/dashboard`,
+        },
         triggeredByUid: decoded.uid,
-        persistLog: false,
+        idToken,
+        persistLog: true,
+      }).catch(() => undefined);
+
+      void triggerAutomaticWorkflowEmail({
+        toEmail: serverConfig.bootstrapSuperAdminEmail || serverConfig.officialPlatformEmail,
+        recipientName: 'SWAS TASKS Operations',
+        recipientType: 'admin',
+        department: 'client_management',
+        eventType: 'invitation_accepted',
+        subject: `SWAS TASKS – Client Invitation Accepted: ${trimmedName}`,
+        title: 'Client Invitation Accepted',
+        greeting: 'Hello SWAS TASKS Team,',
+        bodyText: `${trimmedName} (${authedEmail}) has verified their email and activated a Client account via invitation ${invMeta.invitationId}.`,
+        ctaLabel: 'Open Client Management',
+        ctaUrl: `${OFFICIAL_PLATFORM_URL}/#/client_management/clients`,
+        vars: {
+          DISPLAY_NAME: trimmedName,
+          CLIENT_NAME: trimmedName,
+          EMAIL: authedEmail,
+          INVITATION_ROLE: 'Client Account',
+          LINK: `${OFFICIAL_PLATFORM_URL}/#/client_management/clients`,
+        },
+        sourceRecord: `staff_invitations/${invMeta.invitationId}`,
+        idempotencyKey: `inv_acc_${invMeta.invitationId}_${decoded.uid}`,
+        triggeredByUid: decoded.uid,
+        triggeredByEmail: authedEmail,
+        idToken,
       }).catch(() => undefined);
 
       res.status(201).json({
@@ -1034,6 +1129,207 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
         departmentRole: 'Client Account',
         profile: savedUser,
         clientProfile: savedClient,
+      });
+      return;
+    }
+
+    if (invitationType === 'worker_account') {
+      const existingUserDoc = await firestoreGetDoc('users', decoded.uid, idToken).catch(() => null);
+      if (existingUserDoc) {
+        res.status(409).json({
+          error: 'An active worker or marketplace account already exists for this email login.',
+        });
+        return;
+      }
+
+      const nameParts = trimmedName.split(/\s+/).filter(Boolean);
+      const firstName = nameParts[0] || trimmedName;
+      const lastName = nameParts.slice(1).join(' ') || 'Worker';
+
+      const savedUser = await firestoreSetDoc(
+        'users',
+        decoded.uid,
+        {
+          uid: decoded.uid,
+          email: authedEmail,
+          firstName,
+          lastName,
+          fullName: trimmedName,
+          phone: resolvedPhone,
+          country: 'Kenya',
+          region: 'Nairobi',
+          town: 'Nairobi',
+          professionalTitle: serverRole || 'Platform Specialist',
+          experience: 'Invited Worker',
+          specialization: 'General Digital & Operational Services',
+          accountType: 'worker',
+          role: 'worker',
+          status: 'active',
+          verificationStatus: 'verified',
+          skills: [],
+          rating: 0,
+          completedTasks: 0,
+          reportCount: 0,
+          lastLoginAt: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+        idToken
+      );
+
+      await firestoreSetDoc(
+        'wallets',
+        decoded.uid,
+        {
+          walletId: decoded.uid,
+          ownerUid: decoded.uid,
+          ownerName: trimmedName,
+          currency: 'KES',
+          availableBalanceKes: 0,
+          pendingEscrowKes: 0,
+          totalEarnedKes: 0,
+          updatedAt: now,
+        },
+        idToken
+      );
+
+      const nextInviteStatus = singleUse ? 'accepted' : 'opened';
+      const nextAcceptedCount = Number(inviteDoc.acceptedCount || 0) + 1;
+      await firestorePatchFields(
+        'staff_invitations',
+        invMeta.invitationId,
+        {
+          status: nextInviteStatus,
+          acceptedByUid: decoded.uid,
+          acceptedByEmail: authedEmail,
+          acceptedAt: now,
+          acceptedCount: nextAcceptedCount,
+          updatedAt: now,
+        },
+        idToken
+      );
+
+      if (invMeta.codeHash) {
+        await firestorePatchFields(
+          'invitation_links',
+          invMeta.codeHash,
+          {
+            status: nextInviteStatus,
+            updatedAt: now,
+          },
+          idToken
+        ).catch(() => undefined);
+      }
+
+      if (singleUse) {
+        invalidatedInvitationIds.add(invMeta.invitationId);
+      }
+      pendingSmsOtps.delete(invMeta.invitationId);
+
+      const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await firestoreSetDoc(
+        'notifications',
+        notifId,
+        {
+          notificationId: notifId,
+          department: 'user_management',
+          type: 'worker_registration',
+          title: 'Invited Worker Registered',
+          message: `${trimmedName} (${authedEmail}) activated their Worker account via official invitation.`,
+          read: false,
+          createdAt: now,
+        },
+        idToken
+      ).catch(() => undefined);
+
+      const evtId = `evt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await firestoreSetDoc(
+        'activity_logs',
+        evtId,
+        {
+          eventId: evtId,
+          category: 'worker',
+          actorId: decoded.uid,
+          actorEmail: authedEmail,
+          actorRole: 'worker',
+          department: 'user_management',
+          action: 'WORKER_INVITATION_ACCEPTED',
+          affectedRecord: `users/${decoded.uid}`,
+          result: 'success',
+          metadata: {
+            invitationId: invMeta.invitationId,
+            invitationType: 'worker_account',
+            phoneVerified,
+          },
+          createdAt: now,
+        },
+        idToken
+      ).catch(() => undefined);
+
+      void sendPlatformEmail({
+        toEmail: authedEmail,
+        recipientName: trimmedName,
+        recipientUid: decoded.uid,
+        recipientType: 'worker',
+        scope: 'public_website',
+        department: 'user_management',
+        kind: 'automatic',
+        eventType: 'welcome_user',
+        subject: `Welcome to SWAS TASKS, ${firstName}`,
+        title: 'Your Worker Account Is Active',
+        greeting: `Hello ${trimmedName},`,
+        bodyText:
+          'Your invited SWAS TASKS Worker account has been verified and activated. You can now browse published tasks, submit bids, and manage your KES wallet.',
+        ctaLabel: 'Open Worker Dashboard',
+        ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/dashboard`,
+        vars: {
+          DISPLAY_NAME: trimmedName,
+          WORKER_NAME: trimmedName,
+          EMAIL: authedEmail,
+          LINK: `${OFFICIAL_PLATFORM_URL}/worker/dashboard`,
+        },
+        triggeredByUid: decoded.uid,
+        idToken,
+        persistLog: true,
+      }).catch(() => undefined);
+
+      void triggerAutomaticWorkflowEmail({
+        toEmail: serverConfig.bootstrapSuperAdminEmail || serverConfig.officialPlatformEmail,
+        recipientName: 'SWAS TASKS Operations',
+        recipientType: 'admin',
+        department: 'user_management',
+        eventType: 'invitation_accepted',
+        subject: `SWAS TASKS – Worker Invitation Accepted: ${trimmedName}`,
+        title: 'Worker Invitation Accepted',
+        greeting: 'Hello SWAS TASKS Team,',
+        bodyText: `${trimmedName} (${authedEmail}) has verified their email and activated a Worker account via invitation ${invMeta.invitationId}.`,
+        ctaLabel: 'Open User Management',
+        ctaUrl: `${OFFICIAL_PLATFORM_URL}/#/user_management/workers`,
+        vars: {
+          DISPLAY_NAME: trimmedName,
+          WORKER_NAME: trimmedName,
+          EMAIL: authedEmail,
+          INVITATION_ROLE: 'Worker Account',
+          LINK: `${OFFICIAL_PLATFORM_URL}/#/user_management/workers`,
+        },
+        sourceRecord: `staff_invitations/${invMeta.invitationId}`,
+        idempotencyKey: `inv_acc_${invMeta.invitationId}_${decoded.uid}`,
+        triggeredByUid: decoded.uid,
+        triggeredByEmail: authedEmail,
+        idToken,
+      }).catch(() => undefined);
+
+      res.status(201).json({
+        registered: true,
+        pendingVerification: false,
+        accountType: 'worker',
+        role: 'worker',
+        status: 'active',
+        redirectTo: '/worker/dashboard',
+        department: serverDepartment,
+        departmentLabel: 'Worker Network',
+        departmentRole: 'Worker Account',
+        profile: savedUser,
       });
       return;
     }
@@ -1189,6 +1485,31 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
       }).catch(() => undefined);
     }
 
+    void triggerAutomaticWorkflowEmail({
+      toEmail: serverConfig.bootstrapSuperAdminEmail || serverConfig.officialPlatformEmail,
+      recipientName: 'SWAS TASKS Super Administrator',
+      recipientType: 'admin',
+      department: serverDepartment,
+      eventType: 'invitation_accepted',
+      subject: `SWAS TASKS – Staff Invitation Accepted: ${trimmedName}`,
+      title: 'Staff Invitation Accepted',
+      greeting: 'Hello Super Administrator,',
+      bodyText: `${trimmedName} (${authedEmail}) has completed invitation registration for ${deptLabel} (${serverRole}) and is awaiting final verification.`,
+      ctaLabel: 'Review Verification Queue',
+      ctaUrl: `${origin}/#/staff_management/staff_verification`,
+      vars: {
+        DISPLAY_NAME: trimmedName,
+        EMAIL: authedEmail,
+        INVITATION_ROLE: `${deptLabel} · ${serverRole}`,
+        LINK: `${origin}/#/staff_management/staff_verification`,
+      },
+      sourceRecord: `staff_invitations/${invMeta.invitationId}`,
+      idempotencyKey: `inv_acc_${invMeta.invitationId}_${decoded.uid}`,
+      triggeredByUid: decoded.uid,
+      triggeredByEmail: authedEmail,
+      idToken,
+    }).catch(() => undefined);
+
     res.status(201).json({
       registered: true,
       pendingVerification: true,
@@ -1241,9 +1562,16 @@ v1Router.post(
     }
 
     const isClientInvite = parsed.data.invitationType === 'client_account';
+    const isWorkerInvite = parsed.data.invitationType === 'worker_account';
     if (isClientInvite && parsed.data.department !== 'client_management') {
       res.status(400).json({
         error: 'Client account invitations must belong to the client_management department.',
+      });
+      return;
+    }
+    if (isWorkerInvite && parsed.data.department !== 'user_management') {
+      res.status(400).json({
+        error: 'Worker account invitations must belong to the user_management department.',
       });
       return;
     }
@@ -1257,8 +1585,11 @@ v1Router.post(
 
     const effectiveDepartmentRole = isClientInvite
       ? 'Client Account'
+      : isWorkerInvite
+      ? 'Worker Account'
       : parsed.data.departmentRole.trim();
-    const effectivePermissions = isClientInvite ? (['view'] as const) : parsed.data.permissions;
+    const effectivePermissions =
+      isClientInvite || isWorkerInvite ? (['view'] as const) : parsed.data.permissions;
 
     const invitationId = `inv_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const shortCode = generateShortInviteCode(8);
@@ -1275,6 +1606,8 @@ v1Router.post(
       parsed.data.shareMessage.trim() ||
       (isClientInvite
         ? `You're invited to create a verified SWAS TASKS Client account. Register using your secure link: ${inviteUrl}`
+        : isWorkerInvite
+        ? `You're invited to join SWAS TASKS as a verified Worker. Register using your secure link: ${inviteUrl}`
         : `You're invited to join SWAS TASKS (${departmentLabel} – ${effectiveDepartmentRole}). Register using your secure link: ${inviteUrl}`);
 
     let emailResult: { sent: boolean; status: string; detail: string } = {
@@ -1288,7 +1621,9 @@ v1Router.post(
     if (normalizedEmail && parsed.data.sendEmail) {
       emailResult = await sendInvitationEmail({
         toEmail: normalizedEmail,
-        fullName: parsed.data.fullName.trim() || (isClientInvite ? 'Valued Client' : 'Team Member'),
+        fullName:
+          parsed.data.fullName.trim() ||
+          (isClientInvite ? 'Valued Client' : isWorkerInvite ? 'Skilled Worker' : 'Team Member'),
         invitationType: parsed.data.invitationType,
         departmentLabel,
         departmentRole: effectiveDepartmentRole,
@@ -1359,7 +1694,11 @@ v1Router.post(
       await appendAuditLog(
         req,
         'account_change',
-        isClientInvite ? 'CREATE_CLIENT_INVITATION' : 'CREATE_STAFF_INVITATION',
+        isClientInvite
+          ? 'CREATE_CLIENT_INVITATION'
+          : isWorkerInvite
+          ? 'CREATE_WORKER_INVITATION'
+          : 'CREATE_STAFF_INVITATION',
         `staff_invitations/${invitationId}`,
         'success',
         {
@@ -1444,7 +1783,11 @@ v1Router.post(
         toEmail: targetEmail,
         fullName:
           String(existing.fullName || '') ||
-          (existingInvType === 'client_account' ? 'Valued Client' : 'Team Member'),
+          (existingInvType === 'client_account'
+            ? 'Valued Client'
+            : existingInvType === 'worker_account'
+            ? 'Skilled Worker'
+            : 'Team Member'),
         invitationType: existingInvType,
         departmentLabel,
         departmentRole: String(existing.departmentRole),
@@ -1546,7 +1889,11 @@ async function handleRegenerateOrResendInvitation(req: AuthenticatedRequest, res
         toEmail: targetEmail,
         fullName:
           String(existing.fullName || '') ||
-          (existingInvType === 'client_account' ? 'Valued Client' : 'Team Member'),
+          (existingInvType === 'client_account'
+            ? 'Valued Client'
+            : existingInvType === 'worker_account'
+            ? 'Skilled Worker'
+            : 'Team Member'),
         invitationType: existingInvType,
         departmentLabel,
         departmentRole: String(existing.departmentRole),
@@ -1606,6 +1953,8 @@ async function handleRegenerateOrResendInvitation(req: AuthenticatedRequest, res
         shareMessage:
           existingInvType === 'client_account'
             ? `You're invited to create a verified SWAS TASKS Client account. Register using your secure link: ${inviteUrl}`
+            : existingInvType === 'worker_account'
+            ? `You're invited to join SWAS TASKS as a verified Worker. Register using your secure link: ${inviteUrl}`
             : `You're invited to join SWAS TASKS (${departmentLabel} – ${String(
                 existing.departmentRole
               )}). Register using your secure link: ${inviteUrl}`,
@@ -2407,17 +2756,25 @@ v1Router.post(
       });
 
       if (typeof existing.email === 'string') {
+        const displayName = String(existing.fullName || 'Member');
         void triggerAutomaticWorkflowEmail({
           toEmail: existing.email,
-          recipientName: String(existing.fullName || ''),
+          recipientName: displayName,
           recipientUid: userId,
           recipientType: existing.accountType === 'worker' ? 'worker' : 'user',
           department: 'user_management',
           eventType: 'account_suspended',
           subject: 'SWAS TASKS – Account Suspension Notice',
           title: 'Account Suspended',
-          greeting: `Hello ${String(existing.fullName || 'Member')},`,
+          greeting: `Hello ${displayName},`,
           bodyText: `Your SWAS TASKS account has been suspended following administrative review. Contact sswastasksorg@gmail.com if you wish to appeal.`,
+          ctaLabel: 'Contact Support',
+          ctaUrl: `${OFFICIAL_PLATFORM_URL}/contact`,
+          vars: {
+            DISPLAY_NAME: displayName,
+            EMAIL: existing.email,
+            LINK: `${OFFICIAL_PLATFORM_URL}/contact`,
+          },
           sourceRecord: `users/${userId}`,
           idempotencyKey: `user_suspend_${userId}_${now.slice(0, 16)}`,
           triggeredByUid: req.admin!.uid,
@@ -2473,17 +2830,26 @@ v1Router.post(
       });
 
       if (typeof existing.email === 'string') {
+        const displayName = String(existing.fullName || 'Member');
+        const portalUrl = `${OFFICIAL_PLATFORM_URL}/${existing.accountType === 'client' ? 'client' : 'worker'}/dashboard`;
         void triggerAutomaticWorkflowEmail({
           toEmail: existing.email,
-          recipientName: String(existing.fullName || ''),
+          recipientName: displayName,
           recipientUid: userId,
           recipientType: existing.accountType === 'worker' ? 'worker' : 'user',
           department: 'user_management',
           eventType: 'account_reactivated',
-          subject: 'SWAS TASKS – Account Activated',
-          title: 'Account Active',
-          greeting: `Hello ${String(existing.fullName || 'Member')},`,
+          subject: 'SWAS TASKS – Account Reactivated',
+          title: 'Account Reactivated',
+          greeting: `Hello ${displayName},`,
           bodyText: `Your SWAS TASKS account status is now active. You may access all authorized platform features.`,
+          ctaLabel: 'Open Workspace',
+          ctaUrl: portalUrl,
+          vars: {
+            DISPLAY_NAME: displayName,
+            EMAIL: existing.email,
+            LINK: portalUrl,
+          },
           sourceRecord: `users/${userId}`,
           idempotencyKey: `user_activate_${userId}_${now.slice(0, 16)}`,
           triggeredByUid: req.admin!.uid,
@@ -2549,13 +2915,18 @@ v1Router.post(
       await appendAuditLog(req, 'admin', 'UPDATE_USER_STATUS', `users/${userId}`, 'success', updates);
 
       if (typeof existing.email === 'string') {
+        const displayName = String(existing.fullName || 'Member');
+        const portalUrl = `${OFFICIAL_PLATFORM_URL}/${existing.accountType === 'client' ? 'client' : 'worker'}/dashboard`;
         const isVerifiedEvent = parsed.data.verificationStatus === 'verified';
         const isSuspendedEvent = parsed.data.status === 'suspended' || parsed.data.status === 'banned';
-        const eventType = isVerifiedEvent
-          ? 'account_verification'
-          : isSuspendedEvent
+        const isReactivatedEvent = parsed.data.status === 'active';
+        const eventType = isSuspendedEvent
           ? 'account_suspended'
-          : 'account_updated';
+          : isVerifiedEvent
+          ? 'account_activated'
+          : isReactivatedEvent
+          ? 'account_reactivated'
+          : 'account_activated';
         const subject = isVerifiedEvent
           ? 'SWAS TASKS – Identity Verification Approved'
           : isSuspendedEvent
@@ -2569,15 +2940,22 @@ v1Router.post(
 
         void triggerAutomaticWorkflowEmail({
           toEmail: existing.email,
-          recipientName: String(existing.fullName || ''),
+          recipientName: displayName,
           recipientUid: userId,
           recipientType: existing.accountType === 'worker' ? 'worker' : 'user',
           department: 'user_management',
           eventType,
           subject,
           title: 'Account Update',
-          greeting: `Hello ${String(existing.fullName || 'Member')},`,
+          greeting: `Hello ${displayName},`,
           bodyText,
+          ctaLabel: isSuspendedEvent ? 'Contact Support' : 'Open Workspace',
+          ctaUrl: isSuspendedEvent ? `${OFFICIAL_PLATFORM_URL}/contact` : portalUrl,
+          vars: {
+            DISPLAY_NAME: displayName,
+            EMAIL: existing.email,
+            LINK: isSuspendedEvent ? `${OFFICIAL_PLATFORM_URL}/contact` : portalUrl,
+          },
           sourceRecord: `users/${userId}`,
           idempotencyKey: `user_status_${userId}_${JSON.stringify(updates)}_${now.slice(0, 16)}`,
           triggeredByUid: req.admin!.uid,
@@ -2657,27 +3035,43 @@ v1Router.post(
       await appendAuditLog(req, 'client', 'UPDATE_CLIENT_STATUS', `clients/${clientId}`, 'success', updates);
 
       if (typeof existing.email === 'string') {
+        const displayName = String(existing.name || existing.companyName || 'Client');
         const isVerified = parsed.data.verificationStatus === 'verified';
         const isRestricted = parsed.data.status === 'restricted' || parsed.data.status === 'suspended';
+        const isReactivated = parsed.data.status === 'active';
         void triggerAutomaticWorkflowEmail({
           toEmail: existing.email,
-          recipientName: String(existing.name || existing.companyName || 'Client'),
+          recipientName: displayName,
           recipientUid: String(existing.ownerUid || clientId),
           recipientType: 'client',
           department: 'client_management',
-          eventType: isVerified ? 'client_registration' : 'client_account_update',
+          eventType: isRestricted
+            ? 'account_suspended'
+            : isVerified
+            ? 'account_activated'
+            : isReactivated
+            ? 'account_reactivated'
+            : 'account_activated',
           subject: isVerified
             ? 'SWAS TASKS – Client Account Verified'
             : isRestricted
             ? `SWAS TASKS – Client Account ${parsed.data.status === 'suspended' ? 'Suspended' : 'Restricted'}`
             : 'SWAS TASKS – Client Profile Updated',
           title: 'Client Account Notice',
-          greeting: `Hello ${String(existing.name || 'Client')},`,
+          greeting: `Hello ${displayName},`,
           bodyText: isVerified
             ? 'Your SWAS TASKS client profile has been verified. You can now publish tasks and manage assignments.'
             : isRestricted
             ? `Your SWAS TASKS client account has been placed under '${parsed.data.status}' status.${parsed.data.reason ? ` Note: ${parsed.data.reason}` : ''}`
             : `Your SWAS TASKS client profile status is now '${String(updated.status)}' (verification: ${String(updated.verificationStatus)}).`,
+          ctaLabel: isRestricted ? 'Contact Support' : 'Open Client Dashboard',
+          ctaUrl: isRestricted ? `${OFFICIAL_PLATFORM_URL}/contact` : `${OFFICIAL_PLATFORM_URL}/client/dashboard`,
+          vars: {
+            DISPLAY_NAME: displayName,
+            CLIENT_NAME: displayName,
+            EMAIL: existing.email,
+            LINK: isRestricted ? `${OFFICIAL_PLATFORM_URL}/contact` : `${OFFICIAL_PLATFORM_URL}/client/dashboard`,
+          },
           sourceRecord: `clients/${clientId}`,
           idempotencyKey: `client_status_${clientId}_${JSON.stringify(updates)}_${now.slice(0, 16)}`,
           triggeredByUid: req.admin!.uid,
@@ -2995,6 +3389,45 @@ async function recordJobFundingOperation(params: {
     },
     admin.idToken
   ).catch(() => undefined);
+
+  const clientId = typeof taskDoc.clientId === 'string' ? taskDoc.clientId : '';
+  if (clientId && clientId !== 'platform_swas' && clientId !== 'platform_admin') {
+    const clientDoc =
+      (await firestoreGetDoc('clients', clientId, admin.idToken).catch(() => null)) ||
+      (await firestoreGetDoc('users', clientId, admin.idToken).catch(() => null));
+    if (clientDoc && typeof clientDoc.email === 'string') {
+      const clientName = String(clientDoc.name || clientDoc.fullName || clientDoc.companyName || 'Client');
+      void triggerAutomaticWorkflowEmail({
+        toEmail: clientDoc.email,
+        recipientName: clientName,
+        recipientUid: clientId,
+        recipientType: 'client',
+        department: 'finance_control',
+        eventType: 'deposit_confirmation',
+        subject: `SWAS TASKS – Escrow Deposit Confirmed: KES ${safeAmount.toLocaleString()}`,
+        title: 'Escrow Deposit Confirmed',
+        greeting: `Hello ${clientName},`,
+        bodyText: `Escrow funding of KES ${safeAmount.toLocaleString()} for "${String(taskDoc.title || taskId)}" has been verified (Reference: ${providerRef.trim()}, Method: ${fundingSource.replace('_', ' ')}).`,
+        ctaLabel: 'View Payments & Escrow',
+        ctaUrl: `${OFFICIAL_PLATFORM_URL}/client/payments`,
+        vars: {
+          DISPLAY_NAME: clientName,
+          CLIENT_NAME: clientName,
+          AMOUNT: safeAmount.toLocaleString(),
+          CURRENCY: 'KES',
+          TRANSACTION_REFERENCE: providerRef.trim(),
+          TASK_TITLE: String(taskDoc.title || taskId),
+          TASK_ID: taskId,
+          LINK: `${OFFICIAL_PLATFORM_URL}/client/payments`,
+        },
+        sourceRecord: `job_funding_records/${fundingId}`,
+        idempotencyKey: `deposit_conf_${fundingId}`,
+        triggeredByUid: admin.uid,
+        triggeredByEmail: admin.email,
+        idToken: admin.idToken,
+      });
+    }
+  }
 
   return { task: updatedTask, fundingRecord, transaction };
 }
@@ -3568,17 +4001,30 @@ v1Router.post(
       }
 
       if (typeof leadWorkerDoc.email === 'string') {
+        const workerName = String(leadWorkerDoc.fullName || 'Worker');
         void triggerAutomaticWorkflowEmail({
           toEmail: leadWorkerDoc.email,
-          recipientName: String(leadWorkerDoc.fullName || 'Worker'),
+          recipientName: workerName,
           recipientUid: d.workerUid,
           recipientType: 'worker',
           department: 'bids_assignments',
-          eventType: 'bid_assignment',
+          eventType: 'new_task_assignment',
           subject: `SWAS TASKS – Job Allocated: ${String(taskDoc.title)}`,
           title: 'New Job Assignment Allocated',
-          greeting: `Hello ${String(leadWorkerDoc.fullName || 'Worker')},`,
+          greeting: `Hello ${workerName},`,
           bodyText: `You have been allocated "${String(taskDoc.title)}" for KES ${agreedAmountKes.toLocaleString()}. Payment arrangement: ${paymentArrangement.replace(/_/g, ' ')}${advanceAmountKes > 0 ? ` (Advance: KES ${advanceAmountKes.toLocaleString()}, Balance: KES ${remainingBalanceKes.toLocaleString()})` : ''}.${paymentConditions ? ` Conditions: ${paymentConditions}` : ''}`,
+          ctaLabel: 'Open Worker Assignments',
+          ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+          vars: {
+            DISPLAY_NAME: workerName,
+            WORKER_NAME: workerName,
+            TASK_TITLE: String(taskDoc.title || assignmentId),
+            TASK_ID: taskId,
+            AMOUNT: agreedAmountKes.toLocaleString(),
+            CURRENCY: 'KES',
+            SUBMISSION_DEADLINE: typeof taskDoc.deadline === 'string' && taskDoc.deadline ? taskDoc.deadline : 'As agreed',
+            LINK: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+          },
           sourceRecord: `assignments/${assignmentId}`,
           idempotencyKey: `job_alloc_${assignmentId}_${d.workerUid}`,
           triggeredByUid: req.admin!.uid,
@@ -3712,17 +4158,30 @@ v1Router.post(
       ).catch(() => undefined);
 
       if (typeof newWorkerDoc.email === 'string') {
+        const workerName = String(newWorkerDoc.fullName || 'Worker');
         void triggerAutomaticWorkflowEmail({
           toEmail: newWorkerDoc.email,
-          recipientName: String(newWorkerDoc.fullName || 'Worker'),
+          recipientName: workerName,
           recipientUid: parsed.data.workerUid,
           recipientType: 'worker',
           department: 'bids_assignments',
-          eventType: 'bid_assignment',
+          eventType: 'new_task_assignment',
           subject: `SWAS TASKS – Assignment Reassigned to You: ${String(existing.taskTitle || assignmentId)}`,
           title: 'New Assignment Reallocation',
-          greeting: `Hello ${String(newWorkerDoc.fullName || 'Worker')},`,
+          greeting: `Hello ${workerName},`,
           bodyText: `You have been assigned to "${String(existing.taskTitle || assignmentId)}" (Agreed KES ${Number(existing.agreedAmountKes || 0).toLocaleString()}). Note: ${parsed.data.reason.trim()}`,
+          ctaLabel: 'Open Worker Assignments',
+          ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+          vars: {
+            DISPLAY_NAME: workerName,
+            WORKER_NAME: workerName,
+            TASK_TITLE: String(existing.taskTitle || assignmentId),
+            TASK_ID: String(existing.taskId || assignmentId),
+            AMOUNT: Number(existing.agreedAmountKes || 0).toLocaleString(),
+            CURRENCY: 'KES',
+            SUBMISSION_DEADLINE: typeof existing.deadline === 'string' && existing.deadline ? existing.deadline : 'As scheduled',
+            LINK: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+          },
           sourceRecord: `assignments/${assignmentId}`,
           idempotencyKey: `reassign_${assignmentId}_${parsed.data.workerUid}_${now.slice(0, 16)}`,
           triggeredByUid: req.admin!.uid,
@@ -3874,17 +4333,27 @@ v1Router.post(
 
         const workerDoc = await firestoreGetDoc('users', String(asg.workerUid), req.admin!.idToken).catch(() => null);
         if (workerDoc && typeof workerDoc.email === 'string') {
+          const workerName = String(workerDoc.fullName || asg.workerName || 'Worker');
           void triggerAutomaticWorkflowEmail({
             toEmail: workerDoc.email,
-            recipientName: String(workerDoc.fullName || asg.workerName || 'Worker'),
+            recipientName: workerName,
             recipientUid: String(asg.workerUid),
             recipientType: 'worker',
             department: 'bids_assignments',
-            eventType: 'bid_assignment',
+            eventType: decision === 'approved' ? 'work_approved' : 'correction_requested',
             subject: `SWAS TASKS – Work Supervision (${decision.replace(/_/g, ' ')}): ${String(asg.taskTitle || assignmentId)}`,
-            title: 'Assignment Supervision Update',
-            greeting: `Hello ${String(workerDoc.fullName || asg.workerName || 'Worker')},`,
+            title: decision === 'approved' ? 'Work Submission Approved' : 'Corrections Requested',
+            greeting: `Hello ${workerName},`,
             bodyText: `Your work on "${String(asg.taskTitle || assignmentId)}" was reviewed by ${req.admin!.displayName} and marked '${decision.replace(/_/g, ' ')}'.${note ? ` Supervisor feedback: ${note}` : ''}`,
+            ctaLabel: 'View Assignment',
+            ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+            vars: {
+              DISPLAY_NAME: workerName,
+              WORKER_NAME: workerName,
+              TASK_TITLE: String(asg.taskTitle || assignmentId),
+              TASK_ID: String(asg.taskId || assignmentId),
+              LINK: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+            },
             sourceRecord: `assignments/${assignmentId}`,
             idempotencyKey: `supervise_${assignmentId}_${decision}_${now.slice(0, 16)}`,
             triggeredByUid: req.admin!.uid,
@@ -4132,23 +4601,58 @@ v1Router.post(
 
         const workerDoc = await firestoreGetDoc('users', recipient.uid, req.admin!.idToken).catch(() => null);
         if (workerDoc && typeof workerDoc.email === 'string') {
+          const vars = {
+            DISPLAY_NAME: recipient.name,
+            WORKER_NAME: recipient.name,
+            TASK_TITLE: String(asg.taskTitle || assignmentId),
+            TASK_ID: String(asg.taskId || assignmentId),
+            AMOUNT: recipient.shareKes.toLocaleString(),
+            CURRENCY: 'KES',
+            TRANSACTION_REFERENCE: refValue,
+            LINK: `${OFFICIAL_PLATFORM_URL}/worker/wallet`,
+          };
           void triggerAutomaticWorkflowEmail({
             toEmail: workerDoc.email,
             recipientName: recipient.name,
             recipientUid: recipient.uid,
             recipientType: 'worker',
             department: 'finance_control',
-            eventType: 'payment_released',
+            eventType: 'payment_received',
             subject: `SWAS TASKS – ${paymentType === 'advance' ? 'Advance' : 'Final'} Payment Released: KES ${recipient.shareKes.toLocaleString()}`,
             title: paymentType === 'advance' ? 'Advance Payment Released' : 'Final Balance Payment Released',
             greeting: `Hello ${recipient.name},`,
-            bodyText: `A ${paymentType === 'advance' ? 'job advance' : 'final balance'} payment of KES ${recipient.shareKes.toLocaleString()} for "${String(asg.taskTitle || assignmentId)}" has been credited to your wallet (Reference: ${refValue}). New available wallet balance: KES ${nextAvail.toLocaleString()}.`,
+            bodyText: `A ${paymentType === 'advance' ? 'job advance' : 'final balance'} payment of KES ${recipient.shareKes.toLocaleString()} for "${String(asg.taskTitle || assignmentId)}" has been credited (Reference: ${refValue}). New available wallet balance: KES ${nextAvail.toLocaleString()}.`,
+            ctaLabel: 'View Wallet & Transactions',
+            ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/wallet`,
+            vars,
             sourceRecord: `transactions/${txId}`,
             idempotencyKey: `job_pay_${assignmentId}_${paymentType}_${recipient.uid}`,
             triggeredByUid: req.admin!.uid,
             triggeredByEmail: req.admin!.email,
             idToken: req.admin!.idToken,
           });
+          if (provider === 'wallet_escrow') {
+            void triggerAutomaticWorkflowEmail({
+              toEmail: workerDoc.email,
+              recipientName: recipient.name,
+              recipientUid: recipient.uid,
+              recipientType: 'worker',
+              department: 'finance_control',
+              eventType: 'wallet_credited',
+              subject: `SWAS TASKS – Wallet Credited: KES ${recipient.shareKes.toLocaleString()}`,
+              title: 'Wallet Balance Credited',
+              greeting: `Hello ${recipient.name},`,
+              bodyText: `KES ${recipient.shareKes.toLocaleString()} has been credited to your SWAS TASKS wallet for "${String(asg.taskTitle || assignmentId)}" (Ref: ${refValue}). Available balance: KES ${nextAvail.toLocaleString()}.`,
+              ctaLabel: 'Open Worker Wallet',
+              ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/wallet`,
+              vars,
+              sourceRecord: `wallets/${recipient.uid}`,
+              idempotencyKey: `wallet_crd_${assignmentId}_${paymentType}_${recipient.uid}_${txId}`,
+              triggeredByUid: req.admin!.uid,
+              triggeredByEmail: req.admin!.email,
+              idToken: req.admin!.idToken,
+            });
+          }
         }
       }
 
@@ -4458,17 +4962,30 @@ v1Router.post(
       if (existing.workerUid) {
         const workerDoc = await firestoreGetDoc('users', String(existing.workerUid), admin.idToken).catch(() => null);
         if (workerDoc && typeof workerDoc.email === 'string') {
+          const workerName = String(workerDoc.fullName || existing.workerName || 'Worker');
+          const approved = parsed.data.decision === 'approved';
           void triggerAutomaticWorkflowEmail({
             toEmail: workerDoc.email,
-            recipientName: String(workerDoc.fullName || existing.workerName || 'Worker'),
+            recipientName: workerName,
             recipientUid: String(existing.workerUid),
             recipientType: 'worker',
             department: 'finance_control',
-            eventType: 'withdrawal_notification',
-            subject: `SWAS TASKS – Withdrawal ${parsed.data.decision === 'approved' ? 'Approved' : 'Rejected'} (KES ${Number(existing.amountKes || 0).toLocaleString()})`,
-            title: `Withdrawal ${parsed.data.decision === 'approved' ? 'Approved' : 'Rejected'}`,
-            greeting: `Hello ${String(workerDoc.fullName || existing.workerName || 'Worker')},`,
+            eventType: approved ? 'withdrawal_approved' : 'withdrawal_rejected',
+            subject: `SWAS TASKS – Withdrawal ${approved ? 'Approved' : 'Rejected'} (KES ${Number(existing.amountKes || 0).toLocaleString()})`,
+            title: `Withdrawal ${approved ? 'Approved' : 'Rejected'}`,
+            greeting: `Hello ${workerName},`,
             bodyText: `Your withdrawal request of KES ${Number(existing.amountKes || 0).toLocaleString()} (${String(existing.destinationType).toUpperCase()}) has been ${parsed.data.decision}. Reviewer note: ${parsed.data.reviewNote.trim()}`,
+            ctaLabel: 'Open Worker Wallet',
+            ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/wallet`,
+            vars: {
+              DISPLAY_NAME: workerName,
+              WORKER_NAME: workerName,
+              AMOUNT: Number(existing.amountKes || 0).toLocaleString(),
+              CURRENCY: 'KES',
+              WITHDRAWAL_STATUS: approved ? 'Approved' : 'Rejected',
+              TRANSACTION_REFERENCE: withdrawalId,
+              LINK: `${OFFICIAL_PLATFORM_URL}/worker/wallet`,
+            },
             sourceRecord: `withdrawals/${withdrawalId}`,
             idempotencyKey: `wd_mail_${withdrawalId}_${parsed.data.decision}`,
             triggeredByUid: admin.uid,
@@ -4535,17 +5052,30 @@ v1Router.post(
       if (existing.workerUid) {
         const workerDoc = await firestoreGetDoc('users', String(existing.workerUid), req.admin!.idToken).catch(() => null);
         if (workerDoc && typeof workerDoc.email === 'string') {
+          const workerName = String(workerDoc.fullName || existing.workerName || 'Worker');
+          const accepted = parsed.data.status === 'accepted';
           void triggerAutomaticWorkflowEmail({
             toEmail: workerDoc.email,
-            recipientName: String(workerDoc.fullName || existing.workerName || 'Worker'),
+            recipientName: workerName,
             recipientUid: String(existing.workerUid),
             recipientType: 'worker',
             department: 'bids_assignments',
-            eventType: 'bid_assignment',
-            subject: `SWAS TASKS – Bid ${parsed.data.status === 'accepted' ? 'Accepted' : 'Not Selected'}: ${String(existing.taskTitle || existing.taskId)}`,
-            title: `Bid ${parsed.data.status === 'accepted' ? 'Accepted' : 'Update'}`,
-            greeting: `Hello ${String(workerDoc.fullName || existing.workerName || 'Worker')},`,
+            eventType: accepted ? 'bid_accepted' : 'bid_rejected',
+            subject: `SWAS TASKS – Bid ${accepted ? 'Accepted' : 'Not Selected'}: ${String(existing.taskTitle || existing.taskId)}`,
+            title: `Bid ${accepted ? 'Accepted' : 'Not Selected'}`,
+            greeting: `Hello ${workerName},`,
             bodyText: `Your bid of KES ${Number(existing.amountKes || 0).toLocaleString()} for "${String(existing.taskTitle || existing.taskId)}" has been ${parsed.data.status}.`,
+            ctaLabel: accepted ? 'Open Worker Assignments' : 'Browse Open Tasks',
+            ctaUrl: accepted ? `${OFFICIAL_PLATFORM_URL}/worker/assignments` : `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+            vars: {
+              DISPLAY_NAME: workerName,
+              WORKER_NAME: workerName,
+              TASK_TITLE: String(existing.taskTitle || existing.taskId),
+              TASK_ID: String(existing.taskId || ''),
+              AMOUNT: Number(existing.amountKes || 0).toLocaleString(),
+              CURRENCY: 'KES',
+              LINK: accepted ? `${OFFICIAL_PLATFORM_URL}/worker/assignments` : `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+            },
             sourceRecord: `bids/${bidId}`,
             idempotencyKey: `bid_mail_${bidId}_${parsed.data.status}`,
             triggeredByUid: req.admin!.uid,
@@ -4634,17 +5164,28 @@ v1Router.post(
       if (existing.workerUid) {
         const workerDoc = await firestoreGetDoc('users', String(existing.workerUid), req.admin!.idToken).catch(() => null);
         if (workerDoc && typeof workerDoc.email === 'string') {
+          const workerName = String(workerDoc.fullName || existing.workerName || 'Worker');
+          const isApproved = parsed.data.status === 'approved';
           void triggerAutomaticWorkflowEmail({
             toEmail: workerDoc.email,
-            recipientName: String(workerDoc.fullName || existing.workerName || 'Worker'),
+            recipientName: workerName,
             recipientUid: String(existing.workerUid),
             recipientType: 'worker',
             department: 'bids_assignments',
-            eventType: 'bid_assignment',
+            eventType: isApproved ? 'work_approved' : 'correction_requested',
             subject: `SWAS TASKS – Deliverable Review (${parsed.data.status.replace('_', ' ')}): ${String(existing.taskTitle || existing.taskId)}`,
-            title: 'Work Submission Reviewed',
-            greeting: `Hello ${String(workerDoc.fullName || existing.workerName || 'Worker')},`,
+            title: isApproved ? 'Work Submission Approved' : 'Corrections Requested',
+            greeting: `Hello ${workerName},`,
             bodyText: `Your work submission for "${String(existing.taskTitle || existing.taskId)}" has been marked '${parsed.data.status.replace('_', ' ')}'.${parsed.data.reviewerNote ? ` Reviewer notes: ${parsed.data.reviewerNote}` : ''}`,
+            ctaLabel: 'Open Worker Assignments',
+            ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+            vars: {
+              DISPLAY_NAME: workerName,
+              WORKER_NAME: workerName,
+              TASK_TITLE: String(existing.taskTitle || existing.taskId),
+              TASK_ID: String(existing.taskId || ''),
+              LINK: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+            },
             sourceRecord: `work_submissions/${submissionId}`,
             idempotencyKey: `sub_review_${submissionId}_${parsed.data.status}_${now.slice(0, 16)}`,
             triggeredByUid: req.admin!.uid,
@@ -4763,6 +5304,7 @@ const announcementSchema = z.object({
   body: z.string().min(2).max(5000),
   audience: z.enum(['all', 'workers', 'clients', 'admins']).default('all'),
   active: z.boolean().default(true),
+  sendEmailBroadcast: z.boolean().optional().default(false),
 });
 
 v1Router.post(
@@ -4783,7 +5325,10 @@ v1Router.post(
         announcementId,
         {
           announcementId,
-          ...parsed.data,
+          title: parsed.data.title,
+          body: parsed.data.body,
+          audience: parsed.data.audience,
+          active: parsed.data.active,
           createdBy: req.admin!.uid,
           createdAt: now,
         },
@@ -4791,8 +5336,67 @@ v1Router.post(
       );
       await appendAuditLog(req, 'admin', 'PUBLISH_ANNOUNCEMENT', `announcements/${announcementId}`, 'success', {
         audience: parsed.data.audience,
+        sendEmailBroadcast: parsed.data.sendEmailBroadcast,
       });
-      res.status(201).json({ announcement: created });
+
+      let emailBroadcastCount = 0;
+      if (parsed.data.sendEmailBroadcast && parsed.data.active) {
+        const recipients: Array<{ email: string; name: string; uid?: string; type: 'user' | 'client' | 'worker' | 'admin' }> = [];
+        const seenEmails = new Set<string>();
+        if (parsed.data.audience === 'all' || parsed.data.audience === 'workers' || parsed.data.audience === 'clients') {
+          const users = await firestoreListCollection('users', req.admin!.idToken, 200).catch(() => []);
+          for (const u of users) {
+            if (u.status !== 'active' || typeof u.email !== 'string') continue;
+            const role = u.accountType === 'client' ? 'client' : 'worker';
+            if (parsed.data.audience === 'workers' && role !== 'worker') continue;
+            if (parsed.data.audience === 'clients' && role !== 'client') continue;
+            const emailLower = u.email.trim().toLowerCase();
+            if (!emailLower || seenEmails.has(emailLower)) continue;
+            seenEmails.add(emailLower);
+            recipients.push({ email: emailLower, name: String(u.fullName || 'Member'), uid: String(u.uid || ''), type: role });
+          }
+        }
+        if (parsed.data.audience === 'all' || parsed.data.audience === 'admins') {
+          const admins = await firestoreListCollection('admin_users', req.admin!.idToken, 100).catch(() => []);
+          for (const a of admins) {
+            if (a.status !== 'active' || typeof a.email !== 'string') continue;
+            const emailLower = a.email.trim().toLowerCase();
+            if (!emailLower || seenEmails.has(emailLower)) continue;
+            seenEmails.add(emailLower);
+            recipients.push({ email: emailLower, name: String(a.displayName || 'Administrator'), uid: String(a.uid || ''), type: 'admin' });
+          }
+        }
+        for (const r of recipients.slice(0, 100)) {
+          emailBroadcastCount += 1;
+          void triggerAutomaticWorkflowEmail({
+            toEmail: r.email,
+            recipientName: r.name,
+            recipientUid: r.uid,
+            recipientType: r.type,
+            department: 'platform_settings',
+            eventType: 'platform_announcement',
+            subject: `SWAS TASKS – ${parsed.data.title}`,
+            title: parsed.data.title,
+            greeting: `Hello ${r.name},`,
+            bodyText: parsed.data.body,
+            ctaLabel: 'Open Platform Portal',
+            ctaUrl: OFFICIAL_PLATFORM_URL,
+            vars: {
+              DISPLAY_NAME: r.name,
+              EMAIL: r.email,
+              LINK: OFFICIAL_PLATFORM_URL,
+            },
+            sourceRecord: `announcements/${announcementId}`,
+            idempotencyKey: `ann_mail_${announcementId}_${r.email}`,
+            triggeredByUid: req.admin!.uid,
+            triggeredByEmail: req.admin!.email,
+            idToken: req.admin!.idToken,
+            gmailAccessToken: extractGmailAccessToken(req),
+          }).catch(() => undefined);
+        }
+      }
+
+      res.status(201).json({ announcement: created, emailBroadcastCount });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create announcement' });
     }
@@ -5875,17 +6479,40 @@ v1Router.post(
   }
 );
 
+const STUDIO_TO_FIRESTORE_CATEGORY: Record<string, (typeof TEMPLATE_CATEGORIES)[number]> = {
+  'Auth & Security': 'Account Updates',
+  'Onboarding & Invitations': 'Welcome Emails',
+  'Tasks & Bidding': 'Task Notifications',
+  'Deliverables & Review': 'Task Notifications',
+  'Finance & Withdrawals': 'Payment Notifications',
+  'Account & Announcements': 'General Announcements',
+};
+
 const emailTemplateSchema = z.object({
   templateId: z.string().regex(SAFE_ID_REGEX).optional(),
   name: z.string().min(2).max(140),
-  category: z.enum(TEMPLATE_CATEGORIES),
+  category: z.string().min(2).max(80),
   department: z.string().max(64).default('all'),
+  heading: z.string().max(240).optional(),
   subject: z.string().min(2).max(240),
-  bodyHtml: z.string().min(1).max(32000),
+  bodyHtml: z.string().max(32000).optional(),
+  htmlBody: z.string().max(32000).optional(),
   bodyText: z.string().max(16000).optional(),
+  textBody: z.string().max(16000).optional(),
+  ctaLabel: z.string().max(80).optional(),
+  ctaUrl: z.string().max(500).optional(),
+  footerText: z.string().max(1000).optional(),
   variables: z.array(z.string().max(64)).max(30).optional(),
-  active: z.boolean().default(true),
+  active: z.boolean().optional(),
+  isActive: z.boolean().optional(),
 });
+
+function normalizeFirestoreTemplateCategory(raw: string): (typeof TEMPLATE_CATEGORIES)[number] {
+  if ((TEMPLATE_CATEGORIES as readonly string[]).includes(raw)) {
+    return raw as (typeof TEMPLATE_CATEGORIES)[number];
+  }
+  return STUDIO_TO_FIRESTORE_CATEGORY[raw] || 'Custom Templates';
+}
 
 v1Router.get(
   '/admin/email/templates',
@@ -5919,38 +6546,274 @@ v1Router.post(
       return;
     }
 
+    const rawBodyHtml = parsed.data.bodyHtml || parsed.data.htmlBody || parsed.data.bodyText || parsed.data.textBody || '';
+    if (!rawBodyHtml.trim()) {
+      res.status(400).json({ error: 'Template HTML or plain-text content is required.' });
+      return;
+    }
+
     const templateId = parsed.data.templateId || `tpl_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
     const dept =
       admin.role === 'SUPER_ADMIN' || admin.departments.includes('platform_settings')
         ? parsed.data.department || 'all'
         : resolveScopedDepartment(admin, parsed.data.department);
     const now = new Date().toISOString();
-    const sanitizedHtml = sanitizeEmailHtml(parsed.data.bodyHtml);
-    const plainText = parsed.data.bodyText?.trim() || extractPlainText(sanitizedHtml);
+    const sanitizedHtml = sanitizeEmailHtml(rawBodyHtml);
+    const plainText = (parsed.data.bodyText || parsed.data.textBody || '').trim() || extractPlainText(sanitizedHtml);
+    const firestoreCategory = normalizeFirestoreTemplateCategory(parsed.data.category);
 
     try {
       const existing = await firestoreGetDoc('email_templates', templateId, admin.idToken).catch(() => null);
-      const docPayload = {
+      const docPayload: Record<string, unknown> = {
         templateId,
         name: parsed.data.name.trim(),
-        category: parsed.data.category,
+        category: firestoreCategory,
         department: dept,
         subject: parsed.data.subject.trim(),
         bodyHtml: sanitizedHtml,
         bodyText: plainText,
         variables: parsed.data.variables || [],
         usageCount: existing ? Number(existing.usageCount || 0) : 0,
-        active: parsed.data.active,
+        active: parsed.data.active ?? parsed.data.isActive ?? true,
         createdByUid: existing ? String(existing.createdByUid || admin.uid) : admin.uid,
         createdByEmail: existing ? String(existing.createdByEmail || admin.email) : admin.email,
         createdAt: existing ? String(existing.createdAt || now) : now,
         updatedAt: now,
       };
+      if (parsed.data.heading?.trim()) docPayload.heading = parsed.data.heading.trim();
+      if (parsed.data.ctaLabel?.trim()) docPayload.ctaLabel = parsed.data.ctaLabel.trim();
+      if (parsed.data.ctaUrl?.trim()) docPayload.ctaUrl = parsed.data.ctaUrl.trim();
+      if (parsed.data.footerText?.trim()) docPayload.footerText = parsed.data.footerText.trim();
+
       const saved = await firestoreSetDoc('email_templates', templateId, docPayload, admin.idToken);
       await appendAuditLog(req, 'admin', existing ? 'UPDATE_EMAIL_TEMPLATE' : 'CREATE_EMAIL_TEMPLATE', `email_templates/${templateId}`, 'success');
       res.status(existing ? 200 : 201).json({ template: saved });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save template' });
+    }
+  }
+);
+
+const testTemplateSchema = z.object({
+  recipientEmail: z.string().email().max(254),
+  templateId: z.string().min(2).max(140),
+  subject: z.string().max(240).optional(),
+  heading: z.string().max(240).optional(),
+  bodyText: z.string().max(16000).optional(),
+  bodyHtml: z.string().max(32000).optional(),
+  ctaLabel: z.string().max(80).optional(),
+  ctaUrl: z.string().max(500).optional(),
+  footerText: z.string().max(1000).optional(),
+  vars: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
+});
+
+v1Router.post(
+  '/admin/email/test-template',
+  requireAdminAuth,
+  requireEmailPermission('email.view', 'email.compose', 'email.manage_templates', 'email.send'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.admin!;
+    const parsed = testTemplateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid test email payload.', details: parsed.error.flatten() });
+      return;
+    }
+
+    const eventDef = findEmailEventDefinition(parsed.data.templateId);
+    const savedTpl = !eventDef
+      ? await firestoreGetDoc('email_templates', parsed.data.templateId, admin.idToken).catch(() => null)
+      : null;
+
+    const sampleVars: Record<string, string | number> = {};
+    for (const ph of SUPPORTED_TEMPLATE_PLACEHOLDERS) {
+      const cleanKey = ph.token.replace(/%/g, '');
+      sampleVars[cleanKey] = ph.sampleValue;
+    }
+    sampleVars.EMAIL = parsed.data.recipientEmail.trim();
+    sampleVars.DISPLAY_NAME = admin.displayName || 'SWAS TASKS Admin';
+    Object.assign(sampleVars, parsed.data.vars || {});
+
+    const subject =
+      parsed.data.subject?.trim() ||
+      eventDef?.defaultSubject ||
+      (typeof savedTpl?.subject === 'string' ? savedTpl.subject : '') ||
+      'SWAS TASKS – Template Test Email';
+    const title =
+      parsed.data.heading?.trim() ||
+      eventDef?.defaultHeading ||
+      (typeof savedTpl?.heading === 'string' ? savedTpl.heading : '') ||
+      subject;
+    const bodyText =
+      parsed.data.bodyText?.trim() ||
+      eventDef?.defaultBody ||
+      (typeof savedTpl?.bodyText === 'string' ? savedTpl.bodyText : '') ||
+      'This is a live rendered test of the SWAS TASKS branded corporate email template.';
+    const bodyHtml =
+      parsed.data.bodyHtml?.trim() ||
+      (typeof savedTpl?.bodyHtml === 'string' ? savedTpl.bodyHtml : undefined);
+    const ctaLabel =
+      parsed.data.ctaLabel?.trim() ||
+      eventDef?.defaultCtaLabel ||
+      (typeof savedTpl?.ctaLabel === 'string' ? savedTpl.ctaLabel : 'Open SWAS TASKS');
+    const ctaUrl =
+      parsed.data.ctaUrl?.trim() ||
+      (eventDef ? `${OFFICIAL_PLATFORM_URL}${eventDef.defaultCtaPath}` : undefined) ||
+      (typeof savedTpl?.ctaUrl === 'string' ? savedTpl.ctaUrl : OFFICIAL_PLATFORM_URL);
+    const footerText =
+      parsed.data.footerText?.trim() ||
+      eventDef?.defaultFooter ||
+      (typeof savedTpl?.footerText === 'string' ? savedTpl.footerText : undefined);
+
+    try {
+      const { delivery, emailLog } = await sendPlatformEmail({
+        toEmail: parsed.data.recipientEmail.trim().toLowerCase(),
+        recipientName: admin.displayName,
+        recipientUid: admin.uid,
+        recipientType: 'admin',
+        scope: eventDef?.scope || 'control_centre',
+        department: resolveScopedDepartment(admin),
+        kind: 'manual',
+        eventType: eventDef?.id || parsed.data.templateId,
+        sourceRecord: `email_templates/${parsed.data.templateId}`,
+        subject: `[TEST] ${subject}`,
+        title,
+        categoryLabel: eventDef?.category || 'Template Verification',
+        bodyText,
+        bodyHtml,
+        ctaLabel,
+        ctaUrl,
+        footerText,
+        securityNote: eventDef?.securityNote,
+        vars: sampleVars,
+        useTemplateOverride: false,
+        triggeredByUid: admin.uid,
+        triggeredByEmail: admin.email,
+        idToken: admin.idToken,
+        gmailAccessToken: extractGmailAccessToken(req),
+        skipDuplicateGuard: true,
+      });
+      await appendAuditLog(req, 'admin', 'SEND_TEST_TEMPLATE_EMAIL', `email_templates/${parsed.data.templateId}`, delivery.sent ? 'success' : 'failed', {
+        recipientEmail: parsed.data.recipientEmail,
+        status: delivery.status,
+      });
+      res.json({ delivery, emailLog });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Test template dispatch failed' });
+    }
+  }
+);
+
+const maintenanceNoticeSchema = z.object({
+  audience: z.enum(['all', 'workers', 'clients', 'admins']).default('all'),
+  subject: z.string().min(3).max(240).optional(),
+  heading: z.string().min(3).max(240).optional(),
+  bodyText: z.string().min(5).max(8000).optional(),
+  scheduledWindow: z.string().max(160).optional().default('Upcoming maintenance window'),
+  ctaUrl: z.string().max(500).optional(),
+  recipientEmails: z.array(z.string().email()).max(100).optional(),
+});
+
+v1Router.post(
+  '/admin/email/maintenance-notice',
+  requireAdminAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.admin!;
+    const parsed = maintenanceNoticeSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid maintenance notice payload.', details: parsed.error.flatten() });
+      return;
+    }
+
+    try {
+      const targets: Array<{ email: string; name: string; uid?: string; type: 'user' | 'client' | 'worker' | 'admin' }> = [];
+      const seen = new Set<string>();
+      if (parsed.data.recipientEmails && parsed.data.recipientEmails.length > 0) {
+        for (const e of parsed.data.recipientEmails) {
+          const clean = e.trim().toLowerCase();
+          if (clean && !seen.has(clean)) {
+            seen.add(clean);
+            targets.push({ email: clean, name: 'Member', type: 'user' });
+          }
+        }
+      } else {
+        if (parsed.data.audience === 'all' || parsed.data.audience === 'workers' || parsed.data.audience === 'clients') {
+          const users = await firestoreListCollection('users', admin.idToken, 200).catch(() => []);
+          for (const u of users) {
+            if (u.status !== 'active' || typeof u.email !== 'string') continue;
+            const role = u.accountType === 'client' ? 'client' : 'worker';
+            if (parsed.data.audience === 'workers' && role !== 'worker') continue;
+            if (parsed.data.audience === 'clients' && role !== 'client') continue;
+            const clean = u.email.trim().toLowerCase();
+            if (clean && !seen.has(clean)) {
+              seen.add(clean);
+              targets.push({ email: clean, name: String(u.fullName || 'Member'), uid: String(u.uid || ''), type: role });
+            }
+          }
+        }
+        if (parsed.data.audience === 'all' || parsed.data.audience === 'admins') {
+          const admins = await firestoreListCollection('admin_users', admin.idToken, 100).catch(() => []);
+          for (const a of admins) {
+            if (a.status !== 'active' || typeof a.email !== 'string') continue;
+            const clean = a.email.trim().toLowerCase();
+            if (clean && !seen.has(clean)) {
+              seen.add(clean);
+              targets.push({ email: clean, name: String(a.displayName || 'Administrator'), uid: String(a.uid || ''), type: 'admin' });
+            }
+          }
+        }
+      }
+
+      const subject = parsed.data.subject?.trim() || `SWAS TASKS – Scheduled Maintenance Notice (${parsed.data.scheduledWindow})`;
+      const title = parsed.data.heading?.trim() || 'Scheduled Platform Maintenance';
+      const bodyText =
+        parsed.data.bodyText?.trim() ||
+        `SWAS TASKS will undergo scheduled maintenance during ${parsed.data.scheduledWindow}. Active task deadlines and escrow balances remain safely preserved.`;
+      const ctaUrl = parsed.data.ctaUrl?.trim() || OFFICIAL_PLATFORM_URL;
+
+      let sentCount = 0;
+      let queuedOrLogged = 0;
+      for (const t of targets.slice(0, 100)) {
+        queuedOrLogged += 1;
+        const result = await sendPlatformEmail({
+          toEmail: t.email,
+          recipientName: t.name,
+          recipientUid: t.uid,
+          recipientType: t.type,
+          scope: 'public_website',
+          department: 'platform_settings',
+          kind: 'bulk',
+          eventType: 'maintenance_notice',
+          subject,
+          title,
+          greeting: `Hello ${t.name},`,
+          bodyText,
+          ctaLabel: 'Check Platform Status',
+          ctaUrl,
+          detailRows: [{ label: 'Maintenance Window', value: parsed.data.scheduledWindow }],
+          vars: {
+            DISPLAY_NAME: t.name,
+            EMAIL: t.email,
+            LINK: ctaUrl,
+          },
+          triggeredByUid: admin.uid,
+          triggeredByEmail: admin.email,
+          idToken: admin.idToken,
+          gmailAccessToken: extractGmailAccessToken(req),
+          skipDuplicateGuard: true,
+        }).catch(() => null);
+        if (result?.delivery.sent) sentCount += 1;
+      }
+
+      await appendAuditLog(req, 'system', 'DISPATCH_MAINTENANCE_NOTICE', 'platform_settings/maintenance', 'success', {
+        audience: parsed.data.audience,
+        targetedCount: queuedOrLogged,
+        sentCount,
+      });
+
+      res.json({ targetedCount: queuedOrLogged, sentCount, scheduledWindow: parsed.data.scheduledWindow });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Maintenance notice dispatch failed' });
     }
   }
 );
@@ -6372,6 +7235,97 @@ v1Router.post('/public/email/dispatch', authAttemptRateLimiter, async (req, res:
   }
 });
 
+const publicSecurityEventSchema = z.object({
+  eventType: z.enum(['password_changed', 'email_change', 'login_alert']),
+  newEmail: z.string().email().max(254).optional(),
+  detail: z.string().max(400).optional(),
+});
+
+v1Router.post('/public/security-event', authAttemptRateLimiter, async (req, res: Response) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Authorization Bearer token required.' });
+    return;
+  }
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  const parsed = publicSecurityEventSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid security event payload.', details: parsed.error.flatten() });
+    return;
+  }
+  try {
+    const decoded = await verifyFirebaseIdToken(idToken);
+    const email = (decoded.email || '').trim().toLowerCase();
+    if (!email) {
+      res.status(400).json({ error: 'Authenticated account is missing an email address.' });
+      return;
+    }
+    const userDoc = await firestoreGetDoc('users', decoded.uid, idToken).catch(() => null);
+    const displayName = String(userDoc?.fullName || decoded.name || 'Member');
+    const role: 'client' | 'worker' | 'user' =
+      userDoc?.accountType === 'client' ? 'client' : userDoc?.accountType === 'worker' ? 'worker' : 'user';
+    const portalUrl =
+      role === 'client'
+        ? `${OFFICIAL_PLATFORM_URL}/client/profile`
+        : `${OFFICIAL_PLATFORM_URL}/worker/profile`;
+
+    const ev = parsed.data.eventType;
+    const timestamp = new Date().toUTCString();
+    const subject =
+      ev === 'password_changed'
+        ? 'SWAS TASKS – Your Password Was Changed'
+        : ev === 'email_change'
+        ? 'SWAS TASKS – Email Address Update Initiated'
+        : 'SWAS TASKS – New Account Sign-In Alert';
+    const title =
+      ev === 'password_changed'
+        ? 'Password Security Confirmation'
+        : ev === 'email_change'
+        ? 'Email Address Update Requested'
+        : 'New Sign-In Detected';
+    const bodyText =
+      ev === 'password_changed'
+        ? `Your SWAS TASKS password for ${email} was updated on ${timestamp}.${parsed.data.detail ? ` (${parsed.data.detail})` : ''} If you did not perform this change, reset your password immediately or contact sswastasksorg@gmail.com.`
+        : ev === 'email_change'
+        ? `An email address change was initiated for ${email}${parsed.data.newEmail ? ` to ${parsed.data.newEmail}` : ''} on ${timestamp}. Follow the verification link sent to confirm the update.`
+        : `A sign-in to your SWAS TASKS account (${email}) occurred on ${timestamp}.`;
+
+    await triggerAutomaticWorkflowEmail({
+      toEmail: email,
+      recipientName: displayName,
+      recipientUid: decoded.uid,
+      recipientType: role,
+      department: 'platform_settings',
+      eventType: ev,
+      subject,
+      title,
+      greeting: `Hello ${displayName},`,
+      bodyText,
+      ctaLabel: 'Open Account Security',
+      ctaUrl: portalUrl,
+      detailRows: [
+        { label: 'Account', value: email },
+        ...(parsed.data.newEmail ? [{ label: 'Pending Email', value: parsed.data.newEmail }] : []),
+        { label: 'Timestamp', value: timestamp },
+      ],
+      vars: {
+        DISPLAY_NAME: displayName,
+        EMAIL: parsed.data.newEmail || email,
+        LINK: portalUrl,
+      },
+      sourceRecord: `users/${decoded.uid}`,
+      idempotencyKey: `sec_${ev}_${decoded.uid}_${Math.floor(Date.now() / 60000)}`,
+      triggeredByUid: decoded.uid,
+      triggeredByEmail: email,
+      idToken,
+    });
+
+    res.json({ ok: true, queued: true });
+  } catch (err) {
+    res.status(401).json({ error: err instanceof Error ? err.message : 'Unauthorized security event request' });
+  }
+});
+
 // Staff Listing Endpoint
 v1Router.get(
   '/admin/staff',
@@ -6758,6 +7712,15 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         idToken
       ).catch(() => undefined);
 
+      dispatchThrottledLoginAlert({
+        uid: decoded.uid,
+        email,
+        displayName: String(adminDoc.displayName || decoded.name || 'Administrator'),
+        recipientType: 'admin',
+        portalUrl: `${OFFICIAL_PLATFORM_URL}/${isSuper ? 'control-centre' : `staff/${primaryDept}`}`,
+        idToken,
+      });
+
       res.json({
         success: true,
         role: isSuper ? 'super_admin' : 'staff',
@@ -6836,6 +7799,15 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
           idToken
         ).catch(() => undefined);
       }
+
+      dispatchThrottledLoginAlert({
+        uid: decoded.uid,
+        email: email || String(userDoc.email || ''),
+        displayName: String(userDoc.fullName || decoded.name || 'Member'),
+        recipientType: role,
+        portalUrl: `${OFFICIAL_PLATFORM_URL}/${role === 'client' ? 'client' : 'worker'}/dashboard`,
+        idToken,
+      });
 
       res.json({
         success: true,
@@ -7165,8 +8137,16 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
         accountType === 'client'
           ? 'Your SWAS TASKS Client account has been created. You can now post tasks, review worker bids, and manage project deliverables.'
           : 'Your SWAS TASKS Worker account has been created. You can now browse published tasks, submit bids, and manage your KES wallet.',
+      ctaLabel: accountType === 'client' ? 'Open Client Dashboard' : 'Open Worker Dashboard',
+      ctaUrl: `${OFFICIAL_PLATFORM_URL}/${accountType === 'client' ? 'client' : 'worker'}/dashboard`,
+      vars: {
+        DISPLAY_NAME: fullName,
+        EMAIL: email,
+        LINK: `${OFFICIAL_PLATFORM_URL}/${accountType === 'client' ? 'client' : 'worker'}/dashboard`,
+      },
       triggeredByUid: decoded.uid,
-      persistLog: false,
+      idToken,
+      persistLog: true,
     }).catch(() => undefined);
 
     res.status(201).json({
@@ -7222,6 +8202,7 @@ v1Router.get('/public/tasks', async (req, res: Response) => {
       })
       .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     res.json({ tasks: sanitized });
   } catch (err) {
     res.status(500).json({
@@ -7240,6 +8221,7 @@ v1Router.get('/public/categories', async (_req, res: Response) => {
       undefined,
       100
     );
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     res.json({ categories });
   } catch (err) {
     res.status(500).json({
@@ -7602,6 +8584,46 @@ v1Router.post('/marketplace/bids', async (req, res: Response) => {
       user.idToken
     ).catch(() => undefined);
 
+    const adminLookupToken = getCachedAdminIdToken();
+    const clientUid = String(taskDoc.clientId || '');
+    if (adminLookupToken && clientUid && clientUid !== 'platform_swas' && clientUid !== 'platform_admin') {
+      const clientDoc =
+        (await firestoreGetDoc('clients', clientUid, adminLookupToken).catch(() => null)) ||
+        (await firestoreGetDoc('users', clientUid, adminLookupToken).catch(() => null));
+      if (clientDoc && typeof clientDoc.email === 'string') {
+        const clientName = String(clientDoc.name || clientDoc.fullName || clientDoc.companyName || 'Client');
+        void triggerAutomaticWorkflowEmail({
+          toEmail: clientDoc.email,
+          recipientName: clientName,
+          recipientUid: clientUid,
+          recipientType: 'client',
+          department: 'bids_assignments',
+          eventType: 'new_bid_received',
+          subject: `SWAS TASKS – New Bid Received on "${String(taskDoc.title)}"`,
+          title: 'New Bid Received',
+          greeting: `Hello ${clientName},`,
+          bodyText: `${user.fullName} submitted a bid of KES ${Math.round(parsed.data.amountKes).toLocaleString()} for "${String(taskDoc.title)}".`,
+          ctaLabel: 'Review Bids',
+          ctaUrl: `${OFFICIAL_PLATFORM_URL}/client/tasks`,
+          vars: {
+            DISPLAY_NAME: clientName,
+            CLIENT_NAME: clientName,
+            WORKER_NAME: user.fullName,
+            TASK_TITLE: String(taskDoc.title || ''),
+            TASK_ID: parsed.data.taskId,
+            AMOUNT: Math.round(parsed.data.amountKes).toLocaleString(),
+            CURRENCY: 'KES',
+            LINK: `${OFFICIAL_PLATFORM_URL}/client/tasks`,
+          },
+          sourceRecord: `bids/${bidId}`,
+          idempotencyKey: `bid_recv_${bidId}`,
+          triggeredByUid: user.uid,
+          triggeredByEmail: user.email,
+          idToken: user.idToken,
+        }).catch(() => undefined);
+      }
+    }
+
     res.status(201).json({ bid });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to submit bid.' });
@@ -7773,6 +8795,139 @@ v1Router.post('/marketplace/bids/:bidId/respond', async (req, res: Response) => 
         },
         user.idToken
       ).catch(() => undefined);
+
+      const adminLookupToken = getCachedAdminIdToken();
+      if (adminLookupToken) {
+        const winWorkerDoc = await firestoreGetDoc('users', String(bidDoc.workerUid), adminLookupToken).catch(() => null);
+        if (winWorkerDoc && typeof winWorkerDoc.email === 'string') {
+          const wName = String(winWorkerDoc.fullName || bidDoc.workerName || 'Worker');
+          const taskTitleStr = String(bidDoc.taskTitle || taskDoc?.title || 'Task');
+          const vars = {
+            DISPLAY_NAME: wName,
+            WORKER_NAME: wName,
+            CLIENT_NAME: user.fullName,
+            TASK_TITLE: taskTitleStr,
+            TASK_ID: taskId,
+            AMOUNT: agreedKes.toLocaleString(),
+            CURRENCY: 'KES',
+            SUBMISSION_DEADLINE: typeof taskDoc?.deadline === 'string' && taskDoc.deadline ? taskDoc.deadline : 'As agreed',
+            LINK: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+          };
+          void triggerAutomaticWorkflowEmail({
+            toEmail: winWorkerDoc.email,
+            recipientName: wName,
+            recipientUid: String(bidDoc.workerUid),
+            recipientType: 'worker',
+            department: 'bids_assignments',
+            eventType: 'bid_accepted',
+            subject: `SWAS TASKS – Bid Accepted: ${taskTitleStr}`,
+            title: 'Your Bid Was Accepted',
+            greeting: `Hello ${wName},`,
+            bodyText: `Congratulations! Your bid of KES ${agreedKes.toLocaleString()} for "${taskTitleStr}" has been accepted by ${user.fullName}.`,
+            ctaLabel: 'Open Worker Assignments',
+            ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+            vars,
+            sourceRecord: `bids/${bidId}`,
+            idempotencyKey: `pub_bid_acc_${bidId}`,
+            triggeredByUid: user.uid,
+            triggeredByEmail: user.email,
+            idToken: user.idToken,
+          }).catch(() => undefined);
+          void triggerAutomaticWorkflowEmail({
+            toEmail: winWorkerDoc.email,
+            recipientName: wName,
+            recipientUid: String(bidDoc.workerUid),
+            recipientType: 'worker',
+            department: 'bids_assignments',
+            eventType: 'new_task_assignment',
+            subject: `SWAS TASKS – New Assignment Active: ${taskTitleStr}`,
+            title: 'New Task Assignment Active',
+            greeting: `Hello ${wName},`,
+            bodyText: `Your assignment for "${taskTitleStr}" (KES ${agreedKes.toLocaleString()}) is now active in your Worker Dashboard.`,
+            ctaLabel: 'Open Worker Assignments',
+            ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+            vars,
+            sourceRecord: `assignments/${assignmentId}`,
+            idempotencyKey: `pub_asg_new_${assignmentId}`,
+            triggeredByUid: user.uid,
+            triggeredByEmail: user.email,
+            idToken: user.idToken,
+          }).catch(() => undefined);
+        }
+        for (const other of competingBids) {
+          const otherId = String(other.bidId || other.id || '');
+          if (otherId && otherId !== bidId && other.status === 'pending' && other.workerUid) {
+            const loseDoc = await firestoreGetDoc('users', String(other.workerUid), adminLookupToken).catch(() => null);
+            if (loseDoc && typeof loseDoc.email === 'string') {
+              const loseName = String(loseDoc.fullName || other.workerName || 'Worker');
+              void triggerAutomaticWorkflowEmail({
+                toEmail: loseDoc.email,
+                recipientName: loseName,
+                recipientUid: String(other.workerUid),
+                recipientType: 'worker',
+                department: 'bids_assignments',
+                eventType: 'bid_rejected',
+                subject: `SWAS TASKS – Bid Update: ${String(bidDoc.taskTitle || 'Task')}`,
+                title: 'Bid Status Update',
+                greeting: `Hello ${loseName},`,
+                bodyText: `Another applicant was selected for "${String(bidDoc.taskTitle || 'Task')}". Explore open opportunities on SWAS TASKS.`,
+                ctaLabel: 'Browse Open Tasks',
+                ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+                vars: {
+                  DISPLAY_NAME: loseName,
+                  WORKER_NAME: loseName,
+                  TASK_TITLE: String(bidDoc.taskTitle || 'Task'),
+                  TASK_ID: taskId,
+                  AMOUNT: Number(other.amountKes || 0).toLocaleString(),
+                  CURRENCY: 'KES',
+                  LINK: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+                },
+                sourceRecord: `bids/${otherId}`,
+                idempotencyKey: `pub_bid_rej_${otherId}`,
+                triggeredByUid: user.uid,
+                triggeredByEmail: user.email,
+                idToken: user.idToken,
+              }).catch(() => undefined);
+            }
+          }
+        }
+      }
+    } else if (action === 'reject') {
+      const adminLookupToken = getCachedAdminIdToken();
+      if (adminLookupToken && bidDoc.workerUid) {
+        const wDoc = await firestoreGetDoc('users', String(bidDoc.workerUid), adminLookupToken).catch(() => null);
+        if (wDoc && typeof wDoc.email === 'string') {
+          const wName = String(wDoc.fullName || bidDoc.workerName || 'Worker');
+          void triggerAutomaticWorkflowEmail({
+            toEmail: wDoc.email,
+            recipientName: wName,
+            recipientUid: String(bidDoc.workerUid),
+            recipientType: 'worker',
+            department: 'bids_assignments',
+            eventType: 'bid_rejected',
+            subject: `SWAS TASKS – Bid Not Selected: ${String(bidDoc.taskTitle || bidDoc.taskId)}`,
+            title: 'Bid Not Selected',
+            greeting: `Hello ${wName},`,
+            bodyText: `Your bid of KES ${Number(bidDoc.amountKes || 0).toLocaleString()} for "${String(bidDoc.taskTitle || bidDoc.taskId)}" was not selected.`,
+            ctaLabel: 'Browse Open Tasks',
+            ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+            vars: {
+              DISPLAY_NAME: wName,
+              WORKER_NAME: wName,
+              TASK_TITLE: String(bidDoc.taskTitle || bidDoc.taskId),
+              TASK_ID: String(bidDoc.taskId || ''),
+              AMOUNT: Number(bidDoc.amountKes || 0).toLocaleString(),
+              CURRENCY: 'KES',
+              LINK: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+            },
+            sourceRecord: `bids/${bidId}`,
+            idempotencyKey: `pub_bid_rej_${bidId}`,
+            triggeredByUid: user.uid,
+            triggeredByEmail: user.email,
+            idToken: user.idToken,
+          }).catch(() => undefined);
+        }
+      }
     }
 
     const evtId = `evt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -7843,6 +8998,8 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
     }
 
     const now = new Date().toISOString();
+    const reviewDeadlineAt = new Date(Date.now() + 90 * 60 * 1000).toISOString();
+    const isResubmission = asg.status === 'revision_requested';
     const submissionId = `sub_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const submission = await firestoreSetDoc(
       'work_submissions',
@@ -7857,7 +9014,8 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
         clientId: String(asg.clientId),
         summary: parsed.data.summary,
         deliverableUrl: parsed.data.deliverableUrl,
-        revisionCount: asg.status === 'revision_requested' ? 1 : 0,
+        revisionCount: isResubmission ? 1 : 0,
+        reviewDeadlineAt,
         status: 'submitted',
         createdAt: now,
         updatedAt: now,
@@ -7871,6 +9029,7 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
       {
         status: 'submitted',
         supervisionStatus: 'submitted',
+        reviewDeadlineAt,
         ...(parsed.data.deliverableUrl ? { submissionUrl: parsed.data.deliverableUrl } : {}),
         updatedAt: now,
       },
@@ -7878,7 +9037,7 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
     );
 
     const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const targetIsPlatform = !asg.clientId || asg.clientId === 'platform_admin';
+    const targetIsPlatform = !asg.clientId || asg.clientId === 'platform_admin' || asg.clientId === 'platform_swas';
     await firestoreSetDoc(
       'notifications',
       notifId,
@@ -7888,8 +9047,8 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
           ? { department: 'bids_assignments' }
           : { recipientUid: String(asg.clientId) }),
         type: 'assignment_update',
-        title: 'Work Deliverable Submitted',
-        message: `${user.fullName} submitted deliverables for "${String(asg.taskTitle || 'Assignment')}".`,
+        title: isResubmission ? 'Revised Deliverable Submitted' : 'Work Deliverable Submitted',
+        message: `${user.fullName} ${isResubmission ? 're-submitted' : 'submitted'} deliverables for "${String(asg.taskTitle || 'Assignment')}". 90-minute review window ends ${new Date(reviewDeadlineAt).toUTCString()}.`,
         read: false,
         createdAt: now,
       },
@@ -7906,14 +9065,92 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
         actorId: user.uid,
         actorEmail: user.email,
         actorRole: 'worker',
-        action: 'PUBLIC_WORK_SUBMITTED',
+        action: isResubmission ? 'PUBLIC_WORK_RESUBMITTED' : 'PUBLIC_WORK_SUBMITTED',
         affectedRecord: `work_submissions/${submissionId}`,
         result: 'success',
-        metadata: { assignmentId: parsed.data.assignmentId },
+        metadata: { assignmentId: parsed.data.assignmentId, reviewDeadlineAt },
         createdAt: now,
       },
       user.idToken
     ).catch(() => undefined);
+
+    const adminLookupToken = getCachedAdminIdToken();
+    let reviewerEmail = '';
+    let reviewerName = 'Client Reviewer';
+    if (targetIsPlatform) {
+      reviewerEmail = serverConfig.officialPlatformEmail;
+      reviewerName = 'SWAS TASKS Supervision Team';
+    } else if (adminLookupToken && typeof asg.clientId === 'string' && asg.clientId) {
+      const clientDoc =
+        (await firestoreGetDoc('clients', asg.clientId, adminLookupToken).catch(() => null)) ||
+        (await firestoreGetDoc('users', asg.clientId, adminLookupToken).catch(() => null));
+      if (clientDoc && typeof clientDoc.email === 'string') {
+        reviewerEmail = clientDoc.email;
+        reviewerName = String(clientDoc.name || clientDoc.fullName || clientDoc.companyName || 'Client');
+      }
+    }
+
+    if (reviewerEmail) {
+      const reviewUrl = targetIsPlatform
+        ? `${OFFICIAL_PLATFORM_URL}/#/bids_assignments/submissions`
+        : `${OFFICIAL_PLATFORM_URL}/client/tasks`;
+      const reviewDeadlineLabel = new Date(reviewDeadlineAt).toUTCString();
+      const vars = {
+        DISPLAY_NAME: reviewerName,
+        CLIENT_NAME: reviewerName,
+        WORKER_NAME: user.fullName,
+        TASK_TITLE: String(asg.taskTitle || 'Assignment'),
+        TASK_ID: String(asg.taskId || ''),
+        REVIEW_DEADLINE: reviewDeadlineLabel,
+        LINK: reviewUrl,
+      };
+      void triggerAutomaticWorkflowEmail({
+        toEmail: reviewerEmail,
+        recipientName: reviewerName,
+        recipientUid: targetIsPlatform ? undefined : String(asg.clientId),
+        recipientType: targetIsPlatform ? 'admin' : 'client',
+        department: 'bids_assignments',
+        eventType: isResubmission ? 'work_resubmitted' : 'work_submitted',
+        subject: `SWAS TASKS – ${isResubmission ? 'Revised Deliverable' : 'Deliverable'} Submitted: ${String(asg.taskTitle || 'Assignment')}`,
+        title: isResubmission ? 'Work Resubmitted for Review' : 'Deliverable Submitted for Review',
+        greeting: `Hello ${reviewerName},`,
+        bodyText: `${user.fullName} has ${isResubmission ? 'submitted updated deliverables' : 'submitted completed deliverables'} for "${String(asg.taskTitle || 'Assignment')}". Summary: ${parsed.data.summary.slice(0, 260)}`,
+        ctaLabel: 'Review Submission',
+        ctaUrl: reviewUrl,
+        vars,
+        sourceRecord: `work_submissions/${submissionId}`,
+        idempotencyKey: `sub_notify_${submissionId}`,
+        triggeredByUid: user.uid,
+        triggeredByEmail: user.email,
+        idToken: user.idToken,
+      }).catch(() => undefined);
+
+      void triggerAutomaticWorkflowEmail({
+        toEmail: reviewerEmail,
+        recipientName: reviewerName,
+        recipientUid: targetIsPlatform ? undefined : String(asg.clientId),
+        recipientType: targetIsPlatform ? 'admin' : 'client',
+        department: 'bids_assignments',
+        eventType: 'review_period_90m',
+        subject: `SWAS TASKS – 90-Minute Review Window Started: ${String(asg.taskTitle || 'Assignment')}`,
+        title: '90-Minute Review Period Active',
+        greeting: `Hello ${reviewerName},`,
+        bodyText: `Your 90-minute quality review window for "${String(asg.taskTitle || 'Assignment')}" is now active and concludes at ${reviewDeadlineLabel}. Approve the submission or request corrections before the deadline.`,
+        ctaLabel: 'Open Review Queue',
+        ctaUrl: reviewUrl,
+        detailRows: [
+          { label: 'Task', value: String(asg.taskTitle || 'Assignment') },
+          { label: 'Worker', value: user.fullName },
+          { label: 'Review Deadline (90m)', value: reviewDeadlineLabel },
+        ],
+        vars,
+        sourceRecord: `work_submissions/${submissionId}`,
+        idempotencyKey: `sub_90m_${submissionId}`,
+        triggeredByUid: user.uid,
+        triggeredByEmail: user.email,
+        idToken: user.idToken,
+      }).catch(() => undefined);
+    }
 
     res.status(201).json({ submission });
   } catch (err) {
@@ -8054,6 +9291,42 @@ v1Router.post('/marketplace/submissions/:submissionId/review', async (req, res: 
       user.idToken
     ).catch(() => undefined);
 
+    const adminLookupToken = getCachedAdminIdToken();
+    if (adminLookupToken && typeof subDoc.workerUid === 'string' && subDoc.workerUid) {
+      const workerDoc = await firestoreGetDoc('users', subDoc.workerUid, adminLookupToken).catch(() => null);
+      if (workerDoc && typeof workerDoc.email === 'string') {
+        const wName = String(workerDoc.fullName || subDoc.workerName || 'Worker');
+        const approved = parsed.data.status === 'approved';
+        void triggerAutomaticWorkflowEmail({
+          toEmail: workerDoc.email,
+          recipientName: wName,
+          recipientUid: subDoc.workerUid,
+          recipientType: 'worker',
+          department: 'bids_assignments',
+          eventType: approved ? 'work_approved' : 'correction_requested',
+          subject: `SWAS TASKS – Deliverable ${approved ? 'Approved' : 'Update'}: ${String(subDoc.taskTitle || 'Assignment')}`,
+          title: approved ? 'Work Submission Approved' : 'Corrections Requested on Deliverable',
+          greeting: `Hello ${wName},`,
+          bodyText: `${user.fullName} marked your submission for "${String(subDoc.taskTitle || 'Assignment')}" as ${parsed.data.status.replace('_', ' ')}.${parsed.data.reviewerNote ? ` Reviewer notes: ${parsed.data.reviewerNote}` : ''}`,
+          ctaLabel: 'Open Worker Assignments',
+          ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+          vars: {
+            DISPLAY_NAME: wName,
+            WORKER_NAME: wName,
+            CLIENT_NAME: user.fullName,
+            TASK_TITLE: String(subDoc.taskTitle || 'Assignment'),
+            TASK_ID: String(subDoc.taskId || ''),
+            LINK: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
+          },
+          sourceRecord: `work_submissions/${submissionId}`,
+          idempotencyKey: `pub_sub_rev_${submissionId}_${parsed.data.status}`,
+          triggeredByUid: user.uid,
+          triggeredByEmail: user.email,
+          idToken: user.idToken,
+        }).catch(() => undefined);
+      }
+    }
+
     res.json({ submission: updatedSubmission });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to review submission.' });
@@ -8158,6 +9431,43 @@ v1Router.post('/marketplace/withdrawals', async (req, res: Response) => {
       },
       user.idToken
     ).catch(() => undefined);
+
+    if (user.email) {
+      void triggerAutomaticWorkflowEmail({
+        toEmail: user.email,
+        recipientName: user.fullName,
+        recipientUid: user.uid,
+        recipientType: 'worker',
+        department: 'finance_control',
+        eventType: 'withdrawal_requested',
+        subject: `SWAS TASKS – Withdrawal Request Received (KES ${Math.round(parsed.data.amountKes).toLocaleString()})`,
+        title: 'Withdrawal Request Submitted',
+        greeting: `Hello ${user.fullName},`,
+        bodyText: `Your withdrawal request of KES ${Math.round(parsed.data.amountKes).toLocaleString()} via ${parsed.data.destinationType.toUpperCase()} (${parsed.data.destinationMasked}) has been queued for Finance Control review.`,
+        ctaLabel: 'Open Worker Wallet',
+        ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/wallet`,
+        detailRows: [
+          { label: 'Amount', value: `KES ${Math.round(parsed.data.amountKes).toLocaleString()}` },
+          { label: 'Destination', value: `${parsed.data.destinationType.toUpperCase()} · ${parsed.data.destinationMasked}` },
+          { label: 'Reference', value: withdrawalId },
+          { label: 'Status', value: 'Pending Review' },
+        ],
+        vars: {
+          DISPLAY_NAME: user.fullName,
+          WORKER_NAME: user.fullName,
+          AMOUNT: Math.round(parsed.data.amountKes).toLocaleString(),
+          CURRENCY: 'KES',
+          WITHDRAWAL_STATUS: 'Pending Review',
+          TRANSACTION_REFERENCE: withdrawalId,
+          LINK: `${OFFICIAL_PLATFORM_URL}/worker/wallet`,
+        },
+        sourceRecord: `withdrawals/${withdrawalId}`,
+        idempotencyKey: `pub_wd_req_${withdrawalId}`,
+        triggeredByUid: user.uid,
+        triggeredByEmail: user.email,
+        idToken: user.idToken,
+      }).catch(() => undefined);
+    }
 
     res.status(201).json({ withdrawal });
   } catch (err) {

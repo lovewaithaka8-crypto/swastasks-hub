@@ -280,7 +280,7 @@ service cloud.firestore {
         && (!('shortCode' in data) || (data.shortCode is string && data.shortCode.size() >= 6 && data.shortCode.size() <= 32))
         && (!('codeHash' in data) || (data.codeHash is string && data.codeHash.size() >= 32 && data.codeHash.size() <= 128))
         && data.tokenHash is string && data.tokenHash.size() >= 32 && data.tokenHash.size() <= 128
-        && (!('invitationType' in data) || data.invitationType in ['staff_account', 'department_member', 'department_admin', 'client_account'])
+        && (!('invitationType' in data) || data.invitationType in ['staff_account', 'department_member', 'department_admin', 'client_account', 'worker_account'])
         && (!('emailDeliveryStatus' in data) || data.emailDeliveryStatus in ['sent', 'not_configured', 'failed', 'not_sent'])
         && (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 140))
         && (!('email' in data) || (data.email is string && data.email.size() <= 254))
@@ -319,7 +319,7 @@ service cloud.firestore {
         ])
         && isValidId(data.codeHash)
         && isValidId(data.invitationId)
-        && (!('invitationType' in data) || data.invitationType in ['staff_account', 'department_member', 'department_admin', 'client_account'])
+        && (!('invitationType' in data) || data.invitationType in ['staff_account', 'department_member', 'department_admin', 'client_account', 'worker_account'])
         && data.department in ['user_management', 'client_management', 'task_monitoring', 'bids_assignments', 'finance_control', 'api_management', 'activity_logs', 'platform_settings']
         && (!('departmentLabel' in data) || (data.departmentLabel is string && data.departmentLabel.size() <= 120))
         && data.departmentRole is string && data.departmentRole.size() >= 2 && data.departmentRole.size() <= 80
@@ -526,7 +526,7 @@ service cloud.firestore {
           'paymentConditions', 'approvalRequired', 'fundingStatus', 'fundedAmountKes',
           'supervisionStatus', 'correctionNotes', 'allocatedByUid', 'allocatedByEmail',
           'allocatedAt', 'reassignmentCount', 'lastReassignedByUid', 'lastReassignmentReason',
-          'reviewedByUid', 'reviewedAt', 'approvedByUid', 'approvedAt',
+          'reviewedByUid', 'reviewedAt', 'approvedByUid', 'approvedAt', 'reviewDeadlineAt',
           'createdAt', 'updatedAt'
         ])
         && isValidId(data.assignmentId)
@@ -573,6 +573,7 @@ service cloud.firestore {
         && (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 64))
         && (!('approvedByUid' in data) || (data.approvedByUid is string && data.approvedByUid.size() <= 128))
         && (!('approvedAt' in data) || (data.approvedAt is string && data.approvedAt.size() <= 64))
+        && (!('reviewDeadlineAt' in data) || (data.reviewDeadlineAt is string && data.reviewDeadlineAt.size() <= 64))
         && (!('approvalRequired' in data) || data.approvalRequired is bool)
         && data.createdAt is string && data.createdAt.size() <= 64
         && data.updatedAt is string && data.updatedAt.size() <= 64;
@@ -580,7 +581,7 @@ service cloud.firestore {
 
     function isValidWorkSubmission(data) {
       return data.keys().hasAll(['submissionId', 'assignmentId', 'taskId', 'workerUid', 'clientId', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['submissionId', 'assignmentId', 'taskId', 'taskTitle', 'workerUid', 'workerName', 'clientId', 'summary', 'deliverableUrl', 'revisionCount', 'status', 'reviewerNote', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['submissionId', 'assignmentId', 'taskId', 'taskTitle', 'workerUid', 'workerName', 'clientId', 'summary', 'deliverableUrl', 'revisionCount', 'status', 'reviewerNote', 'reviewDeadlineAt', 'createdAt', 'updatedAt'])
         && isValidId(data.submissionId)
         && isValidId(data.assignmentId)
         && isValidId(data.taskId)
@@ -593,6 +594,7 @@ service cloud.firestore {
         && (!('deliverableUrl' in data) || (data.deliverableUrl is string && data.deliverableUrl.size() <= 500))
         && (!('revisionCount' in data) || (data.revisionCount is number && data.revisionCount >= 0))
         && (!('reviewerNote' in data) || (data.reviewerNote is string && data.reviewerNote.size() <= 1000))
+        && (!('reviewDeadlineAt' in data) || (data.reviewDeadlineAt is string && data.reviewDeadlineAt.size() <= 64))
         && data.createdAt is string && data.createdAt.size() <= 64
         && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
@@ -809,7 +811,7 @@ service cloud.firestore {
 
     function isValidEmailLog(data) {
       return data.keys().hasAll(['emailLogId', 'scope', 'eventType', 'recipientEmail', 'subject', 'fromAddress', 'replyToAddress', 'provider', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['emailLogId', 'scope', 'department', 'kind', 'eventType', 'campaignId', 'recipientEmail', 'recipientName', 'recipientUid', 'recipientType', 'ccEmails', 'bccEmails', 'subject', 'bodyPreview', 'htmlBody', 'ctaLabel', 'ctaUrl', 'attachments', 'fromAddress', 'replyToAddress', 'provider', 'providerMessageId', 'status', 'deliveryStatusDetail', 'errorDetail', 'bounceReason', 'retryCount', 'batchId', 'scheduledFor', 'sentAt', 'deliveredAt', 'openedAt', 'clickedAt', 'idempotencyKey', 'sourceRecord', 'triggeredByUid', 'triggeredByEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['emailLogId', 'scope', 'department', 'kind', 'eventType', 'campaignId', 'recipientEmail', 'recipientName', 'recipientUid', 'recipientType', 'ccEmails', 'bccEmails', 'subject', 'bodyPreview', 'textBody', 'htmlBody', 'ctaLabel', 'ctaUrl', 'attachments', 'fromAddress', 'replyToAddress', 'provider', 'providerMessageId', 'status', 'deliveryStatusDetail', 'errorDetail', 'bounceReason', 'retryCount', 'batchId', 'scheduledFor', 'sentAt', 'deliveredAt', 'openedAt', 'clickedAt', 'idempotencyKey', 'sourceRecord', 'triggeredByUid', 'triggeredByEmail', 'createdAt', 'updatedAt'])
         && isValidId(data.emailLogId)
         && data.scope in ['public_website', 'control_centre']
         && (!('department' in data) || (data.department is string && data.department.size() <= 64))
@@ -824,6 +826,7 @@ service cloud.firestore {
         && (!('bccEmails' in data) || (data.bccEmails is list && data.bccEmails.size() <= 50 && (data.bccEmails.size() == 0 || data.bccEmails[0] is string)))
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 240
         && (!('bodyPreview' in data) || (data.bodyPreview is string && data.bodyPreview.size() <= 4000))
+        && (!('textBody' in data) || (data.textBody is string && data.textBody.size() <= 16000))
         && (!('htmlBody' in data) || (data.htmlBody is string && data.htmlBody.size() <= 32000))
         && (!('ctaLabel' in data) || (data.ctaLabel is string && data.ctaLabel.size() <= 80))
         && (!('ctaUrl' in data) || (data.ctaUrl is string && data.ctaUrl.size() <= 500))
@@ -853,14 +856,18 @@ service cloud.firestore {
 
     function isValidEmailTemplate(data) {
       return data.keys().hasAll(['templateId', 'name', 'category', 'department', 'subject', 'bodyHtml', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['templateId', 'name', 'category', 'department', 'subject', 'bodyHtml', 'bodyText', 'variables', 'usageCount', 'active', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['templateId', 'name', 'category', 'department', 'heading', 'subject', 'bodyHtml', 'bodyText', 'ctaLabel', 'ctaUrl', 'footerText', 'variables', 'usageCount', 'active', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'])
         && isValidId(data.templateId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
         && data.category in ['General Announcements', 'Account Updates', 'Welcome Emails', 'Payment Notifications', 'Important Notices', 'Task Notifications', 'Warnings', 'Support Responses', 'Policy Updates', 'Custom Templates']
         && data.department is string && data.department.size() >= 1 && data.department.size() <= 64
+        && (!('heading' in data) || (data.heading is string && data.heading.size() <= 200))
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 240
         && data.bodyHtml is string && data.bodyHtml.size() <= 32000
         && (!('bodyText' in data) || (data.bodyText is string && data.bodyText.size() <= 16000))
+        && (!('ctaLabel' in data) || (data.ctaLabel is string && data.ctaLabel.size() <= 80))
+        && (!('ctaUrl' in data) || (data.ctaUrl is string && data.ctaUrl.size() <= 500))
+        && (!('footerText' in data) || (data.footerText is string && data.footerText.size() <= 500))
         && (!('variables' in data) || (data.variables is list && data.variables.size() <= 30 && (data.variables.size() == 0 || data.variables[0] is string)))
         && (!('usageCount' in data) || (data.usageCount is number && data.usageCount >= 0))
         && data.active is bool
@@ -950,7 +957,7 @@ service cloud.firestore {
         && isValidId(data.notificationId)
         && (!('recipientUid' in data) || isValidId(data.recipientUid))
         && (!('department' in data) || data.department in ['user_management', 'client_management', 'task_monitoring', 'bids_assignments', 'finance_control', 'api_management', 'activity_logs', 'platform_settings'])
-        && data.type in ['user_registration', 'client_registration', 'new_task', 'reported_account', 'dispute', 'withdrawal', 'failed_payment', 'api_failure', 'security_alert', 'system_error', 'staff_invitation', 'staff_verification', 'bid_update', 'assignment_update', 'message', 'job_funding', 'payment_release']
+        && data.type in ['user_registration', 'client_registration', 'new_task', 'reported_account', 'dispute', 'withdrawal', 'failed_payment', 'api_failure', 'security_alert', 'system_error', 'staff_invitation', 'staff_verification', 'bid_update', 'assignment_update', 'message', 'job_funding', 'payment_release', 'gateway_alert', 'reconciliation_alert']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
         && data.read is bool
@@ -959,15 +966,173 @@ service cloud.firestore {
 
     function isValidWallet(data) {
       return data.keys().hasAll(['walletId', 'ownerUid', 'currency', 'availableBalanceKes', 'pendingEscrowKes', 'totalEarnedKes', 'updatedAt'])
-        && data.keys().hasOnly(['walletId', 'ownerUid', 'ownerName', 'currency', 'availableBalanceKes', 'pendingEscrowKes', 'totalEarnedKes', 'updatedAt'])
+        && data.keys().hasOnly(['walletId', 'ownerUid', 'ownerName', 'currency', 'availableBalanceKes', 'reservedBalanceKes', 'pendingEscrowKes', 'totalEarnedKes', 'totalWithdrawnKes', 'preferredCountry', 'updatedAt'])
         && isValidId(data.walletId)
         && isValidId(data.ownerUid)
         && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 140))
         && data.currency == 'KES'
         && data.availableBalanceKes is number && data.availableBalanceKes >= 0
+        && (!('reservedBalanceKes' in data) || (data.reservedBalanceKes is number && data.reservedBalanceKes >= 0))
         && data.pendingEscrowKes is number && data.pendingEscrowKes >= 0
         && data.totalEarnedKes is number && data.totalEarnedKes >= 0
+        && (!('totalWithdrawnKes' in data) || (data.totalWithdrawnKes is number && data.totalWithdrawnKes >= 0))
+        && (!('preferredCountry' in data) || (data.preferredCountry is string && data.preferredCountry.size() <= 8))
         && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidPaymentGateway(data) {
+      return data.keys().hasAll(['gatewayId', 'name', 'providerType', 'environment', 'enabled', 'updatedAt'])
+        && data.keys().hasOnly(['gatewayId', 'name', 'providerType', 'environment', 'enabled', 'feePercent', 'fixedFeeKes', 'minAmountKes', 'maxAmountKes', 'supportedCountries', 'supportedCurrencies', 'lastTestedAt', 'lastTestSuccess', 'lastTestMessage', 'updatedAt', 'updatedByUid'])
+        && isValidId(data.gatewayId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.providerType is string && data.providerType.size() <= 40
+        && data.environment in ['sandbox', 'production']
+        && data.enabled is bool
+        && (!('feePercent' in data) || (data.feePercent is number && data.feePercent >= 0 && data.feePercent <= 25))
+        && (!('fixedFeeKes' in data) || (data.fixedFeeKes is number && data.fixedFeeKes >= 0))
+        && (!('minAmountKes' in data) || (data.minAmountKes is number && data.minAmountKes >= 0))
+        && (!('maxAmountKes' in data) || (data.maxAmountKes is number && data.maxAmountKes >= 0))
+        && (!('supportedCountries' in data) || data.supportedCountries is list)
+        && (!('supportedCurrencies' in data) || data.supportedCurrencies is list)
+        && (!('lastTestedAt' in data) || (data.lastTestedAt is string && data.lastTestedAt.size() <= 64))
+        && (!('lastTestSuccess' in data) || data.lastTestSuccess is bool)
+        && (!('lastTestMessage' in data) || (data.lastTestMessage is string && data.lastTestMessage.size() <= 500))
+        && (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128))
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidPayoutInstitution(data) {
+      return data.keys().hasAll(['institutionId', 'active', 'updatedAt'])
+        && data.keys().hasOnly([
+          'institutionId', 'name', 'shortName', 'countryCode', 'supportedCountries',
+          'category', 'gatewayId', 'defaultCurrency', 'active', 'feePercent', 'fixedFeeKes',
+          'minAmountKes', 'maxAmountKes', 'requiresBankName', 'requiresBankCode',
+          'requiresBranchCode', 'requiresPhone', 'requiresAccountNumber',
+          'supportedPaymentMethods', 'accountHint', 'identifierPattern', 'identifierExample',
+          'processingEta', 'description', 'logoUrl', 'isCustom', 'updatedAt', 'updatedByUid'
+        ])
+        && isValidId(data.institutionId)
+        && data.active is bool
+        && (!('name' in data) || (data.name is string && data.name.size() >= 1 && data.name.size() <= 120))
+        && (!('shortName' in data) || (data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 60))
+        && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 8))
+        && (!('supportedCountries' in data) || (data.supportedCountries is list && data.supportedCountries.size() >= 1 && data.supportedCountries.size() <= 20 && data.supportedCountries[0] is string))
+        && (!('category' in data) || data.category in ['mobile_money', 'bank', 'aggregator', 'crypto'])
+        && (!('gatewayId' in data) || (data.gatewayId is string && data.gatewayId.size() >= 2 && data.gatewayId.size() <= 64))
+        && (!('defaultCurrency' in data) || (data.defaultCurrency is string && data.defaultCurrency.size() >= 2 && data.defaultCurrency.size() <= 8))
+        && (!('feePercent' in data) || (data.feePercent is number && data.feePercent >= 0 && data.feePercent <= 25))
+        && (!('fixedFeeKes' in data) || (data.fixedFeeKes is number && data.fixedFeeKes >= 0))
+        && (!('minAmountKes' in data) || (data.minAmountKes is number && data.minAmountKes >= 0))
+        && (!('maxAmountKes' in data) || (data.maxAmountKes is number && data.maxAmountKes >= 0))
+        && (!('requiresBankName' in data) || data.requiresBankName is bool)
+        && (!('requiresBankCode' in data) || data.requiresBankCode is bool)
+        && (!('requiresBranchCode' in data) || data.requiresBranchCode is bool)
+        && (!('requiresPhone' in data) || data.requiresPhone is bool)
+        && (!('requiresAccountNumber' in data) || data.requiresAccountNumber is bool)
+        && (!('supportedPaymentMethods' in data) || (data.supportedPaymentMethods is list && data.supportedPaymentMethods.size() <= 12 && (data.supportedPaymentMethods.size() == 0 || data.supportedPaymentMethods[0] is string)))
+        && (!('accountHint' in data) || (data.accountHint is string && data.accountHint.size() <= 300))
+        && (!('identifierPattern' in data) || (data.identifierPattern is string && data.identifierPattern.size() <= 200))
+        && (!('identifierExample' in data) || (data.identifierExample is string && data.identifierExample.size() <= 80))
+        && (!('processingEta' in data) || (data.processingEta is string && data.processingEta.size() <= 160))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 500))
+        && (!('logoUrl' in data) || (data.logoUrl is string && data.logoUrl.size() <= 500))
+        && (!('isCustom' in data) || data.isCustom is bool)
+        && (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128))
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidInstitutionLogo(data) {
+      return data.keys().hasAll(['institutionId', 'mimeType', 'dataBase64', 'updatedAt'])
+        && data.keys().hasOnly(['institutionId', 'mimeType', 'fileName', 'dataBase64', 'sizeBytes', 'updatedByUid', 'updatedAt'])
+        && isValidId(data.institutionId)
+        && data.mimeType in ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']
+        && data.dataBase64 is string && data.dataBase64.size() >= 20 && data.dataBase64.size() <= 360000
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 120))
+        && (!('sizeBytes' in data) || (data.sizeBytes is number && data.sizeBytes >= 1 && data.sizeBytes <= 262144))
+        && (!('updatedByUid' in data) || (data.updatedByUid is string && data.updatedByUid.size() <= 128))
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidClientPayoutMethod(data) {
+      return data.keys().hasAll(['methodId', 'clientUid', 'countryCode', 'institutionId', 'institutionName', 'gatewayId', 'currency', 'category', 'accountHolderName', 'maskedIdentifier', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['methodId', 'clientUid', 'clientEmail', 'countryCode', 'institutionId', 'institutionName', 'gatewayId', 'currency', 'category', 'accountHolderName', 'maskedIdentifier', 'lastFour', 'destinationFingerprint', 'encryptedDestination', 'bankName', 'bankCode', 'branchCode', 'isDefault', 'verificationStatus', 'verifiedAccountName', 'verificationNote', 'reverificationRequired', 'lastVerifiedAt', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.methodId)
+        && isValidId(data.clientUid)
+        && data.countryCode is string && data.countryCode.size() >= 2 && data.countryCode.size() <= 8
+        && data.institutionId is string && data.institutionId.size() <= 64
+        && data.institutionName is string && data.institutionName.size() <= 120
+        && data.gatewayId is string && data.gatewayId.size() <= 64
+        && data.currency is string && data.currency.size() <= 8
+        && data.category in ['mobile_money', 'bank', 'bank_transfer', 'aggregator', 'crypto']
+        && data.accountHolderName is string && data.accountHolderName.size() >= 1 && data.accountHolderName.size() <= 140
+        && data.maskedIdentifier is string && data.maskedIdentifier.size() >= 1 && data.maskedIdentifier.size() <= 80
+        && data.status in ['active', 'archived']
+        && (!('encryptedDestination' in data) || data.encryptedDestination is map)
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidClientWithdrawal(data) {
+      return data.keys().hasAll(['withdrawalId', 'clientUid', 'institutionId', 'gatewayId', 'payoutMethodId', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['withdrawalId', 'clientUid', 'clientName', 'clientEmail', 'countryCode', 'institutionId', 'institutionName', 'gatewayId', 'payoutMethodId', 'destinationMasked', 'accountHolderName', 'currency', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'balanceBeforeKes', 'reservedBeforeKes', 'status', 'escalated', 'escalationReason', 'escalatedByUid', 'escalatedByEmail', 'escalatedAt', 'reviewedByUid', 'reviewedByEmail', 'reviewedAt', 'reviewNote', 'rejectionReason', 'approvedByUid', 'approvedByEmail', 'approvedAt', 'processedByUid', 'processedByEmail', 'processedAt', 'paidAt', 'failedAt', 'cancelledAt', 'failureReason', 'transactionId', 'providerReference', 'receiptNumber', 'idempotencyKey', 'riskFlags', 'internalNotes', 'timeline', 'reconciled', 'reconciledAt', 'reconciledByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.withdrawalId)
+        && isValidId(data.clientUid)
+        && isValidId(data.payoutMethodId)
+        && data.grossAmountKes is number && data.grossAmountKes > 0
+        && data.feeAmountKes is number && data.feeAmountKes >= 0
+        && data.netAmountKes is number && data.netAmountKes > 0
+        && data.status in ['pending', 'under_review', 'approved', 'rejected', 'processing', 'paid', 'failed', 'cancelled']
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidPaymentTransaction(data) {
+      return data.keys().hasAll(['transactionId', 'withdrawalId', 'clientUid', 'gatewayId', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['transactionId', 'withdrawalId', 'clientUid', 'clientName', 'gatewayId', 'institutionId', 'institutionName', 'destinationMasked', 'currency', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'environment', 'status', 'providerReference', 'providerResponseCode', 'providerMessage', 'webhookReceivedAt', 'initiatedByUid', 'initiatedByEmail', 'createdAt', 'updatedAt'])
+        && isValidId(data.transactionId)
+        && isValidId(data.withdrawalId)
+        && isValidId(data.clientUid)
+        && data.grossAmountKes is number && data.grossAmountKes > 0
+        && data.feeAmountKes is number && data.feeAmountKes >= 0
+        && data.netAmountKes is number && data.netAmountKes > 0
+        && data.status in ['processing', 'paid', 'failed']
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidFinancialLedger(data) {
+      return data.keys().hasAll(['entryId', 'ownerUid', 'ownerRole', 'entryType', 'direction', 'currency', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'description', 'createdAt'])
+        && data.keys().hasOnly(['entryId', 'ownerUid', 'ownerRole', 'withdrawalId', 'transactionId', 'entryType', 'direction', 'currency', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'balanceBeforeKes', 'balanceAfterKes', 'reservedBeforeKes', 'reservedAfterKes', 'institutionId', 'gatewayId', 'providerReference', 'description', 'createdAt'])
+        && isValidId(data.entryId)
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.ownerRole in ['client', 'worker', 'platform']
+        && data.entryType in ['withdrawal_reservation', 'withdrawal_release', 'withdrawal_payout_settled', 'platform_fee', 'manual_reconciliation_adjustment']
+        && data.direction in ['debit', 'credit', 'reserve', 'release', 'fee']
+        && data.currency is string && data.currency.size() <= 8
+        && data.grossAmountKes is number && data.grossAmountKes >= 0
+        && data.feeAmountKes is number && data.feeAmountKes >= 0
+        && data.netAmountKes is number && data.netAmountKes >= 0
+        && data.description is string && data.description.size() <= 500
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidFinancialAudit(data) {
+      return data.keys().hasAll(['auditId', 'actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'createdAt'])
+        && data.keys().hasOnly(['auditId', 'actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'previousStatus', 'newStatus', 'reason', 'metadata', 'createdAt'])
+        && isValidId(data.auditId)
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 160
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidGatewayLog(data) {
+      return data.keys().hasAll(['logId', 'gatewayId', 'environment', 'operation', 'httpMethod', 'endpoint', 'success', 'createdAt'])
+        && data.keys().hasOnly(['logId', 'gatewayId', 'institutionId', 'withdrawalId', 'transactionId', 'environment', 'operation', 'httpMethod', 'endpoint', 'httpStatus', 'success', 'providerReference', 'errorCode', 'errorMessage', 'requestSummary', 'responseSummary', 'createdAt'])
+        && isValidId(data.logId)
+        && data.gatewayId is string && data.gatewayId.size() <= 64
+        && data.environment in ['sandbox', 'production']
+        && data.success is bool
+        && data.createdAt is string && data.createdAt.size() <= 64;
     }
 
     function isValidMarketplaceMessage(data) {
@@ -1064,10 +1229,10 @@ service cloud.firestore {
           && incoming().status == 'pending_verification'
           && incoming().verificationStatus == 'pending_verification'
           && incoming().accessStatus == 'inactive'
-          && (!('invitationType' in incoming()) || incoming().invitationType != 'client_account')
+          && (!('invitationType' in incoming()) || !(incoming().invitationType in ['client_account', 'worker_account']))
           && ('invitationId' in incoming())
           && exists(/databases/$(database)/documents/staff_invitations/$(incoming().invitationId))
-          && get(/databases/$(database)/documents/staff_invitations/$(incoming().invitationId)).data.invitationType != 'client_account'
+          && !(get(/databases/$(database)/documents/staff_invitations/$(incoming().invitationId)).data.invitationType in ['client_account', 'worker_account'])
           && (
             get(/databases/$(database)/documents/staff_invitations/$(incoming().invitationId)).data.email == ''
             || get(/databases/$(database)/documents/staff_invitations/$(incoming().invitationId)).data.email == request.auth.token.email
@@ -1642,10 +1807,39 @@ service cloud.firestore {
         )
       );
       allow update: if isValidId(walletId) && isValidWallet(incoming())
-        && canPayForJob()
         && incoming().walletId == existing().walletId
         && incoming().ownerUid == existing().ownerUid
-        && incoming().currency == 'KES';
+        && incoming().currency == 'KES'
+        && (
+          canPayForJob()
+          || (
+            isActivePublicUser()
+            && walletId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availableBalanceKes', 'reservedBalanceKes', 'updatedAt'])
+            && incoming().availableBalanceKes >= 0
+            && incoming().reservedBalanceKes >= 0
+            && (incoming().availableBalanceKes + incoming().reservedBalanceKes) == (existing().availableBalanceKes + (('reservedBalanceKes' in existing()) ? existing().reservedBalanceKes : 0))
+          )
+          || (
+            hasAdminDoc()
+            && hasDeptData(adminData(), 'finance_control')
+            && (hasActionData(adminData(), 'finance.reject') || hasActionData(adminData(), 'finance.process_payout') || hasActionData(adminData(), 'finance.reconcile') || hasActionData(adminData(), 'reject') || hasActionData(adminData(), 'manage'))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availableBalanceKes', 'reservedBalanceKes', 'totalWithdrawnKes', 'updatedAt'])
+            && incoming().availableBalanceKes >= 0
+            && (!('reservedBalanceKes' in incoming()) || incoming().reservedBalanceKes >= 0)
+            && (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['availableBalanceKes', 'reservedBalanceKes', 'updatedAt'])
+                && (incoming().availableBalanceKes + incoming().reservedBalanceKes) == (existing().availableBalanceKes + (('reservedBalanceKes' in existing()) ? existing().reservedBalanceKes : 0))
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasOnly(['reservedBalanceKes', 'totalWithdrawnKes', 'updatedAt'])
+                && incoming().reservedBalanceKes <= (('reservedBalanceKes' in existing()) ? existing().reservedBalanceKes : 0)
+                && incoming().totalWithdrawnKes >= (('totalWithdrawnKes' in existing()) ? existing().totalWithdrawnKes : 0)
+              )
+            )
+          )
+        );
       allow delete: if false;
     }
 
@@ -1739,6 +1933,155 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /payment_gateways/{gatewayId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isValidId(gatewayId) && isValidPaymentGateway(incoming())
+        && incoming().gatewayId == gatewayId
+        && (
+          isBootstrappedSuperAdmin()
+          || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control') && (hasActionData(adminData(), 'finance.manage_gateways') || hasActionData(adminData(), 'manage')))
+        );
+      allow delete: if false;
+    }
+
+    match /payout_institutions/{institutionId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isValidId(institutionId) && isValidPayoutInstitution(incoming())
+        && incoming().institutionId == institutionId
+        && (
+          isBootstrappedSuperAdmin()
+          || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control') && (hasActionData(adminData(), 'finance.manage_gateways') || hasActionData(adminData(), 'manage')))
+        );
+      allow delete: if false;
+    }
+
+    match /institution_logos/{institutionId} {
+      allow get: if isValidId(institutionId);
+      allow list: if false;
+      allow create, update: if isValidId(institutionId) && isValidInstitutionLogo(incoming())
+        && incoming().institutionId == institutionId
+        && (
+          isBootstrappedSuperAdmin()
+          || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control') && (hasActionData(adminData(), 'finance.manage_gateways') || hasActionData(adminData(), 'manage')))
+        );
+      allow delete: if false;
+    }
+
+    match /client_payout_methods/{methodId} {
+      allow get: if isValidId(methodId) && (
+        (isSignedIn() && existing().clientUid == request.auth.uid)
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'))
+      );
+      allow list: if (isSignedIn() && existing().clientUid == request.auth.uid)
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'));
+      allow create: if isValidId(methodId) && isValidClientPayoutMethod(incoming())
+        && isActivePublicUser()
+        && incoming().methodId == methodId
+        && incoming().clientUid == request.auth.uid
+        && incoming().status == 'active';
+      allow update: if isValidId(methodId) && isValidClientPayoutMethod(incoming())
+        && isActivePublicUser()
+        && existing().clientUid == request.auth.uid
+        && incoming().methodId == existing().methodId
+        && incoming().clientUid == existing().clientUid
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if false;
+    }
+
+    match /client_withdrawal_requests/{withdrawalId} {
+      allow get: if isValidId(withdrawalId) && (
+        (isSignedIn() && existing().clientUid == request.auth.uid)
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'))
+      );
+      allow list: if (isSignedIn() && existing().clientUid == request.auth.uid)
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'));
+      allow create: if isValidId(withdrawalId) && isValidClientWithdrawal(incoming())
+        && isActivePublicUser()
+        && incoming().withdrawalId == withdrawalId
+        && incoming().clientUid == request.auth.uid
+        && incoming().status == 'pending';
+      allow update: if isValidId(withdrawalId) && isValidClientWithdrawal(incoming())
+        && incoming().withdrawalId == existing().withdrawalId
+        && incoming().clientUid == existing().clientUid
+        && incoming().grossAmountKes == existing().grossAmountKes
+        && incoming().createdAt == existing().createdAt
+        && (
+          (
+            isActivePublicUser()
+            && existing().clientUid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledAt', 'timeline', 'updatedAt'])
+          )
+          || isBootstrappedSuperAdmin()
+          || (
+            hasAdminDoc()
+            && hasDeptData(adminData(), 'finance_control')
+            && (hasActionData(adminData(), 'finance.review') || hasActionData(adminData(), 'finance.approve') || hasActionData(adminData(), 'finance.reject') || hasActionData(adminData(), 'finance.escalate') || hasActionData(adminData(), 'finance.process_payout') || hasActionData(adminData(), 'finance.reconcile') || hasActionData(adminData(), 'approve') || hasActionData(adminData(), 'reject') || hasActionData(adminData(), 'manage'))
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /payment_transactions/{transactionId} {
+      allow get: if isValidId(transactionId) && (
+        (isSignedIn() && existing().clientUid == request.auth.uid)
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'))
+      );
+      allow list: if (isSignedIn() && existing().clientUid == request.auth.uid)
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'));
+      allow create, update: if isValidId(transactionId) && isValidPaymentTransaction(incoming())
+        && incoming().transactionId == transactionId
+        && (
+          isBootstrappedSuperAdmin()
+          || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control') && (hasActionData(adminData(), 'finance.process_payout') || hasActionData(adminData(), 'finance.reconcile') || hasActionData(adminData(), 'manage')))
+        );
+      allow delete: if false;
+    }
+
+    match /financial_ledger/{entryId} {
+      allow get: if isValidId(entryId) && (
+        (isSignedIn() && existing().ownerUid == request.auth.uid)
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'))
+      );
+      allow list: if (isSignedIn() && existing().ownerUid == request.auth.uid)
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'));
+      allow create: if isValidId(entryId) && isValidFinancialLedger(incoming())
+        && incoming().entryId == entryId
+        && (
+          (isActivePublicUser() && incoming().ownerUid == request.auth.uid && incoming().entryType in ['withdrawal_reservation', 'withdrawal_release'])
+          || isBootstrappedSuperAdmin()
+          || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'))
+        );
+      allow update, delete: if false;
+    }
+
+    match /financial_audit_logs/{auditId} {
+      allow get, list: if isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && (hasDeptData(adminData(), 'finance_control') || hasDeptData(adminData(), 'activity_logs')));
+      allow create: if isValidId(auditId) && isValidFinancialAudit(incoming())
+        && incoming().auditId == auditId
+        && ((isSignedIn() && incoming().actorUid == request.auth.uid) || isAnyAdmin());
+      allow update, delete: if false;
+    }
+
+    match /gateway_logs/{logId} {
+      allow get, list: if isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && (hasDeptData(adminData(), 'finance_control') || hasDeptData(adminData(), 'api_management')));
+      allow create: if isValidId(logId) && isValidGatewayLog(incoming())
+        && incoming().logId == logId
+        && (isActivePublicUser() || isAnyAdmin());
+      allow update, delete: if false;
+    }
+
     // --- Department 6: API Management ---
     match /api_keys/{keyId} {
       allow get: if isValidId(keyId) && hasDept('api_management');
@@ -1820,7 +2163,7 @@ service cloud.firestore {
 
     // --- Department 8: Platform Settings & Email Governance ---
     match /platform_settings/{sectionId} {
-      allow get: if isValidId(sectionId) && (sectionId == 'public' || sectionId == 'email_configuration' || isAnyAdmin());
+      allow get: if isValidId(sectionId) && (sectionId == 'public' || sectionId == 'email_configuration' || (sectionId == 'client_payout_settings' && isSignedIn()) || isAnyAdmin());
       allow list: if isAnyAdmin();
       allow create, update: if isValidId(sectionId) && isValidPlatformSetting(incoming()) && (
         isBootstrappedSuperAdmin()
@@ -1828,6 +2171,7 @@ service cloud.firestore {
           hasAdminDoc() && (
             (hasDeptData(adminData(), 'platform_settings') && (hasActionData(adminData(), 'update') || hasActionData(adminData(), 'edit') || hasActionData(adminData(), 'manage')))
             || (sectionId == 'email_configuration' && isActiveAdminData(adminData()) && (hasActionData(adminData(), 'email.manage_settings') || hasActionData(adminData(), 'email.manage_templates')))
+            || (sectionId == 'client_payout_settings' && isActiveAdminData(adminData()) && (hasActionData(adminData(), 'finance.manage_gateways') || hasActionData(adminData(), 'finance.emergency_control') || hasActionData(adminData(), 'manage')))
           )
         )
       );
@@ -1870,6 +2214,7 @@ service cloud.firestore {
           )
         )
         || (isEmailVerified() && incoming().triggeredByUid == request.auth.uid && incoming().eventType == 'staff_registration' && exists(adminDocPath()))
+        || (isSignedIn() && incoming().triggeredByUid == request.auth.uid && incoming().kind == 'automatic')
       );
       allow update: if isValidId(emailLogId) && isValidEmailLog(incoming()) && (
         isBootstrappedSuperAdmin()

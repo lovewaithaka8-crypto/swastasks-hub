@@ -13,6 +13,7 @@ import {
   Link2,
   List,
   Mail,
+  Monitor,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -20,6 +21,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Underline,
   Users,
@@ -32,9 +34,13 @@ import {
 } from '../../config/navigation';
 import {
   OFFICIAL_PLATFORM_EMAIL,
+  OFFICIAL_PLATFORM_URL,
   OFFICIAL_SENDER_DISPLAY_NAME,
+  OFFICIAL_THIRTY_PLATFORM_TEMPLATES,
+  SUPPORTED_TEMPLATE_PLACEHOLDERS,
 } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
+import { buildCorporateEmailPlainText } from '../../lib/swasEmailBuilder';
 import {
   apiFetch,
   buildEmailPreviewSrcDoc,
@@ -103,18 +109,13 @@ const TEMPLATE_CATEGORIES: EmailTemplateCategory[] = [
 ];
 
 const PERSONALIZATION_VARIABLES = [
+  ...SUPPORTED_TEMPLATE_PLACEHOLDERS.map((p) => ({ token: p.token, label: p.label })),
   { token: '{{client_name}}', label: 'Client Name' },
-  { token: '{{first_name}}', label: 'First Name' },
-  { token: '{{last_name}}', label: 'Last Name' },
   { token: '{{email}}', label: 'Email Address' },
   { token: '{{department}}', label: 'Department' },
   { token: '{{account_id}}', label: 'Account ID' },
   { token: '{{account_status}}', label: 'Account Status' },
-  { token: '{{registration_date}}', label: 'Registration Date' },
-  { token: '{{message}}', label: 'Message' },
-  { token: '{{support_email}}', label: 'Support Email' },
   { token: '{{company_name}}', label: 'Company Name' },
-  { token: '{{current_date}}', label: 'Current Date' },
 ];
 
 function htmlToPlainText(html: string): string {
@@ -193,9 +194,12 @@ export function EmailCentreView({
   const [attachments, setAttachments] = useState<EmailAttachmentMeta[]>([]);
   const [uploadingAtt, setUploadingAtt] = useState(false);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
+  const [selectedOfficialPresetId, setSelectedOfficialPresetId] = useState('');
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduledFor, setScheduledFor] = useState('');
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [composerPreviewTab, setComposerPreviewTab] = useState<'html' | 'text'>('html');
   const [sendConfirmOpen, setSendConfirmOpen] = useState(false);
   const [composerBusy, setComposerBusy] = useState(false);
 
@@ -230,7 +234,12 @@ export function EmailCentreView({
   const [logSearch, setLogSearch] = useState('');
   const [logKindFilter, setLogKindFilter] = useState<'all' | 'automatic' | 'manual' | 'scheduled' | 'bulk'>('all');
   const [logDeptFilter, setLogDeptFilter] = useState('all');
+  const [logEventFilter, setLogEventFilter] = useState('all');
+  const [logStartDate, setLogStartDate] = useState('');
+  const [logEndDate, setLogEndDate] = useState('');
+  const [logErrorsOnly, setLogErrorsOnly] = useState(false);
   const [inspectingLog, setInspectingLog] = useState<EmailLogRecord | null>(null);
+  const [logInspectorMode, setLogInspectorMode] = useState<'html' | 'text'>('html');
   const [retryingLogId, setRetryingLogId] = useState<string | null>(null);
 
   // Confirm action modal
@@ -438,8 +447,18 @@ export function EmailCentreView({
       .slice(0, 40);
   }, [recipients, selectedRecipients, recipientPickerSearch]);
 
+  const uniqueLogEvents = useMemo(() => {
+    const events = new Set<string>();
+    for (const item of scopedLogs) {
+      if (item.eventType) events.add(item.eventType);
+    }
+    return Array.from(events).sort();
+  }, [scopedLogs]);
+
   const sentHistoryLogs = useMemo(() => {
     const q = logSearch.trim().toLowerCase();
+    const startMs = logStartDate ? new Date(`${logStartDate}T00:00:00`).getTime() : null;
+    const endMs = logEndDate ? new Date(`${logEndDate}T23:59:59.999`).getTime() : null;
     return scopedLogs.filter((l) => {
       if (subId === 'scheduled' && l.status !== 'scheduled') return false;
       if (
@@ -448,8 +467,15 @@ export function EmailCentreView({
       ) {
         return false;
       }
+      if (logErrorsOnly && !l.errorDetail && !['failed', 'bounced', 'rejected', 'not_configured'].includes(l.status)) {
+        return false;
+      }
       if (logKindFilter !== 'all' && l.kind !== logKindFilter) return false;
       if (logDeptFilter !== 'all' && l.department !== logDeptFilter) return false;
+      if (logEventFilter !== 'all' && l.eventType !== logEventFilter) return false;
+      const ts = new Date(l.createdAt || l.sentAt || '').getTime();
+      if (startMs && Number.isFinite(ts) && ts < startMs) return false;
+      if (endMs && Number.isFinite(ts) && ts > endMs) return false;
       if (!q) return true;
       return (
         l.recipientEmail.toLowerCase().includes(q) ||
@@ -458,7 +484,17 @@ export function EmailCentreView({
         l.eventType.toLowerCase().includes(q)
       );
     });
-  }, [scopedLogs, subId, logKindFilter, logDeptFilter, logSearch]);
+  }, [
+    scopedLogs,
+    subId,
+    logErrorsOnly,
+    logKindFilter,
+    logDeptFilter,
+    logEventFilter,
+    logStartDate,
+    logEndDate,
+    logSearch,
+  ]);
 
   const {
     page: logPage,
@@ -936,12 +972,25 @@ export function EmailCentreView({
 
   const composerPreviewSrcDoc = buildEmailPreviewSrcDoc({
     subject: subject || '(No Subject)',
-    bodyHtml: editorRef.current?.innerHTML || bodyHtml,
+    bodyHtml: contentMode === 'plain' ? undefined : editorRef.current?.innerHTML || bodyHtml,
+    bodyText: contentMode === 'plain' ? plainBody : undefined,
     ctaLabel,
     ctaUrl,
     signatureHtml,
     footerText,
     includeSignature,
+    vars: combinedComposerRecipients[0]?.vars,
+  });
+
+  const composerPreviewPlainText = buildCorporateEmailPlainText({
+    subject: subject || '(No Subject)',
+    title: subject || '(No Subject)',
+    bodyHtml: contentMode === 'plain' ? undefined : editorRef.current?.innerHTML || bodyHtml,
+    bodyText: contentMode === 'plain' ? plainBody : undefined,
+    ctaLabel,
+    ctaUrl,
+    footerText,
+    vars: combinedComposerRecipients[0]?.vars,
   });
 
   const effectiveEmailConfigured = Boolean(messagingStatus?.emailConfigured || gmailConn.connected);
@@ -1195,15 +1244,40 @@ export function EmailCentreView({
           <div className="lg:col-span-8 bg-white border border-slate-200 rounded-lg p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="typo-card-heading text-[#172B46]">Email Composer</h2>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={selectedOfficialPresetId}
+                  onChange={(e) => {
+                    const preset = OFFICIAL_THIRTY_PLATFORM_TEMPLATES.find(
+                      (p) => p.id === e.target.value
+                    );
+                    setSelectedOfficialPresetId(e.target.value);
+                    if (preset) {
+                      setSelectedTemplateId(preset.id);
+                      setSubject(preset.defaultSubject);
+                      syncEditorFromHtml(`<p>${preset.defaultBody}</p>`);
+                      setCtaLabel(preset.defaultCtaLabel);
+                      setCtaUrl(`${OFFICIAL_PLATFORM_URL}${preset.defaultCtaPath}`);
+                    }
+                  }}
+                  className="px-2.5 py-1.5 typo-meta border border-slate-300 rounded-md bg-white max-w-[230px]"
+                >
+                  <option value="">Load 30+ Official Preset...</option>
+                  {OFFICIAL_THIRTY_PLATFORM_TEMPLATES.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      #{p.templateNumber} {p.label}
+                    </option>
+                  ))}
+                </select>
                 <select
                   value={selectedTemplateId}
                   onChange={(e) => {
                     const tpl = scopedTemplates.find((t) => t.templateId === e.target.value);
                     setSelectedTemplateId(e.target.value);
+                    setSelectedOfficialPresetId('');
                     if (tpl) openTemplateInComposer(tpl);
                   }}
-                  className="px-2.5 py-1.5 typo-meta border border-slate-300 rounded-md bg-white"
+                  className="px-2.5 py-1.5 typo-meta border border-slate-300 rounded-md bg-white max-w-[210px]"
                 >
                   <option value="">Insert Saved Template...</option>
                   {scopedTemplates.map((t) => (
@@ -1877,7 +1951,7 @@ export function EmailCentreView({
                               onClick={() => {
                                 setTplEditingId(tpl.templateId);
                                 setTplName(tpl.name);
-                                setTplCategory(tpl.category);
+                                setTplCategory(tpl.category as EmailTemplateCategory);
                                 setTplDept(tpl.department);
                                 setTplSubject(tpl.subject);
                                 setTplHtmlBody(tpl.htmlBody);
@@ -1894,7 +1968,7 @@ export function EmailCentreView({
                               onClick={() => {
                                 setTplEditingId(undefined);
                                 setTplName(`${tpl.name} (Copy)`);
-                                setTplCategory(tpl.category);
+                                setTplCategory(tpl.category as EmailTemplateCategory);
                                 setTplDept(tpl.department);
                                 setTplSubject(tpl.subject);
                                 setTplHtmlBody(tpl.htmlBody);
@@ -2365,6 +2439,21 @@ export function EmailCentreView({
                 <option value="scheduled">Scheduled</option>
                 <option value="bulk">Bulk Campaign</option>
               </select>
+              <select
+                value={logEventFilter}
+                onChange={(e) => {
+                  setLogEventFilter(e.target.value);
+                  setLogPage(1);
+                }}
+                className="px-2.5 py-1.5 typo-meta border border-slate-300 rounded-md bg-white max-w-[180px]"
+              >
+                <option value="all">All Event Keys</option>
+                {uniqueLogEvents.map((ev) => (
+                  <option key={ev} value={ev}>
+                    {ev}
+                  </option>
+                ))}
+              </select>
               {!scopedDepartment ? (
                 <select
                   value={logDeptFilter}
@@ -2382,11 +2471,42 @@ export function EmailCentreView({
                   ))}
                 </select>
               ) : null}
+              <input
+                type="date"
+                aria-label="Filter logs from date"
+                value={logStartDate}
+                onChange={(e) => {
+                  setLogStartDate(e.target.value);
+                  setLogPage(1);
+                }}
+                className="px-2 py-1.5 typo-meta border border-slate-300 rounded-md bg-white"
+              />
+              <input
+                type="date"
+                aria-label="Filter logs to date"
+                value={logEndDate}
+                onChange={(e) => {
+                  setLogEndDate(e.target.value);
+                  setLogPage(1);
+                }}
+                className="px-2 py-1.5 typo-meta border border-slate-300 rounded-md bg-white"
+              />
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 typo-meta border border-slate-300 rounded-md bg-white whitespace-nowrap cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={logErrorsOnly}
+                  onChange={(e) => {
+                    setLogErrorsOnly(e.target.checked);
+                    setLogPage(1);
+                  }}
+                />
+                <span>Errors Only</span>
+              </label>
               {subId === 'scheduled' && canSchedule ? (
                 <button
                   type="button"
                   onClick={() => void processDueScheduledEmailsNow()}
-                  className="px-3 py-1.5 typo-meta font-medium text-white bg-[#1265C8] rounded-md"
+                  className="px-3 py-1.5 typo-meta font-medium text-white bg-[#1265C8] rounded-md whitespace-nowrap"
                 >
                   Process Due Now
                 </button>
@@ -2394,7 +2514,7 @@ export function EmailCentreView({
               <button
                 type="button"
                 onClick={handleExportLogsCsv}
-                className="inline-flex items-center gap-1 px-3 py-1.5 typo-meta font-medium text-[#172B46] bg-[#F3F6FA] border border-slate-200 rounded-md"
+                className="inline-flex items-center gap-1 px-3 py-1.5 typo-meta font-medium text-[#172B46] bg-[#F3F6FA] border border-slate-200 rounded-md whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
                 CSV
@@ -2522,19 +2642,84 @@ export function EmailCentreView({
       {/* Composer Preview Modal */}
       {previewOpen ? (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 rounded-lg max-w-2xl w-full p-5 space-y-3">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-3xl w-full p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
               <h3 className="typo-card-heading text-[#172B46]">Official SWAS TASKS Email Preview</h3>
-              <button type="button" onClick={() => setPreviewOpen(false)}>
-                <X className="w-4 h-4 text-[#75869D]" />
-              </button>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-md border border-slate-200 bg-[#F3F6FA] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setComposerPreviewTab('html')}
+                    className={`px-2.5 py-1 typo-small rounded font-medium whitespace-nowrap ${
+                      composerPreviewTab === 'html'
+                        ? 'bg-white text-[#1265C8] shadow-xs'
+                        : 'text-[#75869D]'
+                    }`}
+                  >
+                    HTML Document
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setComposerPreviewTab('text')}
+                    className={`px-2.5 py-1 typo-small rounded font-medium whitespace-nowrap ${
+                      composerPreviewTab === 'text'
+                        ? 'bg-white text-[#1265C8] shadow-xs'
+                        : 'text-[#75869D]'
+                    }`}
+                  >
+                    Plain Text
+                  </button>
+                </div>
+                {composerPreviewTab === 'html' ? (
+                  <div className="inline-flex rounded-md border border-slate-200 bg-[#F3F6FA] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewViewport('desktop')}
+                      className={`inline-flex items-center gap-1 px-2 py-1 typo-small rounded font-medium ${
+                        previewViewport === 'desktop'
+                          ? 'bg-white text-[#1265C8] shadow-xs'
+                          : 'text-[#75869D]'
+                      }`}
+                      title="Desktop Width"
+                    >
+                      <Monitor className="w-3.5 h-3.5" />
+                      Desktop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewViewport('mobile')}
+                      className={`inline-flex items-center gap-1 px-2 py-1 typo-small rounded font-medium ${
+                        previewViewport === 'mobile'
+                          ? 'bg-white text-[#1265C8] shadow-xs'
+                          : 'text-[#75869D]'
+                      }`}
+                      title="Mobile 375px Width"
+                    >
+                      <Smartphone className="w-3.5 h-3.5" />
+                      Mobile
+                    </button>
+                  </div>
+                ) : null}
+                <button type="button" onClick={() => setPreviewOpen(false)} aria-label="Close preview">
+                  <X className="w-4 h-4 text-[#75869D]" />
+                </button>
+              </div>
             </div>
-            <iframe
-              title="Composer Email Preview"
-              sandbox=""
-              srcDoc={composerPreviewSrcDoc}
-              className="w-full h-[420px] border border-slate-200 rounded"
-            />
+            {composerPreviewTab === 'text' ? (
+              <pre className="w-full h-[440px] overflow-auto p-4 bg-[#050A12] text-slate-100 text-xs font-mono rounded whitespace-pre-wrap border border-slate-200">
+                {composerPreviewPlainText}
+              </pre>
+            ) : (
+              <div className="bg-[#F3F6FA] p-3 rounded border border-slate-200 flex justify-center overflow-x-auto">
+                <iframe
+                  title="Composer Email Preview"
+                  sandbox=""
+                  srcDoc={composerPreviewSrcDoc}
+                  style={{ width: previewViewport === 'mobile' ? '375px' : '100%' }}
+                  className="h-[440px] border border-slate-200 rounded bg-white"
+                />
+              </div>
+            )}
           </div>
         </div>
       ) : null}
@@ -2601,6 +2786,35 @@ export function EmailCentreView({
                 <X className="w-4 h-4 text-[#75869D]" />
               </button>
             </div>
+            {!tplEditingId ? (
+              <div>
+                <label className="block typo-label text-[#172B46] mb-1">
+                  Prefill from Official 30+ Corporate Preset (Optional)
+                </label>
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    const preset = OFFICIAL_THIRTY_PLATFORM_TEMPLATES.find(
+                      (p) => p.id === e.target.value
+                    );
+                    if (!preset) return;
+                    setTplName(preset.label);
+                    setTplSubject(preset.defaultSubject);
+                    setTplHtmlBody(`<p>${preset.defaultBody}</p>`);
+                    setTplCtaLabel(preset.defaultCtaLabel);
+                    setTplCtaUrl(`${OFFICIAL_PLATFORM_URL}${preset.defaultCtaPath}`);
+                  }}
+                  className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-[#F3F6FA]"
+                >
+                  <option value="">Select an official SWAS TASKS preset to customize...</option>
+                  {OFFICIAL_THIRTY_PLATFORM_TEMPLATES.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      #{p.templateNumber} {p.label} ({p.category})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block typo-label text-[#172B46] mb-1">Template Name</label>
@@ -2724,6 +2938,10 @@ export function EmailCentreView({
                 <StatusText status={inspectingLog.status} />
               </div>
               <div className="flex justify-between">
+                <span className="text-[#75869D]">Event Key</span>
+                <span className="font-mono text-[#172B46]">{inspectingLog.eventType}</span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-[#75869D]">Recipient</span>
                 <span className="font-mono text-[#172B46]">{inspectingLog.recipientEmail}</span>
               </div>
@@ -2741,17 +2959,43 @@ export function EmailCentreView({
                 </div>
               ) : null}
             </div>
-            <iframe
-              title="Logged Email Content"
-              sandbox=""
-              srcDoc={buildEmailPreviewSrcDoc({
-                subject: inspectingLog.subject,
-                bodyHtml: inspectingLog.htmlBody || `<p>${inspectingLog.bodyPreview || ''}</p>`,
-                ctaLabel: inspectingLog.ctaLabel,
-                ctaUrl: inspectingLog.ctaUrl,
-              })}
-              className="w-full h-96 border border-slate-200 rounded"
-            />
+            <div className="inline-flex rounded-md border border-slate-200 bg-[#F3F6FA] p-0.5">
+              <button
+                type="button"
+                onClick={() => setLogInspectorMode('html')}
+                className={`px-3 py-1 typo-small rounded font-medium ${
+                  logInspectorMode === 'html' ? 'bg-white text-[#1265C8] shadow-xs' : 'text-[#75869D]'
+                }`}
+              >
+                HTML Document
+              </button>
+              <button
+                type="button"
+                onClick={() => setLogInspectorMode('text')}
+                className={`px-3 py-1 typo-small rounded font-medium ${
+                  logInspectorMode === 'text' ? 'bg-white text-[#1265C8] shadow-xs' : 'text-[#75869D]'
+                }`}
+              >
+                Plain Text
+              </button>
+            </div>
+            {logInspectorMode === 'text' ? (
+              <pre className="w-full h-96 overflow-auto p-3.5 bg-[#050A12] text-slate-100 text-xs font-mono rounded whitespace-pre-wrap border border-slate-200">
+                {inspectingLog.textBody || inspectingLog.bodyPreview || 'No plain-text copy stored for this record.'}
+              </pre>
+            ) : (
+              <iframe
+                title="Logged Email Content"
+                sandbox=""
+                srcDoc={buildEmailPreviewSrcDoc({
+                  subject: inspectingLog.subject,
+                  bodyHtml: inspectingLog.htmlBody || `<p>${inspectingLog.bodyPreview || ''}</p>`,
+                  ctaLabel: inspectingLog.ctaLabel,
+                  ctaUrl: inspectingLog.ctaUrl,
+                })}
+                className="w-full h-96 border border-slate-200 rounded"
+              />
+            )}
           </div>
         </div>
       ) : null}

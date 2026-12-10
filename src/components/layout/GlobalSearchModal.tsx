@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, Search, X } from 'lucide-react';
 import {
   EIGHT_DEPARTMENTS,
@@ -35,6 +35,17 @@ export function GlobalSearchModal({
 }: GlobalSearchModalProps) {
   const { hasDepartment, canManageStaff } = useAuth();
   const [queryText, setQueryText] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
 
   const results = useMemo(() => {
     const q = queryText.trim().toLowerCase();
@@ -177,7 +188,7 @@ export function GlobalSearchModal({
             type="button"
             onClick={onClose}
             aria-label="Close search"
-            className="text-[#75869D] hover:text-[#172B46] p-1"
+            className="text-[#75869D] hover:text-[#172B46] min-w-[40px] min-h-[40px] flex items-center justify-center rounded-md hover:bg-slate-100"
           >
             <X className="w-4 h-4" />
           </button>

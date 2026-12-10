@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { signInWithPopup } from 'firebase/auth';
 import { useAuth } from '../../context/AuthContext';
-import { POLICIES, findPolicyBySlug, type PolicyDocument } from '../../data/policies';
+import type { PolicyDocument } from '../../data/policies';
 import {
   auth,
   createBasicGoogleAuthProvider,
@@ -164,9 +164,14 @@ export function PublicRegisterView({
       (portalStatus?.allowWorkerRegistration === false ||
         settings.allowWorkerRegistration === false));
 
-  const openPolicySlug = (slug: string) => {
-    const found = findPolicyBySlug(POLICIES, slug);
-    if (found) setPolicyModalDoc(found);
+  const openPolicySlug = async (slug: string) => {
+    try {
+      const { POLICIES, findPolicyBySlug } = await import('../../data/policies');
+      const found = findPolicyBySlug(POLICIES, slug);
+      if (found) setPolicyModalDoc(found);
+    } catch {
+      onNavigate(`/policies/${slug}`);
+    }
   };
 
   const buildPayload = () => {
@@ -274,6 +279,7 @@ export function PublicRegisterView({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busy) return;
     setError(null);
     setSuccessMsg(null);
 
@@ -336,6 +342,7 @@ export function PublicRegisterView({
   };
 
   const handleGoogleRegister = async () => {
+    if (busy) return;
     setError(null);
     setSuccessMsg(null);
 
@@ -376,9 +383,9 @@ export function PublicRegisterView({
         onNavigate={onNavigate}
       />
 
-      <main className="flex-1 py-10 px-5">
+      <main id="main-content" className="flex-1 py-8 sm:py-10 px-4 sm:px-5">
         <div className="max-w-xl mx-auto">
-          <div className="swas-card rounded-[14px] p-7 md:p-8">
+          <div className="swas-card rounded-[14px] p-5 sm:p-7 md:p-8">
             <div className="flex items-center gap-2 text-[12px] font-medium text-[#1265c8] mb-1.5">
               <ShieldCheck className="w-4 h-4 shrink-0" />
               <span>SWAS TASKS Registration</span>
@@ -512,20 +519,29 @@ export function PublicRegisterView({
             ) : (
               <form onSubmit={handleSubmit} className="mt-6 space-y-4">
                 {error ? (
-                  <div className="p-3.5 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552] leading-relaxed flex flex-col gap-2">
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552] leading-relaxed flex flex-col gap-2"
+                  >
                     <div className="flex items-start gap-2">
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                       <span>{error}</span>
                     </div>
                     {error.toLowerCase().includes('already registered') ||
                     error.toLowerCase().includes('already exists') ? (
-                      <button
-                        type="button"
-                        onClick={() => onNavigate('/login')}
-                        className="self-start ml-6 text-[12px] font-semibold text-[#1265c8] hover:underline cursor-pointer"
+                      <a
+                        href="/login"
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                            return;
+                          }
+                          e.preventDefault();
+                          onNavigate('/login');
+                        }}
+                        className="self-start ml-6 text-[12px] font-semibold text-[#1265c8] hover:underline"
                       >
                         Go to Sign In &rarr;
-                      </button>
+                      </a>
                     ) : null}
                   </div>
                 ) : null}
@@ -546,6 +562,7 @@ export function PublicRegisterView({
                       id="reg-fullname"
                       type="text"
                       required
+                      autoComplete="name"
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
                       placeholder="e.g. Amina Wanjiku"
@@ -561,6 +578,7 @@ export function PublicRegisterView({
                       id="reg-email"
                       type="email"
                       required
+                      autoComplete="email"
                       disabled={isPreAuthenticatedUnregistered}
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
@@ -577,6 +595,7 @@ export function PublicRegisterView({
                       id="reg-phone"
                       type="tel"
                       required
+                      autoComplete="tel"
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="+254712345678"
@@ -763,16 +782,17 @@ export function PublicRegisterView({
                           id="reg-password"
                           type={showPassword ? 'text' : 'password'}
                           required
+                          autoComplete="new-password"
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="Minimum 8 characters"
-                          className="w-full px-3.5 py-2.5 pr-10 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                          className="w-full px-3.5 py-2.5 pr-11 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((prev) => !prev)}
                           aria-label={showPassword ? 'Hide password' : 'Show password'}
-                          className="absolute inset-y-0 right-0 px-3 flex items-center text-[#5b6d85] hover:text-[#172b46] cursor-pointer"
+                          className="absolute inset-y-0 right-0 min-w-[44px] px-3 flex items-center justify-center text-[#5b6d85] hover:text-[#172b46] cursor-pointer"
                         >
                           {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                         </button>
@@ -786,6 +806,7 @@ export function PublicRegisterView({
                         id="reg-confirm"
                         type={showPassword ? 'text' : 'password'}
                         required
+                        autoComplete="new-password"
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder="Re-enter password"
@@ -866,7 +887,7 @@ export function PublicRegisterView({
                   <button
                     type="submit"
                     disabled={busy}
-                    className="w-full py-2.5 px-4 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                    className="w-full min-h-[44px] py-2.5 px-4 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
                   >
                     <span>
                       {busy
@@ -890,7 +911,7 @@ export function PublicRegisterView({
                         type="button"
                         disabled={busy}
                         onClick={() => void handleGoogleRegister()}
-                        className="w-full py-2.5 px-4 bg-white hover:bg-[#f9fbfe] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2.5 disabled:opacity-60 cursor-pointer"
+                        className="w-full min-h-[44px] py-2.5 px-4 bg-white hover:bg-[#f9fbfe] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2.5 disabled:opacity-60 cursor-pointer"
                       >
                         <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
                           <path
@@ -918,13 +939,19 @@ export function PublicRegisterView({
 
                 <div className="pt-4 border-t border-[#e1e8f2] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px] text-[#5b6d85]">
                   <span>Already have an account?</span>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('/login')}
-                    className="text-[#1265c8] hover:underline font-semibold text-left sm:text-right cursor-pointer"
+                  <a
+                    href="/login"
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+                        return;
+                      }
+                      e.preventDefault();
+                      onNavigate('/login');
+                    }}
+                    className="inline-flex items-center min-h-[36px] text-[#1265c8] hover:underline font-semibold text-left sm:text-right"
                   >
                     Sign in &rarr;
-                  </button>
+                  </a>
                 </div>
               </form>
             )}

@@ -16,6 +16,7 @@ import {
 import {
   EIGHT_DEPARTMENTS,
   EMAIL_GRANULAR_PERMISSIONS,
+  FINANCE_GRANULAR_PERMISSIONS,
   GRANULAR_PERMISSIONS,
   JOB_GRANULAR_PERMISSIONS,
   ROLE_DEFINITIONS,
@@ -843,6 +844,19 @@ export function StaffManagementView({
               ))}
             </div>
           </div>
+          <div className="pt-3 border-t border-slate-200">
+            <h3 className="typo-card-heading text-[#172B46] mb-3">
+              Client Payouts, Gateways &amp; Finance Control Permissions
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {FINANCE_GRANULAR_PERMISSIONS.map((perm) => (
+                <div key={perm.id} className="p-3.5 rounded-md border border-slate-200 bg-[#F3F6FA]">
+                  <p className="typo-meta font-mono font-semibold text-[#1265C8]">{perm.label}</p>
+                  <p className="typo-meta text-[#172B46] mt-1">{perm.description}</p>
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       ) : subId === 'login_history' ? (
         /* Subpage: Staff Login History */
@@ -1255,6 +1269,37 @@ export function StaffManagementView({
             </div>
 
             <div>
+              <label className="block typo-label text-[#172B46] mb-2">
+                Client Payouts &amp; Finance Control Permissions
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {FINANCE_GRANULAR_PERMISSIONS.map((perm) => {
+                  const checked = reviewActions.includes(perm.id);
+                  return (
+                    <label key={perm.id} className="flex items-start gap-2 typo-meta text-[#172B46]">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setReviewActions((prev) =>
+                            e.target.checked
+                              ? [...prev, perm.id]
+                              : prev.filter((item) => item !== perm.id)
+                          )
+                        }
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <span className="font-mono text-xs font-semibold">{perm.label}</span>
+                        <span className="block typo-small text-[#75869D]">{perm.description}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
               <label className="block typo-label text-[#172B46] mb-1">
                 Verification Audit Note (Optional)
               </label>
@@ -1437,6 +1482,37 @@ export function StaffManagementView({
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {JOB_GRANULAR_PERMISSIONS.map((perm) => {
+                  const checked = editActions.includes(perm.id);
+                  return (
+                    <label key={perm.id} className="flex items-start gap-2 typo-meta text-[#172B46]">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setEditActions((prev) =>
+                            e.target.checked
+                              ? [...prev, perm.id]
+                              : prev.filter((item) => item !== perm.id)
+                          )
+                        }
+                        className="mt-0.5"
+                      />
+                      <span>
+                        <span className="font-mono text-xs font-semibold">{perm.label}</span>
+                        <span className="block typo-small text-[#75869D]">{perm.description}</span>
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block typo-label text-[#172B46] mb-2">
+                Client Payouts &amp; Finance Control Permissions
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {FINANCE_GRANULAR_PERMISSIONS.map((perm) => {
                   const checked = editActions.includes(perm.id);
                   return (
                     <label key={perm.id} className="flex items-start gap-2 typo-meta text-[#172B46]">

@@ -24,6 +24,7 @@ export function SupportAnnouncementsView({
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [audience, setAudience] = useState<'all' | 'workers' | 'clients' | 'admins'>('all');
+  const [sendEmailBroadcast, setSendEmailBroadcast] = useState(false);
 
   const [emailTo, setEmailTo] = useState('');
   const [emailScope, setEmailScope] = useState<'public_website' | 'control_centre'>('public_website');
@@ -38,13 +39,27 @@ export function SupportAnnouncementsView({
     e.preventDefault();
     setFeedback(null);
     try {
-      await apiFetch('/api/v1/admin/announcements', {
+      const res = await apiFetch<{
+        emailBroadcast?: { targeted: number; sentCount: number; failedCount: number } | null;
+      }>('/api/v1/admin/announcements', {
         method: 'POST',
-        body: JSON.stringify({ title: title.trim(), body: body.trim(), audience, active: true }),
+        body: JSON.stringify({
+          title: title.trim(),
+          body: body.trim(),
+          audience,
+          active: true,
+          sendEmailBroadcast,
+        }),
       });
       setTitle('');
       setBody('');
-      setFeedback({ type: 'ok', text: 'Announcement published to Firestore.' });
+      setSendEmailBroadcast(false);
+      setFeedback({
+        type: 'ok',
+        text: res.emailBroadcast
+          ? `Announcement published and emailed (${res.emailBroadcast.sentCount}/${res.emailBroadcast.targeted} dispatched).`
+          : 'Announcement published to Firestore.',
+      });
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -168,6 +183,18 @@ export function SupportAnnouncementsView({
                 className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
               />
             </div>
+            <label className="flex items-start gap-2 typo-meta text-[#172B46] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={sendEmailBroadcast}
+                onChange={(e) => setSendEmailBroadcast(e.target.checked)}
+                className="mt-0.5"
+              />
+              <span>
+                Also dispatch branded <strong>Platform Announcement</strong> email to matching audience via{' '}
+                <span className="font-mono text-xs">{OFFICIAL_PLATFORM_EMAIL}</span>
+              </span>
+            </label>
             <button
               type="submit"
               className="w-full px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md"
@@ -286,42 +313,44 @@ export function SupportAnnouncementsView({
               />
             ) : (
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full typo-table">
-                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
-                    <tr>
-                      <th className="px-4 py-3 font-medium">Subject</th>
-                      <th className="px-4 py-3 font-medium">Requester</th>
-                      <th className="px-4 py-3 font-medium">Status</th>
-                      <th className="px-4 py-3 font-medium text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {tickets.map((t) => (
-                      <tr key={t.ticketId}>
-                        <td className="px-4 py-3 font-medium text-[#172B46]">{t.subject}</td>
-                        <td className="px-4 py-3 typo-meta text-[#75869D] capitalize">
-                          {t.requesterType} · {t.requesterName || t.requesterUid}
-                        </td>
-                        <td className="px-4 py-3">
-                          <StatusText status={t.status} />
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          {adminProfile && t.status !== 'resolved' ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void updateSupportTicketStatus(adminProfile, t.ticketId, 'resolved')
-                              }
-                              className="text-xs font-medium text-[#15966B] hover:underline"
-                            >
-                              Mark Resolved
-                            </button>
-                          ) : null}
-                        </td>
+                <div className="overflow-x-auto">
+                  <table className="w-full typo-table">
+                    <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Subject</th>
+                        <th className="px-4 py-3 font-medium">Requester</th>
+                        <th className="px-4 py-3 font-medium">Status</th>
+                        <th className="px-4 py-3 font-medium text-right">Action</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {tickets.map((t) => (
+                        <tr key={t.ticketId}>
+                          <td className="px-4 py-3 font-medium text-[#172B46]">{t.subject}</td>
+                          <td className="px-4 py-3 typo-meta text-[#75869D] capitalize">
+                            {t.requesterType} · {t.requesterName || t.requesterUid}
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusText status={t.status} />
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {adminProfile && t.status !== 'resolved' ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void updateSupportTicketStatus(adminProfile, t.ticketId, 'resolved')
+                                }
+                                className="text-xs font-medium text-[#15966B] hover:underline"
+                              >
+                                Mark Resolved
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </div>

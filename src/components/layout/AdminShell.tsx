@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Bell,
@@ -89,6 +89,19 @@ export function AdminShell({
   });
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mobileOpen && !notifOpen && !profileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileOpen(false);
+        setNotifOpen(false);
+        setProfileMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen, notifOpen, profileMenuOpen]);
 
   const visibleDepartments = useMemo(() => {
     const q = navSearch.trim().toLowerCase();
@@ -221,9 +234,9 @@ export function AdminShell({
           type="button"
           onClick={() => setMobileOpen(false)}
           aria-label="Close menu"
-          className="lg:hidden p-1.5 rounded hover:bg-white/10 text-blue-200"
+          className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded hover:bg-white/10 text-blue-200"
         >
-          <X className="w-4 h-4" />
+          <X className="w-5 h-5" />
         </button>
       </div>
 
@@ -651,13 +664,14 @@ export function AdminShell({
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Top Header */}
-        <header className="no-print h-16 bg-white border-b border-slate-200 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-20">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="no-print h-14 sm:h-16 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 sticky top-0 z-20">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-2 rounded-md text-[#172B46] hover:bg-slate-100"
+              aria-expanded={mobileOpen}
+              className="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-md text-[#172B46] hover:bg-slate-100"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -715,7 +729,8 @@ export function AdminShell({
                   setProfileMenuOpen(false);
                 }}
                 aria-label="Notification centre"
-                className="relative p-2 rounded-md border border-slate-200 bg-white hover:bg-[#F3F6FA] text-[#172B46] transition-colors"
+                aria-expanded={notifOpen}
+                className="relative min-w-[40px] min-h-[40px] flex items-center justify-center rounded-md border border-slate-200 bg-white hover:bg-[#F3F6FA] text-[#172B46] transition-colors"
               >
                 <Bell className="w-4 h-4" />
                 {unreadCount > 0 ? (
@@ -726,7 +741,7 @@ export function AdminShell({
               </button>
 
               {notifOpen ? (
-                <div className="absolute right-0 mt-2 w-80 bg-white border border-slate-200 rounded-lg shadow-lg z-40 overflow-hidden">
+                <div className="absolute right-0 mt-2 w-80 max-w-[calc(100vw-1.5rem)] bg-white border border-slate-200 rounded-lg shadow-lg z-40 overflow-hidden">
                   <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
                     <span className="typo-card-heading text-[#172B46]">
                       Notification Centre
@@ -778,11 +793,12 @@ export function AdminShell({
             <div className="relative">
               <button
                 type="button"
+                aria-expanded={profileMenuOpen}
                 onClick={() => {
                   setProfileMenuOpen((o) => !o);
                   setNotifOpen(false);
                 }}
-                className="flex items-center gap-2 pl-2 pr-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-[#F3F6FA] transition-colors"
+                className="flex items-center gap-2 pl-2 pr-2.5 py-1 min-h-[40px] rounded-md border border-slate-200 bg-white hover:bg-[#F3F6FA] transition-colors"
               >
                 {adminProfile?.photoUrl ? (
                   <img
@@ -880,7 +896,7 @@ export function AdminShell({
         </header>
 
         {/* Workspace Viewport */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
+        <main id="main-content" className="flex-1 p-3 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
           {children}
         </main>
       </div>
