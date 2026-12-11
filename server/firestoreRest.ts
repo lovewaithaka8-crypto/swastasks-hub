@@ -236,3 +236,76 @@ export async function firestoreQueryByField(
   return rows.filter((r) => Boolean(r.document)).map((r) => parseDoc(r.document!));
 }
 
+export function buildDocResourceName(collectionName: string, docId: string): string {
+  return `projects/${firebaseConfig.projectId}/databases/${DATABASE_ID}/documents/${collectionName}/${docId}`;
+}
+
+export async function firestoreGetDocWithMeta(
+  collectionName: string,
+  docId: string,
+  idToken?: string
+): Promise<{ data: Record<string, unknown>; updateTime?: string } | null> {
+  const url = `${BASE_DOC_URL}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
+  const res = await fetch(url, { headers: buildHeaders(idToken) });
+  if (res.status === 404) {
+    return null;
+  }
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Firestore GET ${collectionName}/${docId} failed (${res.status}): ${body}`);
+  }
+  const doc = (await res.json()) as FirestoreRestDoc;
+  return {
+    data: parseDoc(doc),
+    updateTime: doc.updateTime,
+  };
+}
+
+export interface AtomicWriteOperation {
+  collection: string;
+  docId: string;
+  payload: Record<string, unknown>;
+  updateMaskFields?: string[];
+  currentDocument?: { exists?: boolean; updateTime?: string };
+}
+
+export async function firestoreCommitWrites(
+  writes: AtomicWriteOperation[],
+  idToken: string
+): Promise<void> {
+  if (!writes.length) return;
+  const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${DATABASE_ID}/documents:commit`;
+  const formattedWrites = writes.map((w) => {
+    const fields: Record<string, FirestoreValue> = {};
+    for (const [k, v] of Object.entries(w.payload)) {
+      if (v !== undefined) {
+        fields[k] = toFirestoreValue(v);
+      }
+    }
+    const writeObj: Record<string, unknown> = {
+      update: {
+        name: buildDocResourceName(w.collection, w.docId),
+        fields,
+      },
+    };
+    if (w.updateMaskFields && w.updateMaskFields.length > 0) {
+      writeObj.updateMask = { fieldPaths: w.updateMaskFields };
+    }
+    if (w.currentDocument) {
+      writeObj.currentDocument = w.currentDocument;
+    }
+    return writeObj;
+  });
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: buildHeaders(idToken),
+    body: JSON.stringify({ writes: formattedWrites }),
+  });
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`Firestore COMMIT failed (${res.status}): ${body}`);
+  }
+}
+
+

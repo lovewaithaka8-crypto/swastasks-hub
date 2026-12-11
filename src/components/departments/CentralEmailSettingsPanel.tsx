@@ -833,7 +833,7 @@ export function CentralEmailSettingsPanel({
       {
         DISPLAY_NAME: adminProfile?.displayName || 'Wanjiku Kamau',
         EMAIL: adminProfile?.email || 'wanjiku.kamau@example.com',
-        LINK: `${OFFICIAL_PLATFORM_URL}/auth/action?mode=${selectedFirebaseSpec.actionMode}&oobCode=DEMO_CODE`,
+        LINK: `${OFFICIAL_PLATFORM_URL}/verify-email?mode=${selectedFirebaseSpec.actionMode}&oobCode=DEMO_CODE&continueUrl=${encodeURIComponent(`${OFFICIAL_PLATFORM_URL}/`)}`,
       },
       { escapeHtml: true }
     );
@@ -1279,8 +1279,9 @@ export function CentralEmailSettingsPanel({
             </p>
             <p className="text-[#75869D] pt-1">
               Action URL route ready at{' '}
-              <span className="font-mono text-[#172B46]">{OFFICIAL_PLATFORM_URL}/auth/action</span> for
-              all 4 Firebase Authentication templates below.
+              <span className="font-mono text-[#172B46]">{OFFICIAL_PLATFORM_URL}/verify-email</span>{' '}
+              (and <span className="font-mono text-[#172B46]">/auth/action</span>) for all 4 Firebase
+              Authentication templates below.
             </p>
           </div>
         </div>
@@ -1450,7 +1451,7 @@ export function CentralEmailSettingsPanel({
               branded HTML block into{' '}
               <strong className="text-[#172B46]">Firebase Console → Authentication → Templates</strong>{' '}
               and set Action URL to{' '}
-              <span className="font-mono text-[#172B46]">{OFFICIAL_PLATFORM_URL}/auth/action</span>.
+              <span className="font-mono text-[#172B46]">{OFFICIAL_PLATFORM_URL}/verify-email</span>.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">

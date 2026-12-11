@@ -28,6 +28,8 @@ const PRIVATE_PREFIXES = [
   '/register',
   '/signup',
   '/join',
+  '/invitation',
+  '/verify-email',
   '/auth',
   '/__/auth',
   '/api',
@@ -181,12 +183,15 @@ export function getRouteSeoMetadata(rawPath: string, baseUrl: string): RouteSeoM
     };
   }
 
-  if (lower === '/tasks' || lower === '/categories') {
+  if (lower === '/tasks' || lower.startsWith('/tasks/') || lower === '/categories') {
+    const isTaskDetail = lower.startsWith('/tasks/');
     return {
-      title: `Browse Open Tasks in KES | ${OFFICIAL_PLATFORM_NAME} Marketplace`,
+      title: isTaskDetail
+        ? `Task Details & Open Briefs | ${OFFICIAL_PLATFORM_NAME} Marketplace`
+        : `Browse Open Tasks in KES | ${OFFICIAL_PLATFORM_NAME} Marketplace`,
       description:
         'Explore live open tasks across Data & Research, Content & Copywriting, Design & Media, QA & Testing, Field Errands, and Web & Technical work in Kenya.',
-      canonicalPath: '/tasks',
+      canonicalPath: isTaskDetail ? pathname : '/tasks',
       robots: 'index, follow',
       isPrivate: false,
       ogType: 'website',
@@ -197,7 +202,7 @@ export function getRouteSeoMetadata(rawPath: string, baseUrl: string): RouteSeoM
           '@context': 'https://schema.org',
           '@type': 'CollectionPage',
           name: 'Open Tasks Marketplace',
-          url: `${baseUrl}/tasks`,
+          url: `${baseUrl}${isTaskDetail ? pathname : '/tasks'}`,
         },
       ],
     };
@@ -335,6 +340,9 @@ export function generateRobotsTxt(baseUrl: string): string {
     'Disallow: /signup',
     'Disallow: /join',
     'Disallow: /join/',
+    'Disallow: /invitation',
+    'Disallow: /invitation/',
+    'Disallow: /verify-email',
     'Disallow: /auth',
     'Disallow: /__/auth',
     'Disallow: /api',

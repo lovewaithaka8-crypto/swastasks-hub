@@ -218,6 +218,10 @@
         "reportCount": { "type": "number" },
         "rating": { "type": "number" },
         "completedTasks": { "type": "number" },
+        "referralCode": { "type": "string", "minLength": 5, "maxLength": 32 },
+        "referredByCode": { "type": "string", "maxLength": 32 },
+        "referredByUid": { "type": "string", "maxLength": 128 },
+        "referredAt": { "type": "string", "maxLength": 64 },
         "lastLoginAt": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -244,6 +248,10 @@
         "verificationStatus": { "type": "string", "enum": ["unverified", "pending", "verified", "rejected"] },
         "totalProjects": { "type": "number" },
         "openComplaints": { "type": "number" },
+        "referralCode": { "type": "string", "minLength": 5, "maxLength": 32 },
+        "referredByCode": { "type": "string", "maxLength": 32 },
+        "referredByUid": { "type": "string", "maxLength": 128 },
+        "referredAt": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -450,7 +458,7 @@
       "properties": {
         "transactionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["client_payment", "deposit", "escrow_release", "platform_fee", "withdrawal_payout", "refund", "job_funding", "advance_payment", "balance_payment"] },
+        "type": { "type": "string", "enum": ["client_payment", "deposit", "escrow_release", "platform_fee", "withdrawal_payout", "refund", "job_funding", "advance_payment", "balance_payment", "referral_bonus"] },
         "amountKes": { "type": "number" },
         "platformFeeKes": { "type": "number" },
         "currency": { "type": "string", "enum": ["KES"] },
@@ -854,7 +862,7 @@
         "notificationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "recipientUid": { "type": "string", "maxLength": 128 },
         "department": { "type": "string", "maxLength": 64 },
-        "type": { "type": "string", "enum": ["user_registration", "client_registration", "new_task", "reported_account", "dispute", "withdrawal", "failed_payment", "api_failure", "security_alert", "system_error", "staff_invitation", "staff_verification", "bid_update", "assignment_update", "message", "job_funding", "payment_release", "gateway_alert", "reconciliation_alert"] },
+        "type": { "type": "string", "enum": ["user_registration", "worker_registration", "client_registration", "new_task", "reported_account", "dispute", "withdrawal", "failed_payment", "api_failure", "security_alert", "system_error", "staff_invitation", "staff_verification", "bid_update", "assignment_update", "message", "job_funding", "payment_release", "gateway_alert", "reconciliation_alert", "referral"] },
         "title": { "type": "string", "maxLength": 160 },
         "message": { "type": "string", "maxLength": 600 },
         "read": { "type": "boolean" },
@@ -1031,6 +1039,77 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["logId", "gatewayId", "operation", "createdAt"]
+    },
+    "ReferralCode": {
+      "title": "ReferralCode",
+      "description": "Immutable unique client referral code lookup document.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 5, "maxLength": 32 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referrerFirstName": { "type": "string", "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "ownerUid", "referrerFirstName", "active", "createdAt"]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Referred client attribution and $5 USD qualification tracking record.",
+      "type": "object",
+      "properties": {
+        "referredClientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referredClientName": { "type": "string", "maxLength": 140 },
+        "referredClientEmail": { "type": "string", "maxLength": 254 },
+        "referrerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referrerName": { "type": "string", "maxLength": 140 },
+        "referrerEmail": { "type": "string", "maxLength": 254 },
+        "referralCode": { "type": "string", "minLength": 5, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["registered", "qualified", "credited", "pending_fx", "flagged", "suspended"] },
+        "qualificationStatus": { "type": "string", "enum": ["pending", "qualified"] },
+        "rewardStatus": { "type": "string", "enum": ["pending", "credited", "pending_fx", "blocked"] },
+        "rewardUsd": { "type": "number" },
+        "rewardKes": { "type": "number" },
+        "usdToKesRate": { "type": "number" },
+        "qualifyingTaskId": { "type": "string", "maxLength": 128 },
+        "qualifyingTaskTitle": { "type": "string", "maxLength": 200 },
+        "qualifiedAt": { "type": "string", "maxLength": 64 },
+        "creditedAt": { "type": "string", "maxLength": 64 },
+        "transactionId": { "type": "string", "maxLength": 128 },
+        "flagReason": { "type": "string", "maxLength": 500 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByEmail": { "type": "string", "maxLength": 254 },
+        "reviewedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referredClientUid", "referredClientName", "referredClientEmail", "referrerUid", "referrerName", "referrerEmail", "referralCode", "status", "qualificationStatus", "rewardStatus", "rewardUsd", "rewardKes", "createdAt", "updatedAt"]
+    },
+    "ReferralTransaction": {
+      "title": "ReferralTransaction",
+      "description": "Deterministic idempotent $5 USD referral reward ledger entry.",
+      "type": "object",
+      "properties": {
+        "transactionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referralId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referrerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referrerEmail": { "type": "string", "maxLength": 254 },
+        "referrerName": { "type": "string", "maxLength": 140 },
+        "referredClientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referredClientName": { "type": "string", "maxLength": 140 },
+        "referralCode": { "type": "string", "minLength": 5, "maxLength": 32 },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "taskTitle": { "type": "string", "maxLength": 200 },
+        "amountUsd": { "type": "number" },
+        "amountKes": { "type": "number" },
+        "usdToKesRate": { "type": "number" },
+        "currency": { "type": "string", "enum": ["USD", "KES"] },
+        "status": { "type": "string", "enum": ["credited", "pending_fx", "reversed", "blocked"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["transactionId", "referralId", "referrerUid", "referredClientUid", "referralCode", "taskId", "amountUsd", "amountKes", "currency", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1217,6 +1296,18 @@
     "/gateway_logs/{logId}": {
       "schema": { "$ref": "#/entities/GatewayLog" },
       "description": "External payment gateway API and webhook trace logs."
+    },
+    "/referral_codes/{code}": {
+      "schema": { "$ref": "#/entities/ReferralCode" },
+      "description": "PII-free lookup map for client referral codes."
+    },
+    "/referrals/{referredClientUid}": {
+      "schema": { "$ref": "#/entities/ReferralRecord" },
+      "description": "One-per-referred-client referral attribution and qualification state."
+    },
+    "/referral_transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/ReferralTransaction" },
+      "description": "Deterministic idempotent referral reward ledger records."
     }
   }
 }

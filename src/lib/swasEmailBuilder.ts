@@ -550,8 +550,17 @@ export function buildFirebaseConsoleTemplateHtml(
           </tr>
           <tr>
             <td bgcolor="${EMAIL_THEME_COLORS.headerDarkBg}" style="background-color:${EMAIL_THEME_COLORS.headerDarkBg};padding:24px 28px;color:#FFFFFF;">
-              <div style="font-family:Inter,Arial,sans-serif;font-size:18px;font-weight:800;letter-spacing:0.06em;color:#FFFFFF;">${OFFICIAL_PLATFORM_NAME}</div>
-              <div style="font-family:Inter,Arial,sans-serif;font-size:12px;font-weight:500;color:${EMAIL_THEME_COLORS.accentBlue};margin-top:4px;">${OFFICIAL_PLATFORM_SLOGAN}</div>
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                <tr>
+                  <td width="44" valign="middle" style="padding-right:12px;">
+                    <div style="width:38px;height:38px;line-height:38px;text-align:center;border-radius:8px;background-color:${EMAIL_THEME_COLORS.ctaEmerald};color:${EMAIL_THEME_COLORS.headerDarkBg};font-family:Inter,Arial,sans-serif;font-size:15px;font-weight:900;letter-spacing:0.04em;">ST</div>
+                  </td>
+                  <td valign="middle">
+                    <div style="font-family:Inter,Arial,sans-serif;font-size:18px;font-weight:800;letter-spacing:0.06em;color:#FFFFFF;">${OFFICIAL_PLATFORM_NAME}</div>
+                    <div style="font-family:Inter,Arial,sans-serif;font-size:12px;font-weight:500;color:${EMAIL_THEME_COLORS.accentBlue};margin-top:2px;">${OFFICIAL_PLATFORM_SLOGAN}</div>
+                  </td>
+                </tr>
+              </table>
             </td>
           </tr>
           <tr>
@@ -567,8 +576,9 @@ export function buildFirebaseConsoleTemplateHtml(
                   </td>
                 </tr>
                 <tr>
-                  <td style="padding-top:12px;font-family:Inter,Arial,sans-serif;font-size:12px;line-height:1.5;color:${EMAIL_THEME_COLORS.secondaryText};word-break:break-all;">
-                    Direct link: <a href="%LINK%" style="color:#0284C7;text-decoration:underline;">%LINK%</a>
+                  <td style="padding-top:14px;font-family:Inter,Arial,sans-serif;font-size:12px;line-height:1.6;color:${EMAIL_THEME_COLORS.secondaryText};word-break:break-all;">
+                    If the button above does not work, copy and paste this direct link into your browser:<br />
+                    <a href="%LINK%" style="color:#0284C7;text-decoration:underline;">%LINK%</a>
                   </td>
                 </tr>
               </table>
@@ -585,6 +595,7 @@ export function buildFirebaseConsoleTemplateHtml(
             <td bgcolor="${EMAIL_THEME_COLORS.headerSlateBg}" style="background-color:${EMAIL_THEME_COLORS.headerSlateBg};padding:20px 28px;color:#94A3B8;font-family:Inter,Arial,sans-serif;font-size:12px;line-height:1.6;">
               <strong style="color:#FFFFFF;">${OFFICIAL_PLATFORM_NAME}</strong> &middot; <span style="color:${EMAIL_THEME_COLORS.ctaEmerald};">${OFFICIAL_PLATFORM_SLOGAN}</span><br />
               ${escapeEmailHtml(spec.footerNote).replace(/\r?\n/g, '<br />')}<br />
+              Support: <a href="mailto:${OFFICIAL_PLATFORM_EMAIL}" style="color:${EMAIL_THEME_COLORS.accentBlue};text-decoration:none;">${OFFICIAL_PLATFORM_EMAIL}</a> &middot;
               Portal: <a href="${OFFICIAL_PLATFORM_URL}" style="color:${EMAIL_THEME_COLORS.accentBlue};text-decoration:none;">${OFFICIAL_PLATFORM_URL}</a>
             </td>
           </tr>

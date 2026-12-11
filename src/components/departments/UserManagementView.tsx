@@ -1,19 +1,28 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowUpDown,
+  Check,
+  Copy,
   Download,
+  Link2,
   Mail,
+  MessageCircle,
   Plus,
+  RefreshCw,
   Search,
+  Send,
   Shield,
+  Trash2,
   UserCheck,
   UserCog,
   UserX,
   X,
 } from 'lucide-react';
 import { EIGHT_DEPARTMENTS, ROLE_DEFINITIONS } from '../../config/navigation';
+import { buildInvitationAcceptUrl } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
 import {
+  apiFetch,
   exportRecordsToCsv,
   saveAdminAccount,
   updateUserStatus,
@@ -26,6 +35,7 @@ import type {
   DepartmentId,
   EmailTemplateRecord,
   SecurityEvent,
+  StaffInvitation,
   UserAccount,
 } from '../../types/admin';
 import { ConfirmModal } from '../common/ConfirmModal';
@@ -41,6 +51,7 @@ interface UserManagementViewProps {
   adminUsers: AdminUser[];
   activityLogs: ActivityLog[];
   securityEvents: SecurityEvent[];
+  invitations?: StaffInvitation[];
   emailTemplates?: EmailTemplateRecord[];
 }
 
@@ -65,6 +76,7 @@ export function UserManagementView({
   adminUsers,
   activityLogs,
   securityEvents,
+  invitations = [],
   emailTemplates = [],
 }: UserManagementViewProps) {
   const { adminProfile, hasAction, hasEmailPermission } = useAuth();
@@ -87,6 +99,32 @@ export function UserManagementView({
     onConfirm: (reason: string) => Promise<void>;
   } | null>(null);
 
+  // Worker Invitations State
+  const [wInvFullName, setWInvFullName] = useState('');
+  const [wInvEmail, setWInvEmail] = useState('');
+  const [wInvPhone, setWInvPhone] = useState('');
+  const [wInvSingleUse, setWInvSingleUse] = useState(true);
+  const [wInvExpiryHours, setWInvExpiryHours] = useState(72);
+  const [wInvSendEmail, setWInvSendEmail] = useState(true);
+  const [wInvShareMessage, setWInvShareMessage] = useState('');
+  const [wInvBusy, setWInvBusy] = useState(false);
+  const [issuedWorkerInvite, setIssuedWorkerInvite] = useState<{
+    invitationId: string;
+    shortCode: string;
+    inviteUrl: string;
+    shareMessage: string;
+    deliveryDetail: string;
+  } | null>(null);
+  const [copiedInviteKey, setCopiedInviteKey] = useState<string | null>(null);
+
+  const workerInvitations = useMemo(
+    () =>
+      [...invitations]
+        .filter((inv) => inv.invitationType === 'worker_account')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [invitations]
+  );
+
   // Admin Authorization Modal (Super Admin Only)
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [newAdminUid, setNewAdminUid] = useState('');
@@ -101,6 +139,138 @@ export function UserManagementView({
   const [editingExistingAdmin, setEditingExistingAdmin] = useState(false);
 
   const isSuperAdmin = adminProfile?.role === 'SUPER_ADMIN';
+  const canManageWorkerInvites = isSuperAdmin || hasAction('manage');
+
+  const copyWorkerInviteText = async (text: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedInviteKey(key);
+      window.setTimeout(() => setCopiedInviteKey((p) => (p === key ? null : p)), 2200);
+    } catch {
+      setActionError('Clipboard unavailable. Copy the invite URL manually.');
+    }
+  };
+
+  const handleCreateWorkerInvitation = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionError(null);
+    setActionSuccess(null);
+    setWInvBusy(true);
+    try {
+      const res = await apiFetch<{
+        invitation: StaffInvitation;
+        shortCode: string;
+        inviteUrl: string;
+        shareMessage: string;
+        delivery: { sent: boolean; status: string; detail: string };
+      }>('/api/v1/admin/invitations', {
+        method: 'POST',
+        body: JSON.stringify({
+          invitationType: 'worker_account',
+          fullName: wInvFullName.trim(),
+          email: wInvEmail.trim(),
+          phone: wInvPhone.trim(),
+          department: 'user_management',
+          departmentRole: 'Worker Account',
+          permissions: ['view'],
+          expiryHours: wInvExpiryHours,
+          singleUse: wInvSingleUse,
+          requiresPhone: false,
+          shareMessage: wInvShareMessage.trim(),
+          sendEmail: Boolean(wInvEmail.trim() && wInvSendEmail),
+        }),
+      });
+      setIssuedWorkerInvite({
+        invitationId: res.invitation.invitationId,
+        shortCode: res.shortCode,
+        inviteUrl: res.inviteUrl,
+        shareMessage: res.shareMessage,
+        deliveryDetail: res.delivery.detail,
+      });
+      setActionSuccess(`Worker invitation ${res.shortCode} created. ${res.delivery.detail}`);
+      setWInvFullName('');
+      setWInvEmail('');
+      setWInvPhone('');
+      setWInvShareMessage('');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to create worker invitation.');
+    } finally {
+      setWInvBusy(false);
+    }
+  };
+
+  const handleResendWorkerInviteEmail = async (inv: StaffInvitation) => {
+    setActionError(null);
+    setActionSuccess(null);
+    setWInvBusy(true);
+    try {
+      const res = await apiFetch<{ delivery: { detail: string } }>(
+        `/api/v1/admin/invitations/${inv.invitationId}/send-email`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ toEmail: inv.email }),
+        }
+      );
+      setActionSuccess(res.delivery.detail);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to send invitation email.');
+    } finally {
+      setWInvBusy(false);
+    }
+  };
+
+  const handleRegenerateWorkerInvite = async (inv: StaffInvitation) => {
+    setActionError(null);
+    setActionSuccess(null);
+    setWInvBusy(true);
+    try {
+      const res = await apiFetch<{
+        shortCode: string;
+        inviteUrl: string;
+        invitation: StaffInvitation;
+        delivery: { detail: string };
+      }>(`/api/v1/admin/invitations/${inv.invitationId}/regenerate`, {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setIssuedWorkerInvite({
+        invitationId: res.invitation.invitationId,
+        shortCode: res.shortCode,
+        inviteUrl: res.inviteUrl,
+        shareMessage: res.invitation.shareMessage || res.inviteUrl,
+        deliveryDetail: res.delivery.detail,
+      });
+      setActionSuccess(`Regenerated worker invitation link ${res.shortCode}. ${res.delivery.detail}`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to regenerate worker invitation.');
+    } finally {
+      setWInvBusy(false);
+    }
+  };
+
+  const handleRevokeWorkerInvite = (inv: StaffInvitation) => {
+    setConfirmState({
+      open: true,
+      title: 'Revoke Worker Invitation',
+      description: `Revoke worker invitation ${inv.shortCode || inv.invitationId}? The onboarding link will stop working immediately.`,
+      danger: true,
+      onConfirm: async () => {
+        setActionError(null);
+        setActionSuccess(null);
+        try {
+          await apiFetch(`/api/v1/admin/invitations/${inv.invitationId}/revoke`, {
+            method: 'POST',
+            body: JSON.stringify({ reason: 'Revoked in User Management' }),
+          });
+          setActionSuccess(`Revoked worker invitation ${inv.invitationId}.`);
+        } catch (err) {
+          setActionError(err instanceof Error ? err.message : 'Failed to revoke invitation.');
+        } finally {
+          setConfirmState(null);
+        }
+      },
+    });
+  };
 
   const metrics = useMemo(() => {
     const workers = users.filter((u) => u.accountType === 'worker' || u.accountType === 'hybrid').length;
@@ -326,7 +496,17 @@ export function UserManagementView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {canManageWorkerInvites ? (
+            <button
+              type="button"
+              onClick={() => onSelectSub('worker_invitations')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 typo-button text-[#1265C8] bg-[#E9F2FF] hover:bg-blue-100 rounded-md whitespace-nowrap"
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              Invite Worker
+            </button>
+          ) : null}
           {hasAction('export') ? (
             <button
               type="button"
@@ -681,6 +861,282 @@ export function UserManagementView({
                 onPageChange={logsPagination.setPage}
                 onPageSizeChange={logsPagination.setPageSize}
               />
+            </div>
+          )}
+        </div>
+      ) : subId === 'worker_invitations' ? (
+        <div className="space-y-6">
+          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+            <div>
+              <h2 className="typo-card-heading text-[#172B46] flex items-center gap-2">
+                <Link2 className="w-4 h-4 text-[#1265C8]" />
+                <span>Invite New Worker Account</span>
+              </h2>
+              <p className="mt-1 typo-meta text-[#75869D]">
+                Generate an invitation link (<span className="font-mono">/invitation/accept?token=...</span>) that provisions a verified Worker Account &amp; KES wallet upon email verification (no staff or admin permissions granted).
+              </p>
+            </div>
+
+            {canManageWorkerInvites ? (
+              <form onSubmit={handleCreateWorkerInvitation} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Worker Full Name (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={wInvFullName}
+                    onChange={(e) => setWInvFullName(e.target.value)}
+                    placeholder="e.g. Brian Ochieng"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:border-[#1265C8]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Worker Email (Leave blank for open shareable link)
+                  </label>
+                  <input
+                    type="email"
+                    value={wInvEmail}
+                    onChange={(e) => setWInvEmail(e.target.value)}
+                    placeholder="worker@example.com"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:border-[#1265C8]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Phone Number (Optional)
+                  </label>
+                  <input
+                    type="tel"
+                    value={wInvPhone}
+                    onChange={(e) => setWInvPhone(e.target.value)}
+                    placeholder="+254712345678"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:border-[#1265C8]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Link Expiry (Hours)
+                  </label>
+                  <select
+                    value={wInvExpiryHours}
+                    onChange={(e) => setWInvExpiryHours(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md bg-white focus:outline-none focus:border-[#1265C8]"
+                  >
+                    <option value={24}>24 Hours</option>
+                    <option value={72}>72 Hours (3 Days)</option>
+                    <option value={168}>168 Hours (7 Days)</option>
+                    <option value={720}>720 Hours (30 Days)</option>
+                  </select>
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Custom Invitation Note (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={wInvShareMessage}
+                    onChange={(e) => setWInvShareMessage(e.target.value)}
+                    placeholder="Optional note shown in the invitation email or message..."
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md focus:outline-none focus:border-[#1265C8]"
+                  />
+                </div>
+                <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-4 pt-1">
+                  <div className="flex flex-wrap items-center gap-5 text-xs text-[#42556F]">
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={wInvSingleUse}
+                        onChange={(e) => setWInvSingleUse(e.target.checked)}
+                        className="rounded border-slate-300 text-[#1265C8]"
+                      />
+                      <span>Single-use secure link</span>
+                    </label>
+                    {wInvEmail.trim() ? (
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={wInvSendEmail}
+                          onChange={(e) => setWInvSendEmail(e.target.checked)}
+                          className="rounded border-slate-300 text-[#1265C8]"
+                        />
+                        <span>Send email immediately via official Gmail</span>
+                      </label>
+                    ) : null}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={wInvBusy}
+                    className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>{wInvBusy ? 'Generating...' : 'Generate Worker Invitation'}</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <p className="typo-meta text-[#75869D]">
+                You have read-only access to worker invitations. Creating or revoking invitations requires User Management <span className="font-mono">manage</span> permission.
+              </p>
+            )}
+
+            {issuedWorkerInvite ? (
+              <div className="mt-4 p-4 rounded-md bg-[#F3F6FA] border border-blue-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[#102B50]">
+                    Issued Worker Link ({issuedWorkerInvite.shortCode})
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setIssuedWorkerInvite(null)}
+                    className="text-xs text-[#75869D] hover:text-[#172B46]"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+                <p className="text-xs font-mono text-[#1265C8] break-all bg-white p-2 rounded border border-slate-200">
+                  {issuedWorkerInvite.inviteUrl}
+                </p>
+                <p className="text-xs text-[#5b6d85]">{issuedWorkerInvite.deliveryDetail}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void copyWorkerInviteText(issuedWorkerInvite.inviteUrl, 'issued_worker_url')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded hover:bg-slate-50"
+                  >
+                    {copiedInviteKey === 'issued_worker_url' ? (
+                      <Check className="w-3.5 h-3.5 text-[#15966B]" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedInviteKey === 'issued_worker_url' ? 'Copied Link' : 'Copy Invite Link'}</span>
+                  </button>
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent(issuedWorkerInvite.shareMessage)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#15966B] text-white rounded hover:opacity-90"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    <span>Share on WhatsApp</span>
+                  </a>
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {workerInvitations.length === 0 ? (
+            <EmptyState
+              title="No Worker Invitations Yet"
+              description="Generate a worker onboarding invitation link above to invite skilled contributors."
+            />
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full typo-table">
+                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Worker / Target</th>
+                      <th className="px-4 py-3 font-medium">Code &amp; Type</th>
+                      <th className="px-4 py-3 font-medium">Status</th>
+                      <th className="px-4 py-3 font-medium">Email Delivery</th>
+                      <th className="px-4 py-3 font-medium">Expires</th>
+                      <th className="px-4 py-3 font-medium text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {workerInvitations.map((inv) => {
+                      const invUrl = inv.shortCode
+                        ? buildInvitationAcceptUrl(inv.shortCode, window.location.origin)
+                        : '';
+                      const expired =
+                        (inv.status === 'pending' || inv.status === 'opened') &&
+                        new Date(inv.expiresAt).getTime() < Date.now();
+                      const displayStatus = expired ? 'expired' : inv.status;
+                      return (
+                        <tr key={inv.invitationId} className="hover:bg-slate-50">
+                          <td className="px-4 py-3">
+                            <p className="font-medium text-[#172B46]">
+                              {inv.fullName || 'Open Worker Link'}
+                            </p>
+                            <p className="typo-meta text-[#75869D]">
+                              {inv.email || 'Any verified email'}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className="font-mono text-xs text-[#172B46]">
+                              {inv.shortCode || inv.invitationId}
+                            </span>
+                            <p className="typo-meta text-[#75869D]">
+                              {inv.singleUse !== false ? 'Single-use' : 'Reusable'}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusText status={displayStatus} />
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusText status={inv.emailDeliveryStatus || 'not_sent'} />
+                          </td>
+                          <td className="px-4 py-3 typo-meta tabular-nums text-[#75869D]">
+                            {new Date(inv.expiresAt).toLocaleDateString()}
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                            {invUrl && displayStatus !== 'revoked' && displayStatus !== 'accepted' ? (
+                              <button
+                                type="button"
+                                onClick={() => void copyWorkerInviteText(invUrl, inv.invitationId)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>{copiedInviteKey === inv.invitationId ? 'Copied' : 'Copy'}</span>
+                              </button>
+                            ) : null}
+                            {canManageWorkerInvites &&
+                            inv.email &&
+                            displayStatus !== 'revoked' &&
+                            displayStatus !== 'accepted' ? (
+                              <button
+                                type="button"
+                                disabled={wInvBusy}
+                                onClick={() => void handleResendWorkerInviteEmail(inv)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline disabled:opacity-50"
+                              >
+                                <Mail className="w-3 h-3" />
+                                <span>Email</span>
+                              </button>
+                            ) : null}
+                            {canManageWorkerInvites && displayStatus !== 'accepted' ? (
+                              <button
+                                type="button"
+                                disabled={wInvBusy}
+                                onClick={() => void handleRegenerateWorkerInvite(inv)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#42556F] hover:underline disabled:opacity-50"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                <span>Regenerate</span>
+                              </button>
+                            ) : null}
+                            {canManageWorkerInvites &&
+                            displayStatus !== 'revoked' &&
+                            displayStatus !== 'accepted' ? (
+                              <button
+                                type="button"
+                                disabled={wInvBusy}
+                                onClick={() => handleRevokeWorkerInvite(inv)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#D34552] hover:underline disabled:opacity-50"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>Revoke</span>
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </div>

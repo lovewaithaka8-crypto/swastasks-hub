@@ -3,10 +3,13 @@ import {
   AlertTriangle,
   ArrowRight,
   Briefcase,
+  Check,
+  Copy,
   RefreshCw,
   Search,
   X,
 } from 'lucide-react';
+import { buildPublicTaskUrl } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
 import { fetchJsonWithRetry } from '../../lib/network';
 import { PublicFooter } from './PublicFooter';
@@ -160,12 +163,14 @@ const ImageWithFallback: React.FC<ImageWithFallbackProps> = ({
 interface PublicHomepageProps {
   route: PublicRouteKey;
   policySlug?: string | null;
+  initialTaskId?: string | null;
   onNavigate: (path: string) => void;
 }
 
 export const PublicHomepage: React.FC<PublicHomepageProps> = ({
   route,
   policySlug = null,
+  initialTaskId = null,
   onNavigate,
 }) => {
   const { firebaseUser, resolvedRole } = useAuth();
@@ -177,6 +182,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<'newest' | 'highest' | 'lowest'>('newest');
   const [selectedTask, setSelectedTask] = useState<PublicTaskItem | null>(null);
+  const [copiedTaskLink, setCopiedTaskLink] = useState(false);
 
   const loadMarketplaceData = useCallback(async () => {
     setTasksLoading(true);
@@ -211,7 +217,31 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
   }, [loadMarketplaceData]);
 
   useEffect(() => {
+    if (!initialTaskId) return;
+    const match = tasks.find((item) => item.taskId === initialTaskId);
+    if (match) {
+      setSelectedTask(match);
+      return;
+    }
+    let active = true;
+    fetchJsonWithRetry<{ task?: PublicTaskItem }>(
+      `/api/v1/public/tasks/${encodeURIComponent(initialTaskId)}`,
+      { timeoutMs: 7000, retries: 1 }
+    )
+      .then((res) => {
+        if (active && res?.task) {
+          setSelectedTask(res.task);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [initialTaskId, tasks]);
+
+  useEffect(() => {
     if (!selectedTask) return;
+    setCopiedTaskLink(false);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setSelectedTask(null);
@@ -1097,13 +1127,31 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
             </div>
 
             <div className="px-5 sm:px-6 py-4 border-t border-[#dce5f0] bg-[#f8fbff] flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setSelectedTask(null)}
-                className="min-h-[40px] px-4 py-2 rounded-[9px] border border-[#dce5f0] bg-white text-[13px] font-semibold text-[#42556f] hover:bg-[#f3f6fa] cursor-pointer"
-              >
-                Close
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTask(null)}
+                  className="min-h-[40px] px-4 py-2 rounded-[9px] border border-[#dce5f0] bg-white text-[13px] font-semibold text-[#42556f] hover:bg-[#f3f6fa] cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url = buildPublicTaskUrl(
+                      selectedTask.taskId,
+                      typeof window !== 'undefined' ? window.location.origin : undefined
+                    );
+                    navigator.clipboard?.writeText(url).catch(() => undefined);
+                    setCopiedTaskLink(true);
+                    window.setTimeout(() => setCopiedTaskLink(false), 2000);
+                  }}
+                  className="min-h-[40px] px-3.5 py-2 rounded-[9px] border border-[#dce5f0] bg-white text-[13px] font-semibold text-[#1265c8] hover:bg-[#e9f2ff] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedTaskLink ? <Check className="w-4 h-4 text-[#15966b]" /> : <Copy className="w-4 h-4" />}
+                  <span>{copiedTaskLink ? 'Task Link Copied' : 'Copy Task Link'}</span>
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => {

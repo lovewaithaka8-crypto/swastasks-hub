@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
-  sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -26,6 +25,7 @@ import {
   auth,
   createBasicGoogleAuthProvider,
   formatGoogleAuthError,
+  sendVerificationEmailSafely,
 } from '../../lib/firebase';
 import type { EightDepartmentId, InvitationType, MessagingStatus } from '../../types/admin';
 
@@ -60,23 +60,16 @@ const INVITATION_TYPE_LABELS: Record<InvitationType, string> = {
   worker_account: 'Worker Account Invitation',
 };
 
-async function sendInviteVerificationEmail(user: NonNullable<typeof auth.currentUser>) {
-  try {
-    await sendEmailVerification(user, {
-      url: window.location.href,
-      handleCodeInApp: false,
-    });
-  } catch (err) {
-    const raw = err instanceof Error ? err.message : String(err);
-    if (
-      raw.includes('auth/unauthorized-continue-uri') ||
-      raw.includes('auth/invalid-continue-uri')
-    ) {
-      await sendEmailVerification(user);
-      return;
-    }
-    throw err;
-  }
+import { canonicalizePlatformUrl } from '../../lib/universalLinks';
+
+async function sendInviteVerificationEmail(
+  user: NonNullable<typeof auth.currentUser>,
+  bypassCooldown = false
+) {
+  await sendVerificationEmailSafely(user, {
+    continueUrl: canonicalizePlatformUrl(window.location.href, '/invitation/accept'),
+    bypassCooldown,
+  });
 }
 
 export function InviteRegisterView({
@@ -99,6 +92,18 @@ export function InviteRegisterView({
   const [accountTier, setAccountTier] = useState<'individual' | 'business' | 'enterprise'>(
     'individual'
   );
+  const [referralCode, setReferralCode] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const fromUrl = new URLSearchParams(window.location.search).get('ref');
+      if (fromUrl && fromUrl.trim()) {
+        return fromUrl.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+      }
+      return window.sessionStorage.getItem('swas_pending_referral_code') || '';
+    } catch {
+      return '';
+    }
+  });
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -351,12 +356,13 @@ export function InviteRegisterView({
   };
 
   const handleResendVerificationEmail = async () => {
+    if (submitting) return;
     setFormError(null);
     setSubmitting(true);
     try {
       const user = auth.currentUser;
       if (!user) throw new Error('Session missing.');
-      await sendInviteVerificationEmail(user);
+      await sendInviteVerificationEmail(user, false);
       setEmailNotice(`Verification email re-sent to ${normalizedEmail}.`);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Failed to send verification email.');
@@ -435,6 +441,7 @@ export function InviteRegisterView({
       }
 
       const idToken = await user.getIdToken(true);
+      const cleanReferral = referralCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
       const bodyPayload = {
         ...(isLegacyToken ? { token } : { code: token }),
         fullName: fullName.trim() || user.displayName || 'SWAS User',
@@ -443,6 +450,7 @@ export function InviteRegisterView({
           ? {
               companyName: companyName.trim(),
               accountTier,
+              ...(cleanReferral ? { referralCode: cleanReferral } : {}),
             }
           : {}),
       };
@@ -465,6 +473,12 @@ export function InviteRegisterView({
       };
       if (!res.ok || !data.registered) {
         throw new Error(data.error || 'Failed to submit invitation registration.');
+      }
+
+      try {
+        window.sessionStorage.removeItem('swas_pending_referral_code');
+      } catch {
+        // ignore
       }
 
       if (!data.pendingVerification && data.redirectTo) {
@@ -863,6 +877,20 @@ export function InviteRegisterView({
                         <option value="business">Business</option>
                         <option value="enterprise">Enterprise</option>
                       </select>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[13px] font-medium text-[#172B46] mb-1">
+                        Referring Client Code (Optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={referralCode}
+                        onChange={(e) =>
+                          setReferralCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))
+                        }
+                        placeholder="e.g. SWAS-CXXXXXX"
+                        className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-md text-[#172B46] focus:outline-none focus:border-[#1265C8]"
+                      />
                     </div>
                   </div>
                 ) : null}

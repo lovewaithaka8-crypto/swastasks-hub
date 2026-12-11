@@ -1,5 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  sendEmailVerification,
+  type User,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -14,6 +19,125 @@ export const db =
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const firebaseRuntimeConfig = firebaseConfig;
+
+export const PRODUCTION_CONTINUE_URL = 'https://swastasks-hub.vercel.app/';
+export const VERIFICATION_RESEND_COOLDOWN_MS = 60_000;
+
+const inFlightVerificationRequests = new Map<string, Promise<void>>();
+const verificationLastSentAt = new Map<string, number>();
+
+export function getAuthContinueUrl(path = '/'): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  if (typeof window === 'undefined') {
+    return cleanPath === '/'
+      ? PRODUCTION_CONTINUE_URL
+      : `https://swastasks-hub.vercel.app${cleanPath}`;
+  }
+  const host = window.location.hostname.toLowerCase();
+  const isLocal = host === 'localhost' || host === '127.0.0.1';
+  const baseOrigin = isLocal
+    ? window.location.origin
+    : host === 'swas-tasks-org.vercel.app'
+    ? 'https://swas-tasks-org.vercel.app'
+    : 'https://swastasks-hub.vercel.app';
+  return cleanPath === '/' ? `${baseOrigin}/` : `${baseOrigin}${cleanPath}`;
+}
+
+export function getVerificationCooldownSeconds(uidOrKey: string | null | undefined): number {
+  if (!uidOrKey) return 0;
+  let lastSent = verificationLastSentAt.get(uidOrKey) || 0;
+  if (!lastSent && typeof window !== 'undefined') {
+    try {
+      const stored = window.sessionStorage.getItem(`swas_verify_cooldown_${uidOrKey}`);
+      if (stored) lastSent = Number(stored) || 0;
+    } catch {
+      // ignore storage failure
+    }
+  }
+  if (!lastSent) return 0;
+  const remainingMs = VERIFICATION_RESEND_COOLDOWN_MS - (Date.now() - lastSent);
+  return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+}
+
+function recordVerificationSent(uid: string): void {
+  const now = Date.now();
+  verificationLastSentAt.set(uid, now);
+  if (typeof window !== 'undefined') {
+    try {
+      window.sessionStorage.setItem(`swas_verify_cooldown_${uid}`, String(now));
+    } catch {
+      // ignore storage failure
+    }
+  }
+}
+
+export function formatFirebaseEmailSendError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes('auth/too-many-requests')) {
+    return 'Too many verification requests were sent recently. Please wait a few minutes and check your inbox or spam folder before trying again.';
+  }
+  if (raw.includes('auth/invalid-email')) {
+    return 'The account email address is invalid. Please update it or contact support.';
+  }
+  if (raw.includes('auth/user-disabled')) {
+    return 'This account is currently disabled. Contact sswastasksorg@gmail.com for assistance.';
+  }
+  if (raw.includes('auth/network-request-failed')) {
+    return 'Network error while contacting Firebase Authentication. Check your connection and retry.';
+  }
+  return raw || 'Unable to send verification email right now.';
+}
+
+export async function sendVerificationEmailSafely(
+  user: User,
+  options?: { continueUrl?: string; bypassCooldown?: boolean }
+): Promise<void> {
+  if (user.emailVerified) return;
+
+  const existing = inFlightVerificationRequests.get(user.uid);
+  if (existing) {
+    return existing;
+  }
+
+  if (!options?.bypassCooldown) {
+    const remainingSec = getVerificationCooldownSeconds(user.uid);
+    if (remainingSec > 0) {
+      throw new Error(
+        `A verification email was just sent. Please wait ${remainingSec} seconds before requesting another one.`
+      );
+    }
+  }
+
+  const targetContinueUrl = (options?.continueUrl || getAuthContinueUrl('/')).trim();
+
+  const run = (async () => {
+    try {
+      await sendEmailVerification(user, {
+        url: targetContinueUrl,
+        handleCodeInApp: false,
+      });
+      recordVerificationSent(user.uid);
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      if (
+        raw.includes('auth/unauthorized-continue-uri') ||
+        raw.includes('auth/invalid-continue-uri')
+      ) {
+        await sendEmailVerification(user);
+        recordVerificationSent(user.uid);
+        return;
+      }
+      throw new Error(formatFirebaseEmailSendError(err));
+    }
+  })();
+
+  inFlightVerificationRequests.set(user.uid, run);
+  try {
+    await run;
+  } finally {
+    inFlightVerificationRequests.delete(user.uid);
+  }
+}
 
 /**
  * Creates a GoogleAuthProvider strictly scoped to basic OpenID Connect identity

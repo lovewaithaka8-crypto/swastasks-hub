@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -7,22 +7,30 @@ import {
   Eye,
   EyeOff,
   LogOut,
+  Mail,
+  MailCheck,
+  RefreshCw,
   ShieldCheck,
   UserCheck,
 } from 'lucide-react';
 import { signInWithPopup } from 'firebase/auth';
+import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
 import type { PolicyDocument } from '../../data/policies';
 import {
   auth,
   createBasicGoogleAuthProvider,
   formatGoogleAuthError,
+  getAuthContinueUrl,
+  getVerificationCooldownSeconds,
 } from '../../lib/firebase';
 import {
   fetchRegistrationStatus,
   registerPublicAccount,
+  validateReferralCodePublic,
   type RegistrationPortalStatusResponse,
 } from '../../services/firestoreService';
+import { extractNextPathFromSearch } from '../../lib/universalLinks';
 import type { PlatformSetting } from '../../types/admin';
 import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
 import { PublicFooter } from '../public/PublicFooter';
@@ -65,10 +73,12 @@ export function PublicRegisterView({
     firebaseUser,
     resolvedRole,
     registerFirebaseEmail,
+    resendVerificationEmail,
     refreshProfile,
     logout,
   } = useAuth();
 
+  const submitLockRef = useRef(false);
   const [accountType, setAccountType] = useState<'client' | 'worker'>(initialRole);
   const [settings, setSettings] = useState<Partial<PlatformSetting>>({});
   const [portalStatus, setPortalStatus] = useState<RegistrationPortalStatusResponse | null>(null);
@@ -93,6 +103,24 @@ export function PublicRegisterView({
     'individual'
   );
   const [businessDescription, setBusinessDescription] = useState('');
+  const [referralCode, setReferralCode] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    try {
+      const fromUrl = new URLSearchParams(window.location.search).get('ref');
+      if (fromUrl && fromUrl.trim()) {
+        return fromUrl.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+      }
+      return window.sessionStorage.getItem('swas_pending_referral_code') || '';
+    } catch {
+      return '';
+    }
+  });
+  const [referralCheck, setReferralCheck] = useState<{
+    checking: boolean;
+    valid: boolean | null;
+    referrerFirstName?: string;
+    message?: string;
+  }>({ checking: false, valid: null });
 
   // Worker fields
   const [professionalTitle, setProfessionalTitle] = useState('');
@@ -109,8 +137,29 @@ export function PublicRegisterView({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [verificationPending, setVerificationPending] = useState<{
+    email: string;
+    role: 'client' | 'worker';
+    initialWarning?: string;
+  } | null>(null);
+  const [resendingEmail, setResendingEmail] = useState(false);
+  const [checkingVerified, setCheckingVerified] = useState(false);
+  const [resendNotice, setResendNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [cooldownSec, setCooldownSec] = useState(0);
 
   const isPreAuthenticatedUnregistered = Boolean(firebaseUser && resolvedRole === 'unregistered');
+
+  useEffect(() => {
+    if (!verificationPending || !firebaseUser?.uid) return;
+    setCooldownSec(getVerificationCooldownSeconds(firebaseUser.uid));
+    const timer = window.setInterval(() => {
+      setCooldownSec(getVerificationCooldownSeconds(firebaseUser.uid));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [verificationPending, firebaseUser?.uid, resendNotice]);
 
   useEffect(() => {
     setAccountType(initialRole);
@@ -174,6 +223,52 @@ export function PublicRegisterView({
     }
   };
 
+  useEffect(() => {
+    const clean = referralCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+    if (accountType !== 'client' || !clean) {
+      setReferralCheck({ checking: false, valid: null });
+      return;
+    }
+    if (clean.length < 5) {
+      setReferralCheck({ checking: false, valid: false, message: 'Enter full referral code (e.g. SWAS-CXXXXXX).' });
+      return;
+    }
+    let active = true;
+    setReferralCheck({ checking: true, valid: null });
+    const timer = window.setTimeout(() => {
+      validateReferralCodePublic(clean)
+        .then((res) => {
+          if (!active) return;
+          if (res.valid) {
+            setReferralCheck({
+              checking: false,
+              valid: true,
+              referrerFirstName: res.referrerFirstName,
+              message: `Referred by ${res.referrerFirstName || 'Verified SWAS Client'} · $5 USD bonus applies after your first completed task`,
+            });
+          } else {
+            setReferralCheck({
+              checking: false,
+              valid: false,
+              message: res.error || 'Referral code is not recognized or inactive.',
+            });
+          }
+        })
+        .catch((err) => {
+          if (!active) return;
+          setReferralCheck({
+            checking: false,
+            valid: false,
+            message: err instanceof Error ? err.message : 'Referral code is invalid or inactive.',
+          });
+        });
+    }, 350);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [referralCode, accountType]);
+
   const buildPayload = () => {
     const { firstName, lastName } = splitFullName(fullName);
     const countryObj = COUNTRY_OPTIONS.find((c) => c.code === countryCode);
@@ -181,6 +276,7 @@ export function PublicRegisterView({
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const normalizedRef = referralCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
 
     return {
       accountType,
@@ -196,6 +292,7 @@ export function PublicRegisterView({
             businessName: businessName.trim() || undefined,
             accountTier,
             businessDescription: businessDescription.trim() || undefined,
+            ...(normalizedRef ? { referralCode: normalizedRef } : {}),
           }
         : {
             professionalTitle: professionalTitle.trim() || 'Independent Marketplace Specialist',
@@ -279,7 +376,7 @@ export function PublicRegisterView({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || submitLockRef.current) return;
     setError(null);
     setSuccessMsg(null);
 
@@ -305,6 +402,7 @@ export function PublicRegisterView({
       }
     }
 
+    submitLockRef.current = true;
     setBusy(true);
     try {
       const liveClosedErr = await ensurePortalStillOpen();
@@ -318,26 +416,88 @@ export function PublicRegisterView({
           auth.currentUser.email &&
           auth.currentUser.email.toLowerCase() === normalizedEmail.toLowerCase()
       );
+      let verificationWarning: string | undefined;
       if (!isPreAuthenticatedUnregistered && !sameExistingEmailUser) {
-        await registerFirebaseEmail(normalizedEmail, password);
+        const regResult = await registerFirebaseEmail(normalizedEmail, password);
+        if (!regResult.verificationEmailSent && regResult.verificationEmailError) {
+          verificationWarning = regResult.verificationEmailError;
+        }
       }
       const res = await registerPublicAccount(buildPayload());
+      try {
+        window.sessionStorage.removeItem('swas_pending_referral_code');
+      } catch {
+        // ignore
+      }
       await auth.currentUser?.reload().catch(() => undefined);
       const resolved = await refreshProfile();
       if (auth.currentUser && !auth.currentUser.emailVerified) {
-        setSuccessMsg(
-          'Account created! Please check your inbox and verify your email address before signing in.'
-        );
-        onRegistered('/login');
+        setVerificationPending({
+          email: auth.currentUser.email || normalizedEmail,
+          role: res.role || accountType,
+          initialWarning: verificationWarning,
+        });
+        setCooldownSec(getVerificationCooldownSeconds(auth.currentUser.uid));
         return;
       }
+      const safeNext = extractNextPathFromSearch();
       setSuccessMsg('Account created successfully. Redirecting to your workspace...');
-      onRegistered(resolved?.redirectTo || res.redirectTo);
+      onRegistered(safeNext || resolved?.redirectTo || res.redirectTo);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to complete registration.';
       setError(msg);
     } finally {
+      submitLockRef.current = false;
       setBusy(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (resendingEmail || !auth.currentUser) return;
+    setResendingEmail(true);
+    setResendNotice(null);
+    try {
+      const safeNext = extractNextPathFromSearch();
+      await resendVerificationEmail({ continueUrl: getAuthContinueUrl(safeNext || '/') });
+      setCooldownSec(getVerificationCooldownSeconds(auth.currentUser.uid));
+      setResendNotice({
+        type: 'success',
+        text: `Verification email sent to ${auth.currentUser.email || verificationPending?.email}. Please check your inbox and spam folder.`,
+      });
+    } catch (err) {
+      setCooldownSec(getVerificationCooldownSeconds(auth.currentUser.uid));
+      setResendNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to send verification email.',
+      });
+    } finally {
+      setResendingEmail(false);
+    }
+  };
+
+  const handleCheckEmailVerified = async () => {
+    if (checkingVerified || !auth.currentUser) return;
+    setCheckingVerified(true);
+    setResendNotice(null);
+    try {
+      await auth.currentUser.reload().catch(() => undefined);
+      await auth.currentUser.getIdToken(true).catch(() => undefined);
+      const resolved = await refreshProfile();
+      if (auth.currentUser?.emailVerified) {
+        const safeNext = extractNextPathFromSearch();
+        if (resolved?.success && resolved.redirectTo) {
+          onRegistered(safeNext || resolved.redirectTo);
+        } else {
+          onRegistered(safeNext ? `/login?verified=1&next=${encodeURIComponent(safeNext)}` : '/login?verified=1');
+        }
+        return;
+      }
+      setResendNotice({
+        type: 'error',
+        text: 'Your email verification is still pending. Open the verification email in your inbox and click Verify My Account, then check again.',
+      });
+    } finally {
+      setCheckingVerified(false);
     }
   };
 
@@ -365,6 +525,11 @@ export function PublicRegisterView({
         await signInWithPopup(auth, provider);
       }
       const res = await registerPublicAccount(buildPayload());
+      try {
+        window.sessionStorage.removeItem('swas_pending_referral_code');
+      } catch {
+        // ignore
+      }
       const resolved = await refreshProfile();
       setSuccessMsg('Account created successfully. Redirecting to your workspace...');
       onRegistered(resolved?.redirectTo || res.redirectTo);
@@ -416,6 +581,121 @@ export function PublicRegisterView({
               </div>
             ) : null}
 
+            {verificationPending ? (
+              <div className="mt-6 space-y-5">
+                <div className="rounded-[12px] border border-[#15966b]/30 bg-[#eaf8f2] p-5 flex items-start gap-3.5">
+                  <MailCheck className="w-6 h-6 text-[#15966b] shrink-0 mt-0.5" />
+                  <div className="space-y-1.5 text-[13px] text-[#0c6949]">
+                    <p className="text-[15px] font-bold text-[#0b563c]">
+                      Check your email to activate your {verificationPending.role} account
+                    </p>
+                    <p>
+                      Your SWAS TASKS account profile has been created for{' '}
+                      <strong className="font-mono text-[#093e2c]">
+                        {verificationPending.email}
+                      </strong>
+                      .
+                    </p>
+                    <p>
+                      Open the verification email from Firebase / SWAS TASKS and click{' '}
+                      <strong>Verify My Account</strong> before accessing your dashboard.
+                    </p>
+                  </div>
+                </div>
+
+                {verificationPending.initialWarning ? (
+                  <div
+                    role="alert"
+                    className="rounded-[10px] border border-[#f0d590] bg-[#fff8e6] p-3.5 text-[13px] text-[#7a5200] flex items-start gap-2.5"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#d99527]" />
+                    <span>{verificationPending.initialWarning}</span>
+                  </div>
+                ) : null}
+
+                {resendNotice ? (
+                  <div
+                    className={`rounded-[10px] border p-3.5 text-[13px] ${
+                      resendNotice.type === 'success'
+                        ? 'border-[#bce8d4] bg-[#eaf8f2] text-[#15966b]'
+                        : 'border-[#f1c7c7] bg-[#fff0f0] text-[#d34552]'
+                    }`}
+                  >
+                    {resendNotice.text}
+                  </div>
+                ) : null}
+
+                <div className="rounded-[10px] bg-[#f8fbff] border border-[#dce5f0] p-4 text-[12px] text-[#42556f] space-y-1.5 leading-relaxed">
+                  <p className="font-semibold text-[#172b46]">Helpful tips if you do not see the email:</p>
+                  <p>1. Check your Spam, Junk, or Promotions folder.</p>
+                  <p>2. Make sure {verificationPending.email} is spelled correctly.</p>
+                  <p>
+                    3. Need support? Contact{' '}
+                    <a
+                      href={`mailto:${OFFICIAL_PLATFORM_EMAIL}`}
+                      className="font-mono text-[#1265c8] hover:underline"
+                    >
+                      {OFFICIAL_PLATFORM_EMAIL}
+                    </a>
+                    .
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  <button
+                    type="button"
+                    disabled={checkingVerified}
+                    onClick={() => void handleCheckEmailVerified()}
+                    className="w-full min-h-[44px] py-2.5 px-4 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${checkingVerified ? 'animate-spin' : ''}`} />
+                    <span>
+                      {checkingVerified ? 'Checking Verification...' : 'I Have Verified My Email'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={resendingEmail || cooldownSec > 0}
+                    onClick={() => void handleResendVerification()}
+                    className="w-full min-h-[44px] py-2.5 px-4 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Mail className="w-4 h-4" />
+                    <span>
+                      {resendingEmail
+                        ? 'Sending...'
+                        : cooldownSec > 0
+                        ? `Resend Available in ${cooldownSec}s`
+                        : 'Resend Verification Email'}
+                    </span>
+                  </button>
+
+                  <div className="grid sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/login')}
+                      className="min-h-[42px] py-2 px-4 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#172b46] text-[13px] font-semibold rounded-[9px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <span>Go to Sign In</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVerificationPending(null);
+                        setResendNotice(null);
+                        void logout();
+                      }}
+                      className="min-h-[42px] py-2 px-4 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#5b6d85] text-[13px] font-semibold rounded-[9px] inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Use Another Email</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <>
             {/* Role Selection Cards */}
             <div className="mt-6 grid sm:grid-cols-2 gap-3">
               <button
@@ -699,6 +979,34 @@ export function PublicRegisterView({
                         className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
                       />
                     </div>
+                    <div className="sm:col-span-2">
+                      <label htmlFor="reg-referral" className="block swas-label mb-1.5">
+                        Client Referral Code (Optional)
+                      </label>
+                      <input
+                        id="reg-referral"
+                        type="text"
+                        value={referralCode}
+                        onChange={(e) =>
+                          setReferralCode(e.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, ''))
+                        }
+                        placeholder="e.g. SWAS-CXXXXXX"
+                        className="w-full px-3.5 py-2.5 swas-input font-mono bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                      {referralCheck.checking ? (
+                        <p className="mt-1 text-[12px] text-[#5b6d85]">Verifying referral code...</p>
+                      ) : referralCheck.valid === true ? (
+                        <p className="mt-1 text-[12px] text-[#15966b] font-medium">
+                          {referralCheck.message}
+                        </p>
+                      ) : referralCheck.valid === false && referralCheck.message ? (
+                        <p className="mt-1 text-[12px] text-[#d34552]">{referralCheck.message}</p>
+                      ) : (
+                        <p className="mt-1 text-[12px] text-[#5b6d85]">
+                          If an existing SWAS TASKS client invited you, enter their code to attribute their $5 USD reward after your first approved task.
+                        </p>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <div className="pt-2 border-t border-[#e1e8f2] grid sm:grid-cols-2 gap-4">
@@ -954,6 +1262,8 @@ export function PublicRegisterView({
                   </a>
                 </div>
               </form>
+            )}
+              </>
             )}
           </div>
         </div>

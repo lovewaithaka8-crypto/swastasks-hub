@@ -718,6 +718,7 @@ export function ControlCentreWorkspace({ pathname }: { pathname: string }) {
                 adminUsers={adminUsers}
                 activityLogs={activityLogs}
                 securityEvents={securityEvents}
+                invitations={invitations}
                 emailTemplates={emailTemplates}
               />
             )

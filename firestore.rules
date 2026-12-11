@@ -386,7 +386,8 @@ service cloud.firestore {
           'uid', 'email', 'firstName', 'lastName', 'fullName', 'phone', 'country', 'region', 'town',
           'businessName', 'professionalTitle', 'experience', 'specialization', 'portfolioUrl',
           'accountType', 'status', 'verificationStatus', 'role', 'skills', 'reportCount',
-          'rating', 'completedTasks', 'lastLoginAt', 'createdAt', 'updatedAt'
+          'rating', 'completedTasks', 'referralCode', 'referredByCode', 'referredByUid', 'referredAt',
+          'lastLoginAt', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
@@ -408,6 +409,10 @@ service cloud.firestore {
         && (!('reportCount' in data) || (data.reportCount is number && data.reportCount >= 0))
         && (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5))
         && (!('completedTasks' in data) || (data.completedTasks is number && data.completedTasks >= 0))
+        && (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() >= 5 && data.referralCode.size() <= 32))
+        && (!('referredByCode' in data) || (data.referredByCode is string && data.referredByCode.size() <= 32))
+        && (!('referredByUid' in data) || (data.referredByUid is string && data.referredByUid.size() <= 128))
+        && (!('referredAt' in data) || (data.referredAt is string && data.referredAt.size() <= 64))
         && (!('lastLoginAt' in data) || (data.lastLoginAt is string && data.lastLoginAt.size() <= 64))
         && data.status in ['pending', 'active', 'suspended', 'banned', 'recovery_requested']
         && data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']
@@ -420,7 +425,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'clientId', 'ownerUid', 'name', 'companyName', 'email', 'phone', 'country', 'region', 'town',
           'businessDescription', 'accountTier', 'status', 'verificationStatus', 'totalProjects',
-          'openComplaints', 'createdAt', 'updatedAt'
+          'openComplaints', 'referralCode', 'referredByCode', 'referredByUid', 'referredAt',
+          'createdAt', 'updatedAt'
         ])
         && isValidId(data.clientId)
         && isValidId(data.ownerUid)
@@ -437,6 +443,10 @@ service cloud.firestore {
         && data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']
         && (!('totalProjects' in data) || (data.totalProjects is number && data.totalProjects >= 0))
         && (!('openComplaints' in data) || (data.openComplaints is number && data.openComplaints >= 0))
+        && (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() >= 5 && data.referralCode.size() <= 32))
+        && (!('referredByCode' in data) || (data.referredByCode is string && data.referredByCode.size() <= 32))
+        && (!('referredByUid' in data) || (data.referredByUid is string && data.referredByUid.size() <= 128))
+        && (!('referredAt' in data) || (data.referredAt is string && data.referredAt.size() <= 64))
         && data.createdAt is string && data.createdAt.size() <= 64
         && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
@@ -646,7 +656,7 @@ service cloud.firestore {
         ])
         && isValidId(data.transactionId)
         && isValidId(data.userId)
-        && data.type in ['client_payment', 'deposit', 'escrow_release', 'platform_fee', 'withdrawal_payout', 'refund', 'job_funding', 'advance_payment', 'balance_payment']
+        && data.type in ['client_payment', 'deposit', 'escrow_release', 'platform_fee', 'withdrawal_payout', 'refund', 'job_funding', 'advance_payment', 'balance_payment', 'referral_bonus']
         && data.amountKes is number && data.amountKes >= 0
         && (!('platformFeeKes' in data) || (data.platformFeeKes is number && data.platformFeeKes >= 0))
         && data.currency == 'KES'
@@ -957,7 +967,7 @@ service cloud.firestore {
         && isValidId(data.notificationId)
         && (!('recipientUid' in data) || isValidId(data.recipientUid))
         && (!('department' in data) || data.department in ['user_management', 'client_management', 'task_monitoring', 'bids_assignments', 'finance_control', 'api_management', 'activity_logs', 'platform_settings'])
-        && data.type in ['user_registration', 'client_registration', 'new_task', 'reported_account', 'dispute', 'withdrawal', 'failed_payment', 'api_failure', 'security_alert', 'system_error', 'staff_invitation', 'staff_verification', 'bid_update', 'assignment_update', 'message', 'job_funding', 'payment_release', 'gateway_alert', 'reconciliation_alert']
+        && data.type in ['user_registration', 'worker_registration', 'client_registration', 'new_task', 'reported_account', 'dispute', 'withdrawal', 'failed_payment', 'api_failure', 'security_alert', 'system_error', 'staff_invitation', 'staff_verification', 'bid_update', 'assignment_update', 'message', 'job_funding', 'payment_release', 'gateway_alert', 'reconciliation_alert', 'referral']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
         && data.read is bool
@@ -1158,6 +1168,103 @@ service cloud.firestore {
         && data.status in ['healthy', 'degraded', 'down']
         && data.message is string && data.message.size() <= 500
         && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidReferralCode(data) {
+      return data.keys().hasAll(['code', 'ownerUid', 'referrerFirstName', 'active', 'createdAt'])
+        && data.keys().hasOnly(['code', 'ownerUid', 'referrerFirstName', 'active', 'createdAt'])
+        && isValidId(data.code)
+        && data.code.size() >= 5 && data.code.size() <= 32
+        && isValidId(data.ownerUid)
+        && data.referrerFirstName is string && data.referrerFirstName.size() >= 1 && data.referrerFirstName.size() <= 80
+        && data.active is bool
+        && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidReferralRecord(data) {
+      return data.keys().hasAll(['referredClientUid', 'referredClientName', 'referredClientEmail', 'referrerUid', 'referrerName', 'referrerEmail', 'referralCode', 'status', 'qualificationStatus', 'rewardStatus', 'rewardUsd', 'rewardKes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'referredClientUid', 'referredClientName', 'referredClientEmail', 'referrerUid',
+          'referrerName', 'referrerEmail', 'referralCode', 'status', 'qualificationStatus',
+          'rewardStatus', 'rewardUsd', 'rewardKes', 'usdToKesRate', 'qualifyingTaskId',
+          'qualifyingTaskTitle', 'qualifiedAt', 'creditedAt', 'transactionId', 'flagReason',
+          'reviewedByUid', 'reviewedByEmail', 'reviewedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.referredClientUid)
+        && isValidId(data.referrerUid)
+        && data.referredClientUid != data.referrerUid
+        && data.referredClientName is string && data.referredClientName.size() >= 1 && data.referredClientName.size() <= 140
+        && data.referredClientEmail is string && data.referredClientEmail.size() <= 254
+        && data.referrerName is string && data.referrerName.size() >= 1 && data.referrerName.size() <= 140
+        && data.referrerEmail is string && data.referrerEmail.size() <= 254
+        && isValidId(data.referralCode)
+        && data.status in ['registered', 'qualified', 'credited', 'pending_fx', 'flagged', 'suspended']
+        && data.qualificationStatus in ['pending', 'qualified']
+        && data.rewardStatus in ['pending', 'credited', 'pending_fx', 'blocked']
+        && data.rewardUsd is number && data.rewardUsd >= 0 && data.rewardUsd <= 500
+        && data.rewardKes is number && data.rewardKes >= 0
+        && (!('usdToKesRate' in data) || (data.usdToKesRate is number && data.usdToKesRate >= 0 && data.usdToKesRate <= 1000))
+        && (!('qualifyingTaskId' in data) || (data.qualifyingTaskId is string && data.qualifyingTaskId.size() <= 128))
+        && (!('qualifyingTaskTitle' in data) || (data.qualifyingTaskTitle is string && data.qualifyingTaskTitle.size() <= 200))
+        && (!('qualifiedAt' in data) || (data.qualifiedAt is string && data.qualifiedAt.size() <= 64))
+        && (!('creditedAt' in data) || (data.creditedAt is string && data.creditedAt.size() <= 64))
+        && (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 128))
+        && (!('flagReason' in data) || (data.flagReason is string && data.flagReason.size() <= 500))
+        && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128))
+        && (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail.size() <= 254))
+        && (!('reviewedAt' in data) || (data.reviewedAt is string && data.reviewedAt.size() <= 64))
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidReferralTransaction(data) {
+      return data.keys().hasAll(['transactionId', 'referralId', 'referrerUid', 'referredClientUid', 'referralCode', 'taskId', 'amountUsd', 'amountKes', 'currency', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'transactionId', 'referralId', 'referrerUid', 'referrerEmail', 'referrerName',
+          'referredClientUid', 'referredClientName', 'referralCode', 'taskId', 'taskTitle',
+          'amountUsd', 'amountKes', 'usdToKesRate', 'currency', 'status', 'note',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.transactionId)
+        && isValidId(data.referralId)
+        && isValidId(data.referrerUid)
+        && isValidId(data.referredClientUid)
+        && data.referrerUid != data.referredClientUid
+        && (!('referrerEmail' in data) || (data.referrerEmail is string && data.referrerEmail.size() <= 254))
+        && (!('referrerName' in data) || (data.referrerName is string && data.referrerName.size() <= 140))
+        && (!('referredClientName' in data) || (data.referredClientName is string && data.referredClientName.size() <= 140))
+        && isValidId(data.referralCode)
+        && isValidId(data.taskId)
+        && (!('taskTitle' in data) || (data.taskTitle is string && data.taskTitle.size() <= 200))
+        && data.amountUsd is number && data.amountUsd >= 0 && data.amountUsd <= 500
+        && data.amountKes is number && data.amountKes >= 0
+        && (!('usdToKesRate' in data) || (data.usdToKesRate is number && data.usdToKesRate >= 0 && data.usdToKesRate <= 1000))
+        && data.currency in ['USD', 'KES']
+        && data.status in ['credited', 'pending_fx', 'reversed', 'blocked']
+        && (!('note' in data) || (data.note is string && data.note.size() <= 500))
+        && data.createdAt is string && data.createdAt.size() <= 64
+        && data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    function isValidReferralWalletCredit(walletId, existingData, incomingData) {
+      let refTxPath = /databases/$(database)/documents/referral_transactions/$(('refwd_' + request.auth.uid));
+      let deltaAvail = incomingData.availableBalanceKes - existingData.availableBalanceKes;
+      let deltaEarned = incomingData.totalEarnedKes - existingData.totalEarnedKes;
+      return isActivePublicUser()
+        && walletId != request.auth.uid
+        && incomingData.diff(existingData).affectedKeys().hasOnly(['availableBalanceKes', 'totalEarnedKes', 'updatedAt'])
+        && deltaAvail > 0
+        && deltaEarned > 0
+        && deltaAvail <= 100000
+        && (deltaAvail - deltaEarned) >= -0.02
+        && (deltaAvail - deltaEarned) <= 0.02
+        && existsAfter(refTxPath)
+        && getAfter(refTxPath).data.referrerUid == walletId
+        && getAfter(refTxPath).data.referredClientUid == request.auth.uid
+        && getAfter(refTxPath).data.status == 'credited'
+        && getAfter(refTxPath).data.amountKes > 0
+        && (deltaAvail - getAfter(refTxPath).data.amountKes) >= -0.02
+        && (deltaAvail - getAfter(refTxPath).data.amountKes) <= 0.02;
     }
 
     // --- Health Check Document ---
@@ -1361,13 +1468,18 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'firstName', 'lastName', 'fullName', 'phone', 'country', 'region', 'town',
             'businessName', 'professionalTitle', 'skills', 'experience', 'specialization',
-            'portfolioUrl', 'verificationStatus', 'lastLoginAt', 'updatedAt'
+            'portfolioUrl', 'verificationStatus', 'referralCode', 'referredByCode',
+            'referredByUid', 'referredAt', 'lastLoginAt', 'updatedAt'
           ])
           && incoming().uid == existing().uid
           && incoming().email == existing().email
           && incoming().accountType == existing().accountType
           && (!('role' in existing()) || incoming().role == existing().role)
           && incoming().status == existing().status
+          && (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode)
+          && (!('referredByCode' in existing()) || incoming().referredByCode == existing().referredByCode)
+          && (!('referredByUid' in existing()) || incoming().referredByUid == existing().referredByUid)
+          && (!('referredAt' in existing()) || incoming().referredAt == existing().referredAt)
           && (
             incoming().verificationStatus == existing().verificationStatus
             || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')
@@ -1436,12 +1548,16 @@ service cloud.firestore {
           isActivePublicUser()
           && existing().ownerUid == request.auth.uid
           && existing().status == 'active'
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'phone', 'country', 'region', 'town', 'businessDescription', 'verificationStatus', 'updatedAt'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'phone', 'country', 'region', 'town', 'businessDescription', 'verificationStatus', 'referralCode', 'referredByCode', 'referredByUid', 'referredAt', 'updatedAt'])
           && incoming().clientId == existing().clientId
           && incoming().ownerUid == existing().ownerUid
           && incoming().email == existing().email
           && incoming().accountTier == existing().accountTier
           && incoming().status == existing().status
+          && (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode)
+          && (!('referredByCode' in existing()) || incoming().referredByCode == existing().referredByCode)
+          && (!('referredByUid' in existing()) || incoming().referredByUid == existing().referredByUid)
+          && (!('referredAt' in existing()) || incoming().referredAt == existing().referredAt)
           && (
             incoming().verificationStatus == existing().verificationStatus
             || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')
@@ -1820,6 +1936,13 @@ service cloud.firestore {
             && incoming().reservedBalanceKes >= 0
             && (incoming().availableBalanceKes + incoming().reservedBalanceKes) == (existing().availableBalanceKes + (('reservedBalanceKes' in existing()) ? existing().reservedBalanceKes : 0))
           )
+          || isValidReferralWalletCredit(walletId, existing(), incoming())
+          || (
+            (isBootstrappedSuperAdmin() || (hasAdminDoc() && (hasDeptData(adminData(), 'finance_control') || hasDeptData(adminData(), 'client_management'))))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['availableBalanceKes', 'totalEarnedKes', 'updatedAt'])
+            && incoming().availableBalanceKes >= existing().availableBalanceKes
+            && incoming().totalEarnedKes >= existing().totalEarnedKes
+          )
           || (
             hasAdminDoc()
             && hasDeptData(adminData(), 'finance_control')
@@ -1854,7 +1977,18 @@ service cloud.firestore {
         || (hasAdminDoc() && (hasDeptData(adminData(), 'finance_control') || canFundJobData(adminData()) || canPayForJobData(adminData())));
       allow create: if isValidId(transactionId) && isValidTransaction(incoming()) && (
         isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && (canFundJobData(adminData()) || canPayForJobData(adminData())))
+        || (hasAdminDoc() && (canFundJobData(adminData()) || canPayForJobData(adminData()) || ((hasDeptData(adminData(), 'finance_control') || hasDeptData(adminData(), 'client_management')) && incoming().type == 'referral_bonus')))
+        || (
+          isActivePublicUser()
+          && transactionId == ('tx_ref_' + request.auth.uid)
+          && incoming().transactionId == transactionId
+          && incoming().type == 'referral_bonus'
+          && incoming().provider == 'referral_program'
+          && incoming().userId != request.auth.uid
+          && existsAfter(/databases/$(database)/documents/referral_transactions/$(('refwd_' + request.auth.uid)))
+          && getAfter(/databases/$(database)/documents/referral_transactions/$(('refwd_' + request.auth.uid))).data.referrerUid == incoming().userId
+          && getAfter(/databases/$(database)/documents/referral_transactions/$(('refwd_' + request.auth.uid))).data.amountKes == incoming().amountKes
+        )
       );
       allow update: if isValidId(transactionId) && isValidTransaction(incoming())
         && incoming().diff(existing()).affectedKeys().hasOnly(['reconciled'])
@@ -1871,6 +2005,114 @@ service cloud.firestore {
               || (hasDeptData(adminData(), 'finance_control') && (hasActionData(adminData(), 'update') || hasActionData(adminData(), 'edit') || hasActionData(adminData(), 'manage')))
             )
           )
+        );
+      allow delete: if false;
+    }
+
+    // --- Client Referral Programme ---
+    match /referral_codes/{code} {
+      allow get: if isValidId(code);
+      allow list: if (isSignedIn() && existing().ownerUid == request.auth.uid)
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && (hasDeptData(adminData(), 'client_management') || hasDeptData(adminData(), 'finance_control')));
+      allow create: if isValidId(code) && isValidReferralCode(incoming()) && incoming().code == code && (
+        (isActivePublicUser() && incoming().ownerUid == request.auth.uid && incoming().active == true)
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && (hasDeptData(adminData(), 'client_management') || hasDeptData(adminData(), 'finance_control')))
+      );
+      allow update, delete: if isValidId(code) && (
+        isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && (hasDeptData(adminData(), 'client_management') || hasDeptData(adminData(), 'finance_control')))
+      );
+    }
+
+    match /referrals/{referredClientUid} {
+      allow get: if isValidId(referredClientUid) && (
+        (isSignedIn() && (referredClientUid == request.auth.uid || existing().referrerUid == request.auth.uid))
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && (hasDeptData(adminData(), 'client_management') || hasDeptData(adminData(), 'finance_control')))
+      );
+      allow list: if (isSignedIn() && (existing().referredClientUid == request.auth.uid || existing().referrerUid == request.auth.uid))
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && (hasDeptData(adminData(), 'client_management') || hasDeptData(adminData(), 'finance_control')));
+      allow create: if isValidId(referredClientUid) && isValidReferralRecord(incoming())
+        && isActivePublicUser()
+        && referredClientUid == request.auth.uid
+        && incoming().referredClientUid == request.auth.uid
+        && incoming().referrerUid != request.auth.uid
+        && incoming().status == 'registered'
+        && incoming().qualificationStatus == 'pending'
+        && incoming().rewardStatus == 'pending'
+        && incoming().rewardKes == 0
+        && exists(/databases/$(database)/documents/referral_codes/$(incoming().referralCode))
+        && get(/databases/$(database)/documents/referral_codes/$(incoming().referralCode)).data.ownerUid == incoming().referrerUid
+        && get(/databases/$(database)/documents/referral_codes/$(incoming().referralCode)).data.active == true;
+      allow update: if isValidId(referredClientUid) && isValidReferralRecord(incoming())
+        && incoming().referredClientUid == existing().referredClientUid
+        && incoming().referrerUid == existing().referrerUid
+        && incoming().referralCode == existing().referralCode
+        && incoming().createdAt == existing().createdAt
+        && (
+          (
+            isActivePublicUser()
+            && referredClientUid == request.auth.uid
+            && existing().status == 'registered'
+            && existing().qualificationStatus == 'pending'
+            && existing().rewardStatus == 'pending'
+            && incoming().status in ['credited', 'pending_fx']
+            && incoming().qualificationStatus == 'qualified'
+            && incoming().rewardStatus == incoming().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'qualificationStatus', 'rewardStatus', 'rewardUsd', 'rewardKes',
+              'usdToKesRate', 'qualifyingTaskId', 'qualifyingTaskTitle', 'qualifiedAt',
+              'creditedAt', 'transactionId', 'updatedAt'
+            ])
+            && exists(/databases/$(database)/documents/tasks/$(incoming().qualifyingTaskId))
+            && get(/databases/$(database)/documents/tasks/$(incoming().qualifyingTaskId)).data.clientId == request.auth.uid
+            && existsAfter(/databases/$(database)/documents/referral_transactions/$(incoming().transactionId))
+          )
+          || isBootstrappedSuperAdmin()
+          || (hasAdminDoc() && (hasDeptData(adminData(), 'client_management') || hasDeptData(adminData(), 'finance_control')))
+        );
+      allow delete: if false;
+    }
+
+    match /referral_transactions/{txId} {
+      allow get: if isValidId(txId) && (
+        (isSignedIn() && (existing().referrerUid == request.auth.uid || existing().referredClientUid == request.auth.uid))
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && (hasDeptData(adminData(), 'client_management') || hasDeptData(adminData(), 'finance_control')))
+      );
+      allow list: if (isSignedIn() && (existing().referrerUid == request.auth.uid || existing().referredClientUid == request.auth.uid))
+        || isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && (hasDeptData(adminData(), 'client_management') || hasDeptData(adminData(), 'finance_control')));
+      allow create: if isValidId(txId) && isValidReferralTransaction(incoming())
+        && incoming().transactionId == txId
+        && (
+          (
+            isActivePublicUser()
+            && incoming().referredClientUid == request.auth.uid
+            && incoming().referrerUid != request.auth.uid
+            && txId == ('refwd_' + request.auth.uid)
+            && incoming().referralId == request.auth.uid
+            && incoming().status in ['credited', 'pending_fx']
+            && exists(/databases/$(database)/documents/referrals/$(request.auth.uid))
+            && get(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerUid == incoming().referrerUid
+            && existsAfter(/databases/$(database)/documents/referrals/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.qualificationStatus == 'qualified'
+          )
+          || isBootstrappedSuperAdmin()
+          || (hasAdminDoc() && (hasDeptData(adminData(), 'client_management') || hasDeptData(adminData(), 'finance_control')))
+        );
+      allow update: if isValidId(txId) && isValidReferralTransaction(incoming())
+        && incoming().transactionId == existing().transactionId
+        && incoming().referralId == existing().referralId
+        && incoming().referrerUid == existing().referrerUid
+        && incoming().referredClientUid == existing().referredClientUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          isBootstrappedSuperAdmin()
+          || (hasAdminDoc() && (hasDeptData(adminData(), 'client_management') || hasDeptData(adminData(), 'finance_control')))
         );
       allow delete: if false;
     }
@@ -2144,7 +2386,7 @@ service cloud.firestore {
       allow list: if isAnyAdmin();
       allow create: if isValidId(eventId) && isValidActivityLog(incoming()) && incoming().actorId == request.auth.uid && (
         (isActivePublicUser() && incoming().action in ['PUBLIC_USER_REGISTERED', 'PUBLIC_TASK_POSTED', 'PUBLIC_BID_SUBMITTED', 'PUBLIC_BID_RESPONDED', 'PUBLIC_WORK_SUBMITTED', 'PUBLIC_SUBMISSION_REVIEWED', 'PUBLIC_WITHDRAWAL_REQUESTED', 'PUBLIC_DISPUTE_OPENED', 'PUBLIC_PROFILE_UPDATED'])
-        || (isEmailVerified() && isActivePublicUser() && incoming().action == 'CLIENT_INVITATION_ACCEPTED')
+        || (isEmailVerified() && isActivePublicUser() && incoming().action in ['CLIENT_INVITATION_ACCEPTED', 'WORKER_INVITATION_ACCEPTED'])
         || (isEmailVerified() && incoming().action == 'STAFF_INVITATION_ACCEPTED' && exists(adminDocPath()))
         || isAnyAdmin()
       );
@@ -2384,7 +2626,7 @@ service cloud.firestore {
       allow create: if isValidId(notificationId) && isValidNotification(incoming()) && (
         (
           isActivePublicUser()
-          && incoming().type in ['user_registration', 'client_registration', 'new_task', 'bid_update', 'assignment_update', 'message', 'withdrawal']
+          && incoming().type in ['user_registration', 'worker_registration', 'client_registration', 'new_task', 'bid_update', 'assignment_update', 'message', 'withdrawal', 'referral']
           && incoming().read == false
         )
         || (

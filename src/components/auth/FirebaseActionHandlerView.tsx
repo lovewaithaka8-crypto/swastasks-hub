@@ -7,6 +7,7 @@ import {
   EyeOff,
   KeyRound,
   Lock,
+  Mail,
   MailCheck,
   RefreshCw,
   ShieldAlert,
@@ -17,12 +18,15 @@ import {
   checkActionCode,
   confirmPasswordReset,
   reload,
-  sendPasswordResetEmail,
   verifyPasswordResetCode,
 } from 'firebase/auth';
 import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
-import { auth } from '../../lib/firebase';
+import {
+  auth,
+  getAuthContinueUrl,
+  getVerificationCooldownSeconds,
+} from '../../lib/firebase';
 import { apiFetch } from '../../services/firestoreService';
 import { PublicFooter } from '../public/PublicFooter';
 import { PublicHeader } from '../public/PublicHeader';
@@ -39,7 +43,9 @@ type SupportedActionMode =
 
 const ALLOWED_CONTINUE_ORIGINS = new Set([
   'https://swastasks-hub.vercel.app',
+  'https://www.swastasks-hub.vercel.app',
   'https://swas-tasks-org.vercel.app',
+  'https://www.swas-tasks-org.vercel.app',
 ]);
 
 function resolveSafeContinueTarget(raw: string | null): string | null {
@@ -63,13 +69,17 @@ function resolveSafeContinueTarget(raw: string | null): string | null {
   return null;
 }
 
-function formatFirebaseActionError(err: unknown): string {
+function formatFirebaseActionError(err: unknown, mode: SupportedActionMode | ''): string {
   const raw = err instanceof Error ? err.message : String(err);
   if (raw.includes('auth/expired-action-code')) {
-    return 'This security link has expired. Please request a fresh link from Sign In or your account security settings.';
+    return mode === 'verifyEmail'
+      ? 'This email verification link has expired. Request a new verification email below or sign in to send another link.'
+      : 'This security link has expired. Please request a fresh link from Sign In or your account security settings.';
   }
   if (raw.includes('auth/invalid-action-code')) {
-    return 'This security link is invalid or has already been used.';
+    return mode === 'verifyEmail'
+      ? 'This verification link is invalid or has already been used. If your email is already verified, sign in to access your workspace; otherwise request a fresh verification email.'
+      : 'This security link is invalid or has already been used.';
   }
   if (raw.includes('auth/user-disabled')) {
     return `This account has been suspended. Contact ${OFFICIAL_PLATFORM_EMAIL} for assistance.`;
@@ -83,11 +93,17 @@ function formatFirebaseActionError(err: unknown): string {
   if (raw.includes('auth/too-many-requests')) {
     return 'Too many attempts detected. Please wait a few minutes and try again.';
   }
-  return raw || 'Unable to verify this security link.';
+  return 'Unable to verify this security link. Please request a fresh email link and try again.';
 }
 
 export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerViewProps) {
-  const { firebaseUser, resolvedRedirect, refreshProfile } = useAuth();
+  const {
+    firebaseUser,
+    resolvedRedirect,
+    resendVerificationEmail,
+    sendResetEmail,
+    refreshProfile,
+  } = useAuth();
 
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const mode = (params.get('mode') || '').trim() as SupportedActionMode | '';
@@ -105,6 +121,17 @@ export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerV
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [targetEmail, setTargetEmail] = useState<string | null>(null);
   const [previousEmail, setPreviousEmail] = useState<string | null>(null);
+
+  // Resend / check state for unverified signed-in sessions
+  const [resending, setResending] = useState(false);
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [resendFeedback, setResendFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [cooldownSec, setCooldownSec] = useState<number>(() =>
+    getVerificationCooldownSeconds(auth.currentUser?.uid)
+  );
 
   // Password reset state
   const [newPassword, setNewPassword] = useState('');
@@ -126,6 +153,15 @@ export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerV
   };
 
   useEffect(() => {
+    if (!firebaseUser?.uid) return;
+    setCooldownSec(getVerificationCooldownSeconds(firebaseUser.uid));
+    const timer = window.setInterval(() => {
+      setCooldownSec(getVerificationCooldownSeconds(firebaseUser.uid));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [firebaseUser?.uid, resendFeedback]);
+
+  useEffect(() => {
     let active = true;
 
     const processAction = async () => {
@@ -137,11 +173,30 @@ export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerV
           mode !== 'verifyAndChangeEmail' &&
           mode !== 'recoverEmail')
       ) {
+        if (auth.currentUser) {
+          await reload(auth.currentUser).catch(() => undefined);
+          if (auth.currentUser.emailVerified) {
+            await auth.currentUser.getIdToken(true).catch(() => undefined);
+            await refreshProfile().catch(() => undefined);
+            if (!active) return;
+            setTargetEmail(auth.currentUser.email || null);
+            setPhase('success');
+            setStatusTitle('Email Address Verified');
+            setStatusMessage(
+              'Your SWAS TASKS email address is already verified. You can proceed to your workspace.'
+            );
+            return;
+          }
+        }
         if (!active) return;
         setPhase('error');
-        setStatusTitle('Invalid Security Request');
+        setStatusTitle(
+          auth.currentUser ? 'Email Verification Pending' : 'Email Verification Link Required'
+        );
         setErrorMessage(
-          'This URL is missing required security verification parameters. Return to Sign In or request a new link.'
+          auth.currentUser
+            ? `Your account (${auth.currentUser.email}) is not verified yet. Open the verification link sent to your inbox or request a fresh verification email below.`
+            : 'Open the verification button directly from your SWAS TASKS email, or sign in to request a fresh verification link.'
         );
         return;
       }
@@ -151,6 +206,8 @@ export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerV
 
       try {
         if (mode === 'verifyEmail') {
+          const actionInfo = await checkActionCode(auth, oobCode).catch(() => null);
+          const verifiedEmail = actionInfo?.data?.email || auth.currentUser?.email || null;
           await applyActionCode(auth, oobCode);
           if (auth.currentUser) {
             try {
@@ -162,10 +219,11 @@ export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerV
             }
           }
           if (!active) return;
+          setTargetEmail(verifiedEmail);
           setPhase('success');
           setStatusTitle('Email Address Verified');
           setStatusMessage(
-            'Your SWAS TASKS email address has been verified. You can now access your workspace.'
+            'Your SWAS TASKS email address has been verified. You can now sign in and access your workspace.'
           );
           return;
         }
@@ -232,10 +290,30 @@ export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerV
           );
         }
       } catch (err) {
+        const rawErr = err instanceof Error ? err.message : String(err);
+        if (
+          mode === 'verifyEmail' &&
+          rawErr.includes('auth/invalid-action-code') &&
+          auth.currentUser
+        ) {
+          await reload(auth.currentUser).catch(() => undefined);
+          if (auth.currentUser.emailVerified) {
+            await auth.currentUser.getIdToken(true).catch(() => undefined);
+            await refreshProfile().catch(() => undefined);
+            if (!active) return;
+            setTargetEmail(auth.currentUser.email || null);
+            setPhase('success');
+            setStatusTitle('Email Address Verified');
+            setStatusMessage(
+              'Your SWAS TASKS email address is already verified. You can now access your workspace.'
+            );
+            return;
+          }
+        }
         if (!active) return;
         setPhase('error');
         setStatusTitle('Verification Link Unsuccessful');
-        setErrorMessage(formatFirebaseActionError(err));
+        setErrorMessage(formatFirebaseActionError(err, mode));
       }
     };
 
@@ -286,7 +364,7 @@ export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerV
         'Your SWAS TASKS password has been reset. Use your new password to sign in.'
       );
     } catch (err) {
-      setErrorMessage(formatFirebaseActionError(err));
+      setErrorMessage(formatFirebaseActionError(err, 'resetPassword'));
     } finally {
       setSubmittingReset(false);
     }
@@ -297,28 +375,87 @@ export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerV
     setSendingRecoveryReset(true);
     setRecoveryResetNote(null);
     try {
-      await sendPasswordResetEmail(auth, targetEmail, {
-        url: `${window.location.origin}/auth/action`,
-        handleCodeInApp: false,
-      });
+      await sendResetEmail(targetEmail);
       setRecoveryResetNote(
         `A password reset email has been dispatched to ${targetEmail} so you can lock down your account.`
       );
     } catch (err) {
-      setRecoveryResetNote(formatFirebaseActionError(err));
+      setRecoveryResetNote(formatFirebaseActionError(err, 'resetPassword'));
     } finally {
       setSendingRecoveryReset(false);
     }
   };
 
-  const primaryNextPath =
-    safeContinuePath ||
-    (firebaseUser && resolvedRedirect ? resolvedRedirect : '/login');
+  const handleResendVerification = async () => {
+    if (resending || !firebaseUser) return;
+    setResending(true);
+    setResendFeedback(null);
+    try {
+      await resendVerificationEmail({ continueUrl: getAuthContinueUrl('/') });
+      setCooldownSec(getVerificationCooldownSeconds(firebaseUser.uid));
+      setResendFeedback({
+        type: 'success',
+        text: `A fresh verification link was sent to ${firebaseUser.email || 'your email'}. Check your inbox and spam folder.`,
+      });
+    } catch (err) {
+      setCooldownSec(getVerificationCooldownSeconds(firebaseUser.uid));
+      setResendFeedback({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Unable to send verification email right now.',
+      });
+    } finally {
+      setResending(false);
+    }
+  };
 
-  const primaryNextLabel =
-    primaryNextPath === '/login'
-      ? 'Continue to Sign In'
-      : 'Continue to Workspace';
+  const handleCheckVerificationStatus = async () => {
+    if (!firebaseUser || checkingStatus) return;
+    setCheckingStatus(true);
+    setResendFeedback(null);
+    try {
+      await reload(firebaseUser).catch(() => undefined);
+      await firebaseUser.getIdToken(true).catch(() => undefined);
+      await refreshProfile().catch(() => undefined);
+      if (auth.currentUser?.emailVerified) {
+        setTargetEmail(auth.currentUser.email || null);
+        setPhase('success');
+        setStatusTitle('Email Address Verified');
+        setStatusMessage(
+          'Your SWAS TASKS email address is verified. You can now open your workspace.'
+        );
+      } else {
+        setResendFeedback({
+          type: 'error',
+          text: 'Your email is not verified yet. Open the latest verification email in your inbox and click Verify My Account.',
+        });
+      }
+    } finally {
+      setCheckingStatus(false);
+    }
+  };
+
+  const hasActiveWorkspaceRedirect = Boolean(
+    firebaseUser &&
+      resolvedRedirect &&
+      resolvedRedirect !== '/login' &&
+      resolvedRedirect !== '/register'
+  );
+
+  const primaryNextPath = hasActiveWorkspaceRedirect
+    ? safeContinuePath && safeContinuePath !== '/' && !safeContinuePath.startsWith('/verify-email')
+      ? safeContinuePath
+      : (resolvedRedirect as string)
+    : safeContinuePath && safeContinuePath !== '/' && !safeContinuePath.startsWith('/verify-email')
+    ? mode === 'verifyEmail'
+      ? `/login?verified=1&next=${encodeURIComponent(safeContinuePath)}`
+      : safeContinuePath
+    : mode === 'verifyEmail'
+    ? '/login?verified=1'
+    : '/login';
+
+  const primaryNextLabel = hasActiveWorkspaceRedirect
+    ? 'Continue to Workspace'
+    : 'Continue to Sign In';
 
   return (
     <div className="min-h-screen bg-[#f3f6fa] text-[#172b46] flex flex-col">
@@ -523,7 +660,7 @@ export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerV
                     <button
                       type="button"
                       onClick={() => navigate(primaryNextPath)}
-                      className="flex-1 py-2.5 px-4 rounded-[10px] bg-[#1265c8] hover:bg-[#0d52a7] text-white text-[14px] font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
+                      className="flex-1 min-h-[44px] py-2.5 px-4 rounded-[10px] bg-[#1265c8] hover:bg-[#0d52a7] text-white text-[14px] font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
                     >
                       <span>{primaryNextLabel}</span>
                       <ArrowRight className="w-4 h-4 shrink-0" />
@@ -531,7 +668,7 @@ export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerV
                     <button
                       type="button"
                       onClick={() => navigate('/')}
-                      className="px-4 py-2.5 rounded-[10px] border border-[#d6e0ec] bg-white hover:bg-[#f6f9fd] text-[13px] font-medium text-[#43556d] whitespace-nowrap"
+                      className="min-h-[44px] px-4 py-2.5 rounded-[10px] border border-[#d6e0ec] bg-white hover:bg-[#f6f9fd] text-[13px] font-medium text-[#43556d] whitespace-nowrap cursor-pointer"
                     >
                       SWAS Home
                     </button>
@@ -547,33 +684,82 @@ export function FirebaseActionHandlerView({ onNavigate }: FirebaseActionHandlerV
                   >
                     <AlertCircle className="w-5 h-5 shrink-0 mt-0.5 text-[#d64545]" />
                     <div className="space-y-1">
-                      <p className="font-semibold">Action Could Not Be Completed</p>
+                      <p className="font-semibold">
+                        {firebaseUser && !firebaseUser.emailVerified
+                          ? 'Email Verification Required'
+                          : 'Action Could Not Be Completed'}
+                      </p>
                       <p>{errorMessage}</p>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => navigate('/login')}
-                      className="flex-1 min-h-[44px] py-2.5 px-4 rounded-[10px] bg-[#1265c8] hover:bg-[#0d52a7] text-white text-[14px] font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+                  {resendFeedback && (
+                    <div
+                      className={`rounded-[10px] border p-3.5 text-[13px] ${
+                        resendFeedback.type === 'success'
+                          ? 'border-[#15966b]/25 bg-[#15966b]/8 text-[#0c6949]'
+                          : 'border-[#d64545]/25 bg-[#d64545]/5 text-[#a72c2c]'
+                      }`}
                     >
-                      <span>Go to Sign In</span>
-                      <ArrowRight className="w-4 h-4 shrink-0" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigate('/forgot-password')}
-                      className="min-h-[44px] px-4 py-2.5 rounded-[10px] border border-[#d6e0ec] bg-white hover:bg-[#f6f9fd] text-[13px] font-medium text-[#43556d] whitespace-nowrap cursor-pointer"
-                    >
-                      Request New Reset
-                    </button>
-                  </div>
+                      {resendFeedback.text}
+                    </div>
+                  )}
+
+                  {firebaseUser && !firebaseUser.emailVerified ? (
+                    <div className="space-y-2.5">
+                      <button
+                        type="button"
+                        disabled={resending || cooldownSec > 0}
+                        onClick={() => void handleResendVerification()}
+                        className="w-full min-h-[44px] py-2.5 px-4 rounded-[10px] bg-[#1265c8] hover:bg-[#0d52a7] text-white text-[14px] font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-60 cursor-pointer"
+                      >
+                        <Mail className="w-4 h-4 shrink-0" />
+                        <span>
+                          {resending
+                            ? 'Sending Verification Email...'
+                            : cooldownSec > 0
+                            ? `Resend Available in ${cooldownSec}s`
+                            : 'Resend Verification Email'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={checkingStatus}
+                        onClick={() => void handleCheckVerificationStatus()}
+                        className="w-full min-h-[44px] px-4 py-2.5 rounded-[10px] border border-[#d6e0ec] bg-white hover:bg-[#f6f9fd] text-[13px] font-medium text-[#172b46] flex items-center justify-center gap-2 whitespace-nowrap disabled:opacity-60 cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`w-4 h-4 shrink-0 ${checkingStatus ? 'animate-spin' : ''}`}
+                        />
+                        <span>
+                          {checkingStatus ? 'Checking Verification...' : 'I Have Verified My Email'}
+                        </span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => navigate('/login')}
+                        className="flex-1 min-h-[44px] py-2.5 px-4 rounded-[10px] bg-[#1265c8] hover:bg-[#0d52a7] text-white text-[14px] font-medium transition-colors flex items-center justify-center gap-2 whitespace-nowrap cursor-pointer"
+                      >
+                        <span>Go to Sign In</span>
+                        <ArrowRight className="w-4 h-4 shrink-0" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate('/forgot-password')}
+                        className="min-h-[44px] px-4 py-2.5 rounded-[10px] border border-[#d6e0ec] bg-white hover:bg-[#f6f9fd] text-[13px] font-medium text-[#43556d] whitespace-nowrap cursor-pointer"
+                      >
+                        Reset Password
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
-              <div className="pt-3 border-t border-[#e8eef5] flex items-center justify-between gap-2 text-[11px] text-[#6d7e95]">
-                <span>Official Sender: {OFFICIAL_PLATFORM_EMAIL}</span>
+              <div className="pt-3 border-t border-[#e8eef5] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6d7e95]">
+                <span>Support: {OFFICIAL_PLATFORM_EMAIL}</span>
                 <span>SWAS TASKS Security</span>
               </div>
             </div>

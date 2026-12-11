@@ -1437,6 +1437,9 @@ const financeSettingsSchema = z.object({
   defaultFixedFeeKes: z.number().min(0).max(50000).optional(),
   withdrawalsPaused: z.boolean().optional(),
   emergencyPauseReason: z.string().max(400).optional(),
+  referralProgramEnabled: z.boolean().optional(),
+  referralRewardUsd: z.number().min(1).max(500).optional(),
+  usdToKesRate: z.number().min(0).max(1000).optional(),
 });
 
 clientFinanceRouter.patch(

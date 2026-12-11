@@ -21,6 +21,118 @@ export const EMAIL_THEME_COLORS = {
   softSurface: '#F8FAFC',
 } as const;
 
+export function resolveCanonicalAppBase(): string {
+  return OFFICIAL_PLATFORM_URL.replace(/\/+$/, '');
+}
+
+const TRUSTED_EXTERNAL_AUTH_ORIGINS = new Set([
+  'https://swastasks-hub.vercel.app',
+  'https://www.swastasks-hub.vercel.app',
+  'https://swas-tasks-org.vercel.app',
+  'https://www.swas-tasks-org.vercel.app',
+]);
+
+export function resolveSafeCanonicalOrigin(origin?: string): string {
+  if (!origin || !/^https?:\/\//i.test(origin.trim())) {
+    return resolveCanonicalAppBase();
+  }
+  try {
+    const parsed = new URL(origin.trim());
+    if (TRUSTED_EXTERNAL_AUTH_ORIGINS.has(parsed.origin.toLowerCase())) {
+      return parsed.origin;
+    }
+  } catch {
+    // Fallback to official production domain
+  }
+  return resolveCanonicalAppBase();
+}
+
+export function normalizeCanonicalUrl(rawUrl?: string | null, fallbackPath = '/'): string {
+  const base = resolveCanonicalAppBase();
+  const safeFallback = fallbackPath.startsWith('/') ? fallbackPath : `/${fallbackPath}`;
+  if (!rawUrl || !rawUrl.trim()) {
+    return `${base}${safeFallback}`;
+  }
+  const trimmed = rawUrl.trim();
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return `${base}${trimmed}`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    // Preserve external verified Firebase/Google Auth verification links untouched
+    if (
+      host.endsWith('.firebaseapp.com') ||
+      host.endsWith('.google.com') ||
+      host.endsWith('.googleapis.com')
+    ) {
+      return trimmed;
+    }
+    // Always rewrite localhost, 127.0.0.1, or temporary Vercel preview domains to canonical production URL
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.endsWith('.vercel.app') ||
+      TRUSTED_EXTERNAL_AUTH_ORIGINS.has(parsed.origin.toLowerCase())
+    ) {
+      const origin = TRUSTED_EXTERNAL_AUTH_ORIGINS.has(parsed.origin.toLowerCase())
+        ? parsed.origin
+        : base;
+      return `${origin}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+    return trimmed;
+  } catch {
+    return `${base}${safeFallback}`;
+  }
+}
+
+export function buildInvitationAcceptUrl(token: string, origin?: string): string {
+  const base = resolveSafeCanonicalOrigin(origin);
+  return `${base}/invitation/accept?token=${encodeURIComponent(token.trim())}`;
+}
+
+export function buildReferralLink(referralCode: string, origin?: string): string {
+  const base = resolveSafeCanonicalOrigin(origin);
+  return `${base}/register?ref=${encodeURIComponent(referralCode.trim().toUpperCase())}`;
+}
+
+export function buildPublicTaskUrl(taskId: string, origin?: string): string {
+  const base = resolveSafeCanonicalOrigin(origin);
+  return `${base}/tasks/${encodeURIComponent(taskId.trim())}`;
+}
+
+export function buildShortUniversalUrl(shortCode: string, origin?: string): string {
+  const base = resolveSafeCanonicalOrigin(origin);
+  return `${base}/u/${encodeURIComponent(shortCode.trim())}`;
+}
+
+export function buildProposalUrl(proposalId: string, origin?: string): string {
+  const base = resolveSafeCanonicalOrigin(origin);
+  return `${base}/proposals/${encodeURIComponent(proposalId.trim())}`;
+}
+
+export function buildAssignmentWorkspaceUrl(assignmentId: string, origin?: string): string {
+  const base = resolveSafeCanonicalOrigin(origin);
+  return `${base}/assignments/${encodeURIComponent(assignmentId.trim())}`;
+}
+
+export function buildDocumentUrl(docId: string, origin?: string): string {
+  const base = resolveSafeCanonicalOrigin(origin);
+  return `${base}/documents/${encodeURIComponent(docId.trim())}`;
+}
+
+export function buildDisputeUrl(disputeId: string, origin?: string): string {
+  const base = resolveSafeCanonicalOrigin(origin);
+  return `${base}/disputes/${encodeURIComponent(disputeId.trim())}`;
+}
+
+export function buildAdminRouteUrl(dept: string, sub?: string, origin?: string): string {
+  const base = resolveSafeCanonicalOrigin(origin);
+  const cleanDept = dept.replace(/^\/+|\/+$/g, '');
+  const cleanSub = sub ? `/${sub.replace(/^\/+|\/+$/g, '')}` : '';
+  return `${base}/control-centre#/${cleanDept}${cleanSub}`;
+}
+
 export type EmailScope = 'public_website' | 'control_centre';
 
 export type EmailTemplateCategory =
@@ -103,18 +215,18 @@ export const FIREBASE_AUTH_EMAIL_TEMPLATES: FirebaseAuthTemplateSpec[] = [
     description:
       'Sent by Firebase Authentication when a user registers with email & password or requests verification.',
     actionMode: 'verifyEmail',
-    actionUrl: `${OFFICIAL_PLATFORM_URL}/auth/action`,
-    subject: 'Welcome to SWAS TASKS – Verify Your Email Address',
-    heading: 'Welcome to a smarter way to work.',
+    actionUrl: `${OFFICIAL_PLATFORM_URL}/verify-email`,
+    subject: 'Verify Your SWAS TASKS Account (%EMAIL%)',
+    heading: 'Verify your SWAS TASKS account.',
     greeting: 'Hello %DISPLAY_NAME%,',
     bodyParagraphs: [
-      "We're delighted to welcome you to SWAS TASKS. Your journey towards new opportunities, productivity and growth starts here.",
-      'One quick step remains: verify your email address (%EMAIL%) to complete your account registration.',
+      'Thank you for registering on SWAS TASKS. To protect your account identity and unlock your workspace access, we require email address verification before enabling account sign-in and financial features.',
+      'Please verify %EMAIL% by clicking the button below. If you have questions or did not create this account, contact sswastasksorg@gmail.com.',
     ],
-    ctaLabel: 'VERIFY MY EMAIL ADDRESS →',
+    ctaLabel: 'VERIFY MY ACCOUNT →',
     securityNotice:
-      'This verification link expires in 24 hours. If you did not create a SWAS TASKS account, please ignore this email or contact sswastasksorg@gmail.com.',
-    footerNote: `If you did not register for SWAS TASKS, you can safely ignore this message.\n${OFFICIAL_PLATFORM_NAME}\n${OFFICIAL_PLATFORM_SLOGAN}\n© 2026 ${OFFICIAL_PLATFORM_NAME}. All rights reserved.`,
+      'Expiration Notice: This verification link expires automatically for your security (within 24 hours). Never forward this link. Contact sswastasksorg@gmail.com if you did not register on SWAS TASKS.',
+    footerNote: `If you did not register for SWAS TASKS, you can safely ignore this message or email ${OFFICIAL_PLATFORM_EMAIL}.\n${OFFICIAL_PLATFORM_NAME}\n${OFFICIAL_PLATFORM_SLOGAN}\n© 2026 ${OFFICIAL_PLATFORM_NAME}. All rights reserved.`,
     supportedPlaceholders: ['%DISPLAY_NAME%', '%EMAIL%', '%LINK%'],
   },
   {
@@ -124,7 +236,7 @@ export const FIREBASE_AUTH_EMAIL_TEMPLATES: FirebaseAuthTemplateSpec[] = [
     description:
       'Sent by Firebase Authentication when a user requests a password reset on /login or /forgot-password.',
     actionMode: 'resetPassword',
-    actionUrl: `${OFFICIAL_PLATFORM_URL}/auth/action`,
+    actionUrl: `${OFFICIAL_PLATFORM_URL}/verify-email`,
     subject: 'SWAS TASKS – Password Reset Request',
     heading: "Let's get you back into your account.",
     greeting: 'Hello %DISPLAY_NAME%,',
@@ -133,8 +245,8 @@ export const FIREBASE_AUTH_EMAIL_TEMPLATES: FirebaseAuthTemplateSpec[] = [
     ],
     ctaLabel: 'RESET MY PASSWORD →',
     securityNotice:
-      "Didn't request a password reset? Ignore this email. Your current password will remain unchanged.",
-    footerNote: `${OFFICIAL_PLATFORM_NAME} | Secure. Reliable. Professional.`,
+      "Expiration Notice: Password reset links expire automatically for security. Didn't request a password reset? Ignore this email or contact sswastasksorg@gmail.com.",
+    footerNote: `${OFFICIAL_PLATFORM_NAME} | Secure. Reliable. Professional. | Support: ${OFFICIAL_PLATFORM_EMAIL}`,
     supportedPlaceholders: ['%DISPLAY_NAME%', '%EMAIL%', '%LINK%'],
   },
   {
@@ -144,7 +256,7 @@ export const FIREBASE_AUTH_EMAIL_TEMPLATES: FirebaseAuthTemplateSpec[] = [
     description:
       'Sent by Firebase Authentication via verifyBeforeUpdateEmail to confirm a new sign-in email address.',
     actionMode: 'verifyAndChangeEmail',
-    actionUrl: `${OFFICIAL_PLATFORM_URL}/auth/action`,
+    actionUrl: `${OFFICIAL_PLATFORM_URL}/verify-email`,
     subject: 'SWAS TASKS – Confirm Your Email Address Change',
     heading: 'Confirm your new email address.',
     greeting: 'Hello %DISPLAY_NAME%,',
@@ -153,8 +265,8 @@ export const FIREBASE_AUTH_EMAIL_TEMPLATES: FirebaseAuthTemplateSpec[] = [
       'Please confirm this change using the secure action button below.',
     ],
     ctaLabel: 'CONFIRM EMAIL CHANGE →',
-    securityNotice: 'If you did not request this change, contact our support team immediately.',
-    footerNote: `${OFFICIAL_PLATFORM_NAME} | Your account, your control.`,
+    securityNotice: `If you did not request this change, contact ${OFFICIAL_PLATFORM_EMAIL} immediately.`,
+    footerNote: `${OFFICIAL_PLATFORM_NAME} | Your account, your control. | Support: ${OFFICIAL_PLATFORM_EMAIL}`,
     supportedPlaceholders: ['%DISPLAY_NAME%', '%EMAIL%', '%LINK%'],
   },
   {
@@ -164,7 +276,7 @@ export const FIREBASE_AUTH_EMAIL_TEMPLATES: FirebaseAuthTemplateSpec[] = [
     description:
       'Sent by Firebase Authentication to the previous email address when a sign-in email change occurs, allowing safe rollback.',
     actionMode: 'recoverEmail',
-    actionUrl: `${OFFICIAL_PLATFORM_URL}/auth/action`,
+    actionUrl: `${OFFICIAL_PLATFORM_URL}/verify-email`,
     subject: 'Important: Protect Your SWAS TASKS Account',
     heading: 'Secure your account.',
     greeting: 'Hello %DISPLAY_NAME%,',
@@ -172,7 +284,7 @@ export const FIREBASE_AUTH_EMAIL_TEMPLATES: FirebaseAuthTemplateSpec[] = [
       'Your SWAS TASKS account email address (%EMAIL%) was recently changed. If you did not authorize this activity, use the secure recovery link below to restore your previous email address where Firebase supports this action.',
     ],
     ctaLabel: 'RECOVER MY ACCOUNT →',
-    securityNotice: 'Please contact SWAS TASKS support if you notice suspicious activity.',
+    securityNotice: `Please contact ${OFFICIAL_PLATFORM_EMAIL} immediately if you notice suspicious activity.`,
     footerNote: `Emergency recovery protection · ${OFFICIAL_PLATFORM_NAME} (${OFFICIAL_PLATFORM_EMAIL})`,
     supportedPlaceholders: ['%DISPLAY_NAME%', '%EMAIL%', '%LINK%'],
   },
@@ -208,8 +320,8 @@ export const PUBLIC_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
     defaultSubject: '%PLATFORM_NAME% – Verify Your Email Address (%EMAIL%)',
     defaultBody:
       'Hello %DISPLAY_NAME%, please verify your email address (%EMAIL%) to activate your account, unlock client and worker features, and protect your account.',
-    defaultCtaLabel: 'VERIFY MY EMAIL ADDRESS →',
-    defaultCtaPath: '/auth/action',
+    defaultCtaLabel: 'VERIFY MY ACCOUNT →',
+    defaultCtaPath: '/verify-email',
     defaultFooter: `Verification support: ${OFFICIAL_PLATFORM_EMAIL}.`,
     securityNote: 'If you did not create a SWAS TASKS account, ignore this email or report it to sswastasksorg@gmail.com.',
     variables: ['%DISPLAY_NAME%', '%EMAIL%', '%LINK%', '%PLATFORM_NAME%'],
@@ -263,7 +375,7 @@ export const PUBLIC_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
     defaultBody:
       'Hello %DISPLAY_NAME%, your %PLATFORM_NAME% sign-in email (%EMAIL%) recently triggered an account recovery flow. Confirm your security status and reset your password immediately if unauthorized.',
     defaultCtaLabel: 'RECOVER MY ACCOUNT →',
-    defaultCtaPath: '/auth/action',
+    defaultCtaPath: '/verify-email',
     defaultFooter: `Emergency security helpdesk: ${OFFICIAL_PLATFORM_EMAIL}.`,
     securityNote: 'Always reset your password immediately after reverting an unauthorized email change.',
     variables: ['%DISPLAY_NAME%', '%EMAIL%', '%LINK%', '%PLATFORM_NAME%'],
@@ -448,9 +560,73 @@ export const PUBLIC_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
       'Hello %DISPLAY_NAME%, deliverables for "%TASK_TITLE%" (ID: %TASK_ID%) have entered the official 90-minute quality inspection window (Review Deadline: %REVIEW_DEADLINE%). Clients should inspect and either approve the submission or request clear revisions within this window.',
     defaultCtaLabel: 'OPEN REVIEW WORKSPACE →',
     defaultCtaPath: '/client/dashboard',
-    defaultFooter: `Automated SLA SLA timer · ${OFFICIAL_PLATFORM_NAME}.`,
+    defaultFooter: `Automated SLA timer · ${OFFICIAL_PLATFORM_NAME}.`,
     securityNote: 'Review Window SLA: Complete inspection by %REVIEW_DEADLINE% to avoid settlement delays.',
     variables: ['%DISPLAY_NAME%', '%CLIENT_NAME%', '%WORKER_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%REVIEW_DEADLINE%', '%LINK%'],
+    defaultEnabled: true,
+  },
+  {
+    id: 'task_published',
+    scope: 'public_website',
+    category: 'Tasks & Bidding',
+    label: 'Task Published Live',
+    description: 'Confirmation sent to the client and marketplace subscribers when a task is published live.',
+    defaultHeading: 'Task Published Live on SWAS TASKS',
+    defaultSubject: '%PLATFORM_NAME% – Task Published: %TASK_TITLE%',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, your task "%TASK_TITLE%" (ID: %TASK_ID%) is now live on the SWAS TASKS marketplace and open for qualified specialist proposals. Budget: %CURRENCY% %AMOUNT%. Submission deadline: %SUBMISSION_DEADLINE%.',
+    defaultCtaLabel: 'VIEW LIVE TASK →',
+    defaultCtaPath: '/tasks/%TASK_ID%',
+    defaultFooter: `Marketplace publishing confirmation · ${OFFICIAL_PLATFORM_EMAIL}.`,
+    variables: ['%DISPLAY_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%AMOUNT%', '%CURRENCY%', '%SUBMISSION_DEADLINE%', '%LINK%'],
+    defaultEnabled: true,
+  },
+  {
+    id: 'proposal_shortlisted',
+    scope: 'public_website',
+    category: 'Tasks & Bidding',
+    label: 'Proposal Shortlisted',
+    description: 'Sent to a worker when Control Centre shortlists their proposal for final allocation.',
+    defaultHeading: 'Your Proposal Was Shortlisted',
+    defaultSubject: '%PLATFORM_NAME% – Proposal Shortlisted: %TASK_TITLE%',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, your proposal of %CURRENCY% %AMOUNT% for "%TASK_TITLE%" (ID: %TASK_ID%) has been shortlisted during proposal review. Keep an eye on your workspace for clarification requests or allocation updates.',
+    defaultCtaLabel: 'OPEN PROPOSAL STATUS →',
+    defaultCtaPath: '/worker/bids',
+    defaultFooter: `Proposal evaluation desk · ${OFFICIAL_PLATFORM_EMAIL}.`,
+    variables: ['%DISPLAY_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%AMOUNT%', '%CURRENCY%', '%LINK%'],
+    defaultEnabled: true,
+  },
+  {
+    id: 'deadline_reminder',
+    scope: 'public_website',
+    category: 'Deliverables & Review',
+    label: 'Assignment Deadline Reminder',
+    description: 'Sent to the assigned worker and client when an active assignment deadline is approaching or overdue.',
+    defaultHeading: 'Assignment Submission Deadline Reminder',
+    defaultSubject: '%PLATFORM_NAME% – Deadline Reminder: %TASK_TITLE%',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, this is a scheduled reminder for "%TASK_TITLE%" (ID: %TASK_ID%). Submission deadline: %SUBMISSION_DEADLINE%. Upload your deliverables or update your progress in the Assignment Workspace.',
+    defaultCtaLabel: 'OPEN DELIVERY WORKSPACE →',
+    defaultCtaPath: '/worker/assignments',
+    defaultFooter: `Automated deadline reminder · ${OFFICIAL_PLATFORM_NAME}.`,
+    variables: ['%DISPLAY_NAME%', '%WORKER_NAME%', '%CLIENT_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%SUBMISSION_DEADLINE%', '%LINK%'],
+    defaultEnabled: true,
+  },
+  {
+    id: 'task_completed',
+    scope: 'public_website',
+    category: 'Deliverables & Review',
+    label: 'Task Completed & Closed',
+    description: 'Sent to client and assigned worker when final deliverables are approved and the task is marked completed.',
+    defaultHeading: 'Task Completed Successfully',
+    defaultSubject: '%PLATFORM_NAME% – Task Completed: %TASK_TITLE%',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, "%TASK_TITLE%" (ID: %TASK_ID%) has been completed and closed after deliverable approval. Financial settlement records (%CURRENCY% %AMOUNT%) are managed through SWAS TASKS Finance Control.',
+    defaultCtaLabel: 'VIEW COMPLETED RECORD →',
+    defaultCtaPath: '/client/completed',
+    defaultFooter: `Completed task audit trail · ${OFFICIAL_PLATFORM_EMAIL}.`,
+    variables: ['%DISPLAY_NAME%', '%WORKER_NAME%', '%CLIENT_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%AMOUNT%', '%CURRENCY%', '%LINK%'],
     defaultEnabled: true,
   },
   {
@@ -833,6 +1009,38 @@ export const PUBLIC_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
     variables: ['%DISPLAY_NAME%', '%AMOUNT%', '%CURRENCY%', '%TRANSACTION_REFERENCE%', '%WITHDRAWAL_STATUS%', '%LINK%'],
     defaultEnabled: true,
   },
+  {
+    id: 'referral_registered',
+    scope: 'public_website',
+    category: 'Onboarding & Invitations',
+    label: 'Client Referral Joined Notice',
+    description: 'Notifies a referring client when a new client registers using their referral link.',
+    defaultHeading: 'Your Referred Client Has Joined SWAS TASKS',
+    defaultSubject: '%PLATFORM_NAME% – Your Referral Registered!',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, %CLIENT_NAME% just created a Client account using your referral link (%TRANSACTION_REFERENCE%). Once they complete and approve their first qualifying task on SWAS TASKS, your $5 USD referral reward will be automatically verified and credited.',
+    defaultCtaLabel: 'TRACK MY REFERRALS →',
+    defaultCtaPath: '/client/referrals',
+    defaultFooter: `Client Referral Programme · ${OFFICIAL_PLATFORM_EMAIL}.`,
+    variables: ['%DISPLAY_NAME%', '%CLIENT_NAME%', '%TRANSACTION_REFERENCE%', '%LINK%', '%PLATFORM_NAME%'],
+    defaultEnabled: true,
+  },
+  {
+    id: 'referral_reward_credited',
+    scope: 'public_website',
+    category: 'Finance & Withdrawals',
+    label: 'Client $5 USD Referral Reward Credited',
+    description: 'Confirms when a $5 USD referral reward is qualified and credited after a referred client completes their first task.',
+    defaultHeading: 'You Earned a $5.00 USD Referral Reward',
+    defaultSubject: '%PLATFORM_NAME% – $5.00 USD Referral Reward Credited',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, congratulations! Your referred client (%CLIENT_NAME%) completed and approved their first qualifying task (%TASK_TITLE%). Your $5.00 USD referral reward (%CURRENCY% %AMOUNT%, Ref: %TRANSACTION_REFERENCE%) has been recorded in your referral ledger.',
+    defaultCtaLabel: 'VIEW REFERRAL REWARDS →',
+    defaultCtaPath: '/client/referrals',
+    defaultFooter: `SWAS TASKS Client Referral Programme · ${OFFICIAL_PLATFORM_EMAIL}.`,
+    variables: ['%DISPLAY_NAME%', '%CLIENT_NAME%', '%TASK_TITLE%', '%AMOUNT%', '%CURRENCY%', '%TRANSACTION_REFERENCE%', '%LINK%', '%PLATFORM_NAME%'],
+    defaultEnabled: true,
+  },
 ];
 
 export const CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
@@ -1038,7 +1246,7 @@ export const CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
     defaultBody:
       'Hello %DISPLAY_NAME%, verify your staff email address (%EMAIL%) to confirm eligibility for Central Control Centre access.',
     defaultCtaLabel: 'VERIFY STAFF EMAIL →',
-    defaultCtaPath: '/auth/action',
+    defaultCtaPath: '/verify-email',
     defaultFooter: `Staff compliance · ${OFFICIAL_PLATFORM_EMAIL}.`,
     variables: ['%DISPLAY_NAME%', '%EMAIL%', '%LINK%'],
     defaultEnabled: true,

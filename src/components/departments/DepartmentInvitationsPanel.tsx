@@ -20,6 +20,7 @@ import {
   GRANULAR_PERMISSIONS,
   JOB_GRANULAR_PERMISSIONS,
 } from '../../config/navigation';
+import { buildInvitationAcceptUrl } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../services/firestoreService';
 import type {
@@ -49,8 +50,8 @@ const INVITATION_TYPE_OPTIONS: { id: InvitationType; label: string; hint: string
 
 export function buildShortInviteUrlFromCode(shortCode?: string): string {
   if (!shortCode) return '';
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  return `${origin}/join/${shortCode}`;
+  const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+  return buildInvitationAcceptUrl(shortCode, origin);
 }
 
 export function buildWhatsAppShareUrl(message: string): string {
@@ -143,13 +144,21 @@ export function DepartmentInvitationsPanel({
   }, []);
 
   const reportError = (msg: string | null) => {
-    setLocalError(msg);
-    if (msg && onErrorMessage) onErrorMessage(msg);
+    if (msg && onErrorMessage) {
+      setLocalError(null);
+      onErrorMessage(msg);
+    } else {
+      setLocalError(msg);
+    }
   };
 
   const reportSuccess = (msg: string | null) => {
-    setLocalSuccess(msg);
-    if (msg && onSuccessMessage) onSuccessMessage(msg);
+    if (msg && onSuccessMessage) {
+      setLocalSuccess(null);
+      onSuccessMessage(msg);
+    } else {
+      setLocalSuccess(msg);
+    }
   };
 
   const deptLabel = (id?: string) =>
@@ -169,7 +178,9 @@ export function DepartmentInvitationsPanel({
     const q = searchTerm.trim().toLowerCase();
     return [...invitations]
       .filter((inv) => {
-        if (inv.invitationType === 'client_account') return false;
+        if (inv.invitationType === 'client_account' || inv.invitationType === 'worker_account') {
+          return false;
+        }
         if (lockedDepartment && inv.department !== lockedDepartment) return false;
         if (!lockedDepartment && deptFilter !== 'all' && inv.department !== deptFilter) return false;
         const effective = getEffectiveInviteStatus(inv);
@@ -493,7 +504,7 @@ export function DepartmentInvitationsPanel({
                 Generate Short Shareable Staff Invitation
               </h2>
               <p className="typo-meta text-[#75869D] mt-0.5">
-                Creates a clean short link (<span className="font-mono">/join/CODE</span>) with zero
+                Creates a clean link (<span className="font-mono">/invitation/accept?token=CODE</span>) with zero
                 sensitive data in the URL. Share via Copy, WhatsApp, or Email. All registered
                 accounts enter <span className="font-semibold">Pending Verification</span> until
                 approved by the Super Administrator.
@@ -940,7 +951,7 @@ export function DepartmentInvitationsPanel({
                           </p>
                           {inv.shortCode ? (
                             <p className="typo-small font-mono text-[#1265C8] mt-0.5">
-                              /join/{inv.shortCode}{' '}
+                              /invitation/accept?token={inv.shortCode}{' '}
                               <span className="text-[#75869D] font-sans">
                                 · {inv.singleUse !== false ? 'Single-use' : 'Reusable'}
                               </span>

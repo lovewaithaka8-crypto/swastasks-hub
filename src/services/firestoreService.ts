@@ -11,7 +11,7 @@ import {
   type QueryConstraint,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { getDownloadURL, ref, uploadBytes, uploadBytesResumable } from 'firebase/storage';
 import { auth, db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
 import { buildCorporateEmailHtml } from '../lib/swasEmailBuilder';
 import { getActiveGmailAccessToken } from './gmailOAuth';
@@ -41,15 +41,26 @@ import type {
   GatewayLogRecord,
   JobFundingRecord,
   MarketplaceMessage,
+  MarketplaceMonitoringSnapshot,
   PaymentArrangement,
   PaymentGatewayRecord,
   PaymentTransactionRecord,
   PayoutInstitutionRecord,
   SupportTicket,
+  TaskActivityLogRecord,
+  TaskAttachmentMeta,
   TaskCategory,
+  TaskCommentRecord,
+  TaskDocumentCategory,
+  TaskDocumentRecord,
+  TaskProposal,
   TaskRecord,
+  TaskReviewRecord,
   TeamMemberAllocation,
   TransactionRecord,
+  UniversalLinkAccessScope,
+  UniversalLinkEntityType,
+  UniversalLinkRecord,
   UserAccount,
   WalletRecord,
   WithdrawalRequest,
@@ -251,8 +262,33 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   }
   if (!response.ok) {
     const obj = typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : {};
-    const message = 'error' in obj ? String(obj.error) : `HTTP ${response.status}`;
-    throw new ApiError(message, response.status, obj);
+    let baseMessage =
+      'error' in obj && obj.error ? String(obj.error).trim() : `Request failed (${response.status})`;
+    if (baseMessage.startsWith('<!DOCTYPE') || baseMessage.startsWith('<html')) {
+      baseMessage = `Request failed (${response.status}). Endpoint unavailable or unreachable.`;
+    }
+    const details =
+      obj.details && typeof obj.details === 'object'
+        ? (obj.details as { formErrors?: unknown[]; fieldErrors?: Record<string, unknown[]> })
+        : null;
+    const fieldMessages: string[] = [];
+    if (details?.formErrors && Array.isArray(details.formErrors)) {
+      for (const msg of details.formErrors) {
+        if (typeof msg === 'string' && msg.trim()) fieldMessages.push(msg.trim());
+      }
+    }
+    if (details?.fieldErrors && typeof details.fieldErrors === 'object') {
+      for (const [field, errs] of Object.entries(details.fieldErrors)) {
+        if (Array.isArray(errs) && errs.length > 0 && typeof errs[0] === 'string') {
+          fieldMessages.push(`${field}: ${errs[0]}`);
+        }
+      }
+    }
+    const detailSuffix =
+      fieldMessages.length > 0 && !baseMessage.includes(fieldMessages[0])
+        ? ` (${fieldMessages.slice(0, 3).join('; ')})`
+        : '';
+    throw new ApiError(`${baseMessage}${detailSuffix}`, response.status, obj);
   }
   return json as T;
 }
@@ -1311,6 +1347,7 @@ export interface PublicRegisterPayload {
   experience?: string;
   specialization?: string;
   portfolioUrl?: string;
+  referralCode?: string;
   acceptedTerms: true;
 }
 
@@ -1357,13 +1394,43 @@ export async function registerPublicAccount(payload: PublicRegisterPayload): Pro
   });
 }
 
+export interface PublicMarketplaceTaskFilters {
+  q?: string;
+  category?: string;
+  minBudget?: number;
+  maxBudget?: number;
+  skills?: string;
+  deadlineBefore?: string;
+  sort?: 'newest' | 'budget_desc' | 'budget_asc' | 'deadline_asc';
+}
+
 export async function fetchPublicMarketplaceTasks(
-  q?: string,
+  qOrFilters?: string | PublicMarketplaceTaskFilters,
   category?: string
 ): Promise<TaskRecord[]> {
   const params = new URLSearchParams();
-  if (q && q.trim()) params.set('q', q.trim());
-  if (category && category.trim()) params.set('category', category.trim());
+  if (typeof qOrFilters === 'object' && qOrFilters !== null) {
+    if (qOrFilters.q && qOrFilters.q.trim()) params.set('q', qOrFilters.q.trim());
+    if (qOrFilters.category && qOrFilters.category.trim()) {
+      params.set('category', qOrFilters.category.trim());
+    }
+    if (typeof qOrFilters.minBudget === 'number' && Number.isFinite(qOrFilters.minBudget)) {
+      params.set('minBudget', String(qOrFilters.minBudget));
+    }
+    if (typeof qOrFilters.maxBudget === 'number' && Number.isFinite(qOrFilters.maxBudget)) {
+      params.set('maxBudget', String(qOrFilters.maxBudget));
+    }
+    if (qOrFilters.skills && qOrFilters.skills.trim()) {
+      params.set('skills', qOrFilters.skills.trim());
+    }
+    if (qOrFilters.deadlineBefore && qOrFilters.deadlineBefore.trim()) {
+      params.set('deadlineBefore', qOrFilters.deadlineBefore.trim());
+    }
+    if (qOrFilters.sort) params.set('sort', qOrFilters.sort);
+  } else {
+    if (qOrFilters && qOrFilters.trim()) params.set('q', qOrFilters.trim());
+    if (category && category.trim()) params.set('category', category.trim());
+  }
   const qs = params.toString();
   const data = await apiFetch<{ tasks: TaskRecord[] }>(`/api/v1/public/tasks${qs ? `?${qs}` : ''}`);
   return Array.isArray(data.tasks) ? data.tasks : [];
@@ -1372,6 +1439,89 @@ export async function fetchPublicMarketplaceTasks(
 export async function fetchPublicMarketplaceCategories(): Promise<TaskCategory[]> {
   const data = await apiFetch<{ categories: TaskCategory[] }>('/api/v1/public/categories');
   return Array.isArray(data.categories) ? data.categories : [];
+}
+
+export interface ReferralValidationResult {
+  valid: boolean;
+  code?: string;
+  referrerFirstName?: string;
+  error?: string;
+}
+
+export async function validateReferralCodePublic(
+  code: string
+): Promise<ReferralValidationResult> {
+  const clean = encodeURIComponent(code.trim().toUpperCase());
+  return apiFetch<ReferralValidationResult>(`/api/v1/public/referrals/validate?code=${clean}`);
+}
+
+export interface ClientReferralSummaryResponse {
+  referralCode: string;
+  referralLink: string;
+  referralProgramEnabled: boolean;
+  referralRewardUsd: number;
+  usdToKesRate: number;
+  referrals: import('../types/admin').ReferralRecord[];
+  transactions: import('../types/admin').ReferralTransactionRecord[];
+  totals: {
+    totalReferred: number;
+    qualifiedCount: number;
+    pendingCount: number;
+    creditedCount: number;
+    pendingFxCount: number;
+    totalEarnedKes: number;
+    totalEarnedUsd: number;
+  };
+}
+
+export async function fetchClientReferralSummary(): Promise<ClientReferralSummaryResponse> {
+  return apiFetch<ClientReferralSummaryResponse>('/api/v1/client/referrals');
+}
+
+export interface AdminReferralsResponse {
+  referrals: import('../types/admin').ReferralRecord[];
+  transactions: import('../types/admin').ReferralTransactionRecord[];
+  settings: {
+    referralProgramEnabled: boolean;
+    referralRewardUsd: number;
+    usdToKesRate: number;
+    usdToKesUpdatedAt?: string;
+  };
+  totals: {
+    totalReferrals: number;
+    qualifiedReferrals: number;
+    creditedReferrals: number;
+    pendingFxReferrals: number;
+    flaggedReferrals: number;
+    totalRewardKes: number;
+    totalRewardUsd: number;
+  };
+}
+
+export async function fetchAdminReferrals(): Promise<AdminReferralsResponse> {
+  return apiFetch<AdminReferralsResponse>('/api/v1/admin/referrals');
+}
+
+export async function updateAdminReferralSettings(payload: {
+  referralProgramEnabled?: boolean;
+  referralRewardUsd?: number;
+  usdToKesRate?: number;
+}): Promise<{ settings: AdminReferralsResponse['settings'] }> {
+  return apiFetch('/api/v1/admin/referrals/settings', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function actOnAdminReferral(
+  referredClientUid: string,
+  action: 'flag' | 'unflag' | 'suspend' | 'settle_fx',
+  reason?: string
+): Promise<{ success: boolean; status?: string; rewardKes?: number }> {
+  return apiFetch(`/api/v1/admin/referrals/${encodeURIComponent(referredClientUid)}/action`, {
+    method: 'POST',
+    body: JSON.stringify({ action, ...(reason ? { reason } : {}) }),
+  });
 }
 
 export async function updatePublicProfile(payload: Record<string, unknown>): Promise<{ profile: UserAccount }> {
@@ -1388,7 +1538,11 @@ export async function createClientTask(payload: {
   skills: string[];
   budgetKes: number;
   deadline?: string;
-}): Promise<{ task: TaskRecord }> {
+  saveAsDraft?: boolean;
+  expectedDeliveryFormat?: string;
+  additionalInstructions?: string;
+  referenceAttachments?: TaskAttachmentMeta[];
+}): Promise<{ task: TaskRecord; universalLink?: UniversalLinkRecord | null }> {
   return apiFetch('/api/v1/marketplace/tasks', {
     method: 'POST',
     body: JSON.stringify(payload),
@@ -1420,6 +1574,7 @@ export async function submitAssignmentWork(payload: {
   assignmentId: string;
   summary: string;
   deliverableUrl?: string;
+  documentIds?: string[];
 }): Promise<{ submission: WorkSubmission }> {
   return apiFetch('/api/v1/marketplace/submissions', {
     method: 'POST',
@@ -2074,6 +2229,396 @@ export async function updateAdminFinanceSettings(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+// --- Universal Link Manager, Proposals, Direct Document Uploads & Delivery Workspace ---
+
+export const ALLOWED_MARKETPLACE_EXTENSIONS = new Set([
+  'pdf',
+  'doc',
+  'docx',
+  'xls',
+  'xlsx',
+  'csv',
+  'txt',
+  'jpg',
+  'jpeg',
+  'png',
+  'zip',
+]);
+
+async function computeFileFingerprint(
+  file: File
+): Promise<{ sha256?: string; magicHeaderHex?: string }> {
+  try {
+    const headerBuf = await file.slice(0, 16).arrayBuffer();
+    const headerBytes = new Uint8Array(headerBuf);
+    const magicHeaderHex = Array.from(headerBytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    let sha256: string | undefined;
+    if (file.size <= 32 * 1024 * 1024 && typeof crypto !== 'undefined' && crypto.subtle) {
+      const fullBuf = await file.arrayBuffer();
+      const digest = await crypto.subtle.digest('SHA-256', fullBuf);
+      sha256 = Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+    return { sha256, magicHeaderHex };
+  } catch {
+    return {};
+  }
+}
+
+export async function uploadMarketplaceDocumentFile(params: {
+  file: File;
+  category: TaskDocumentCategory;
+  taskId: string;
+  proposalId?: string;
+  assignmentId?: string;
+  submissionId?: string;
+  replacesDocId?: string;
+  maxSizeBytes?: number;
+  onProgress?: (percent: number) => void;
+}): Promise<{ document: TaskDocumentRecord; universalLink?: UniversalLinkRecord | null }> {
+  const { file, category, taskId, proposalId, assignmentId, submissionId, replacesDocId, onProgress } =
+    params;
+  const maxBytes = params.maxSizeBytes || 20 * 1024 * 1024;
+  if (file.size <= 0) {
+    throw new Error('Selected file is empty.');
+  }
+  if (file.size > maxBytes) {
+    throw new Error(
+      `File exceeds maximum allowed size (${Math.round(maxBytes / (1024 * 1024))} MB).`
+    );
+  }
+
+  const rawName = file.name || 'document';
+  const ext = rawName.includes('.') ? rawName.split('.').pop()?.toLowerCase() || '' : '';
+  if (!ALLOWED_MARKETPLACE_EXTENSIONS.has(ext)) {
+    throw new Error(
+      `Unsupported file type ".${ext || 'unknown'}". Allowed: PDF, DOC, DOCX, XLS, XLSX, CSV, TXT, JPG, PNG, ZIP.`
+    );
+  }
+
+  const safeBaseName = rawName.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 140);
+  const docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const folder =
+    category === 'deliverable_submission' && assignmentId
+      ? `assignments/${assignmentId}/submissions/${docId}`
+      : category === 'proposal_attachment' && proposalId
+      ? `proposals/${proposalId}/${docId}`
+      : category === 'dispute_evidence' && assignmentId
+      ? `assignments/${assignmentId}/evidence/${docId}`
+      : `tasks/${taskId}/reference/${docId}`;
+  const storagePath = `${folder}/${safeBaseName}`;
+
+  const { sha256, magicHeaderHex } = await computeFileFingerprint(file);
+  const storageRef = ref(storage, storagePath);
+
+  const storageUrl = await new Promise<string>((resolve, reject) => {
+    const task = uploadBytesResumable(storageRef, file, {
+      contentType: file.type || 'application/octet-stream',
+    });
+    task.on(
+      'state_changed',
+      (snap) => {
+        if (onProgress && snap.totalBytes > 0) {
+          onProgress(Math.min(96, Math.round((snap.bytesTransferred / snap.totalBytes) * 96)));
+        }
+      },
+      (err) => {
+        reject(new Error(err?.message || 'Storage upload failed.'));
+      },
+      async () => {
+        try {
+          const url = await getDownloadURL(task.snapshot.ref);
+          resolve(url);
+        } catch (e) {
+          reject(e instanceof Error ? e : new Error('Failed to get uploaded file URL.'));
+        }
+      }
+    );
+  });
+
+  if (onProgress) onProgress(98);
+
+  const registered = await apiFetch<{
+    document: TaskDocumentRecord;
+    universalLink?: UniversalLinkRecord | null;
+  }>('/api/v1/marketplace/documents', {
+    method: 'POST',
+    body: JSON.stringify({
+      docId,
+      category,
+      taskId,
+      ...(proposalId ? { proposalId } : {}),
+      ...(assignmentId ? { assignmentId } : {}),
+      ...(submissionId ? { submissionId } : {}),
+      ...(replacesDocId ? { replacesDocId } : {}),
+      fileName: rawName,
+      mimeType: file.type || 'application/octet-stream',
+      sizeBytes: file.size,
+      storagePath,
+      storageUrl,
+      ...(sha256 ? { sha256 } : {}),
+      ...(magicHeaderHex ? { magicHeaderHex } : {}),
+    }),
+  });
+
+  if (onProgress) onProgress(100);
+  return registered;
+}
+
+export interface UniversalLinkResolveResponse {
+  ok: boolean;
+  code?: 'invalid' | 'not_found' | 'expired' | 'revoked' | 'consumed';
+  error?: string;
+  link: UniversalLinkRecord | null;
+  requiresSignIn?: boolean;
+  authenticated?: boolean;
+  viewerRole?: string | null;
+}
+
+export async function resolveUniversalLinkApi(params: {
+  code?: string;
+  linkId?: string;
+  entityType?: UniversalLinkEntityType;
+  entityId?: string;
+}): Promise<UniversalLinkResolveResponse> {
+  const qs = new URLSearchParams();
+  if (params.code) qs.set('code', params.code);
+  if (params.linkId) qs.set('linkId', params.linkId);
+  if (params.entityType) qs.set('entityType', params.entityType);
+  if (params.entityId) qs.set('entityId', params.entityId);
+  return apiFetch<UniversalLinkResolveResponse>(`/api/v1/universal-links/resolve?${qs.toString()}`);
+}
+
+export async function createUniversalLinkApi(payload: {
+  entityType: UniversalLinkEntityType;
+  entityId: string;
+  targetPath?: string;
+  title?: string;
+  accessScope?: UniversalLinkAccessScope;
+  singleUse?: boolean;
+  expiresAt?: string;
+}): Promise<{ link: UniversalLinkRecord }> {
+  return apiFetch('/api/v1/universal-links', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminUniversalLinks(): Promise<UniversalLinkRecord[]> {
+  const data = await apiFetch<{ links: UniversalLinkRecord[] }>('/api/v1/admin/universal-links');
+  return Array.isArray(data.links) ? data.links : [];
+}
+
+export async function revokeAdminUniversalLink(
+  linkId: string,
+  reason?: string
+): Promise<{ link: UniversalLinkRecord }> {
+  return apiFetch(`/api/v1/admin/universal-links/${encodeURIComponent(linkId)}/revoke`, {
+    method: 'POST',
+    body: JSON.stringify({ reason: reason || 'Revoked by administrator' }),
+  });
+}
+
+export async function updateClientTask(
+  taskId: string,
+  payload: {
+    title?: string;
+    description?: string;
+    category?: string;
+    skills?: string[];
+    budgetKes?: number;
+    deadline?: string;
+    expectedDeliveryFormat?: string;
+    additionalInstructions?: string;
+    referenceAttachments?: TaskAttachmentMeta[];
+    status?: 'draft' | 'published' | 'open_for_proposals' | 'cancelled';
+  }
+): Promise<{ task: TaskRecord; universalLink?: UniversalLinkRecord | null }> {
+  return apiFetch(`/api/v1/marketplace/tasks/${encodeURIComponent(taskId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchMarketplaceTaskDetail(taskId: string): Promise<{
+  task: TaskRecord;
+  proposals: TaskProposal[];
+  documents: TaskDocumentRecord[];
+  universalLink: UniversalLinkRecord | null;
+}> {
+  return apiFetch(`/api/v1/marketplace/tasks/${encodeURIComponent(taskId)}/detail`);
+}
+
+export async function fetchMarketplaceProposals(taskId?: string): Promise<TaskProposal[]> {
+  const qs = taskId ? `?taskId=${encodeURIComponent(taskId)}` : '';
+  const data = await apiFetch<{ proposals: TaskProposal[] }>(`/api/v1/marketplace/proposals${qs}`);
+  return Array.isArray(data.proposals) ? data.proposals : [];
+}
+
+export async function submitStructuredProposal(payload: {
+  taskId: string;
+  amountKes: number;
+  proposedApproach: string;
+  relevantExperience?: string;
+  matchingSkills?: string[];
+  estimatedDeliveryTime: string;
+  estimatedDeliveryDays?: number;
+  comments?: string;
+  attachmentIds?: string[];
+}): Promise<{ proposal: TaskProposal; universalLink?: UniversalLinkRecord | null }> {
+  return apiFetch('/api/v1/marketplace/proposals', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateStructuredProposal(
+  proposalId: string,
+  payload: {
+    amountKes?: number;
+    proposedApproach?: string;
+    relevantExperience?: string;
+    matchingSkills?: string[];
+    estimatedDeliveryTime?: string;
+    estimatedDeliveryDays?: number;
+    comments?: string;
+    attachmentIds?: string[];
+    withdraw?: boolean;
+  }
+): Promise<{ proposal: TaskProposal }> {
+  return apiFetch(`/api/v1/marketplace/proposals/${encodeURIComponent(proposalId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function decideAdminProposal(
+  proposalId: string,
+  payload: {
+    decision: 'under_review' | 'shortlist' | 'request_clarification' | 'reject' | 'approve_allocate';
+    reason?: string;
+    clarificationMessage?: string;
+    agreedAmountKes?: number;
+    deadline?: string;
+    paymentArrangement?: PaymentArrangement;
+    advanceAmountKes?: number;
+    paymentConditions?: string;
+  }
+): Promise<{
+  ok: boolean;
+  status?: string;
+  assignment?: AssignmentRecord;
+  universalLink?: UniversalLinkRecord | null;
+  rejectedCount?: number;
+}> {
+  return apiFetch(`/api/v1/admin/proposals/${encodeURIComponent(proposalId)}/decision`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchMarketplaceDocuments(filters?: {
+  taskId?: string;
+  assignmentId?: string;
+  proposalId?: string;
+}): Promise<TaskDocumentRecord[]> {
+  const params = new URLSearchParams();
+  if (filters?.assignmentId) params.set('assignmentId', filters.assignmentId);
+  if (filters?.proposalId) params.set('proposalId', filters.proposalId);
+  if (filters?.taskId) params.set('taskId', filters.taskId);
+  const qs = params.toString();
+  const data = await apiFetch<{ documents: TaskDocumentRecord[] }>(
+    `/api/v1/marketplace/documents${qs ? `?${qs}` : ''}`
+  );
+  return Array.isArray(data.documents) ? data.documents : [];
+}
+
+export async function getProtectedDocumentDownloadUrl(docId: string): Promise<{
+  document: TaskDocumentRecord;
+  downloadUrl: string;
+}> {
+  return apiFetch(`/api/v1/marketplace/documents/${encodeURIComponent(docId)}/download`);
+}
+
+export interface AssignmentWorkspaceResponse {
+  assignment: AssignmentRecord;
+  task: TaskRecord | null;
+  submissions: WorkSubmission[];
+  documents: TaskDocumentRecord[];
+  reviews: TaskReviewRecord[];
+  comments: TaskCommentRecord[];
+  activityLogs: TaskActivityLogRecord[];
+  universalLink: UniversalLinkRecord | null;
+  viewerRole: string;
+}
+
+export async function fetchAssignmentWorkspace(
+  assignmentId: string
+): Promise<AssignmentWorkspaceResponse> {
+  return apiFetch(`/api/v1/marketplace/assignments/${encodeURIComponent(assignmentId)}/workspace`);
+}
+
+export async function updateAssignmentWorkspaceStatus(
+  assignmentId: string,
+  status: 'in_progress' | 'disputed' | 'cancelled',
+  note?: string
+): Promise<{ ok: boolean; status: string }> {
+  return apiFetch(`/api/v1/marketplace/assignments/${encodeURIComponent(assignmentId)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status, ...(note ? { note } : {}) }),
+  });
+}
+
+export async function postWorkspaceComment(payload: {
+  taskId: string;
+  assignmentId?: string;
+  proposalId?: string;
+  body: string;
+}): Promise<{ comment: TaskCommentRecord }> {
+  return apiFetch('/api/v1/marketplace/comments', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitWorkspaceReview(payload: {
+  assignmentId: string;
+  submissionId?: string;
+  decision: 'approve' | 'corrections_requested' | 'reject' | 'mark_completed';
+  notes?: string;
+}): Promise<{
+  ok: boolean;
+  review: TaskReviewRecord;
+  assignmentStatus: string;
+  taskStatus: string;
+}> {
+  return apiFetch('/api/v1/marketplace/reviews', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function triggerDeadlineRemindersApi(): Promise<{
+  ok: boolean;
+  checked: number;
+  dueSoonCount: number;
+  overdueCount: number;
+  remindersSent: number;
+}> {
+  return apiFetch('/api/v1/marketplace/deadline-reminders', {
+    method: 'POST',
+  });
+}
+
+export async function fetchAdminMarketplaceMonitoring(): Promise<MarketplaceMonitoringSnapshot> {
+  return apiFetch('/api/v1/admin/marketplace/monitoring');
+}
+
 
 
 

@@ -61,16 +61,37 @@ import {
   type EmailAttachmentInput,
 } from '../services/messaging.ts';
 import {
+  buildInvitationAcceptUrl,
   CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES,
   findEmailEventDefinition,
   OFFICIAL_PLATFORM_URL,
   PUBLIC_EMAIL_NOTIFICATION_TYPES,
   SUPPORTED_TEMPLATE_PLACEHOLDERS,
 } from '../../src/config/platformIdentity.ts';
+import { saveClientPayoutSettings } from '../services/clientFinance.ts';
+import {
+  attributeClientReferral,
+  ensureClientReferralProfile,
+  listAdminReferrals,
+  listClientReferralSummary,
+  processReferralQualificationReward,
+  settlePendingFxReferral,
+  validatePublicReferralCode,
+} from '../services/referrals.ts';
 import { clientFinanceRouter } from './clientFinance.ts';
+import { marketplaceRouter } from './marketplace.ts';
+import {
+  PUBLIC_LISTABLE_TASK_STATUSES,
+  logTaskActivity,
+  notifyTaskPublishedWorkflow,
+  sanitizePublicTaskRecord as buildSanitizedPublicTask,
+  sanitizeReferenceAttachmentMeta,
+} from '../services/marketplace.ts';
+import { ensureEntityUniversalLink } from '../services/universalLinks.ts';
 
 export const v1Router = express.Router();
 v1Router.use(clientFinanceRouter);
+v1Router.use(marketplaceRouter);
 
 function extractGmailAccessToken(req: AuthenticatedRequest): string | undefined {
   const raw = req.headers['x-gmail-access-token'];
@@ -220,33 +241,22 @@ function generateShortInviteCode(length = 8): string {
 
 function resolveRequestOrigin(req: express.Request): string {
   const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
-  if (originHeader && /^https?:\/\//i.test(originHeader)) {
-    return originHeader.replace(/\/$/, '');
-  }
   const fwdHost =
     typeof req.headers['x-forwarded-host'] === 'string'
       ? req.headers['x-forwarded-host'].split(',')[0].trim()
       : '';
-  const fwdProto =
-    typeof req.headers['x-forwarded-proto'] === 'string'
-      ? req.headers['x-forwarded-proto'].split(',')[0].trim()
-      : 'https';
-  if (fwdHost) {
-    return `${fwdProto}://${fwdHost}`.replace(/\/$/, '');
+  const host = fwdHost || (typeof req.headers.host === 'string' ? req.headers.host.trim() : '');
+  if (host && (host.startsWith('localhost') || host.startsWith('127.0.0.1'))) {
+    return `http://${host}`.replace(/\/$/, '');
   }
-  const host = typeof req.headers.host === 'string' ? req.headers.host.trim() : '';
-  if (host) {
-    const proto = host.startsWith('localhost') || host.startsWith('127.0.0.1') ? 'http' : 'https';
-    return `${proto}://${host}`.replace(/\/$/, '');
+  if (originHeader && /^https?:\/\/(localhost|127\.0\.0\.1)/i.test(originHeader)) {
+    return originHeader.replace(/\/$/, '');
   }
-  if (serverConfig.appUrl && serverConfig.appUrl !== 'MY_APP_URL') {
-    return serverConfig.appUrl.replace(/\/$/, '');
-  }
-  return 'http://localhost:3000';
+  return OFFICIAL_PLATFORM_URL.replace(/\/$/, '');
 }
 
 function buildShortInviteUrl(req: express.Request, shortCode: string): string {
-  return `${resolveRequestOrigin(req)}/join/${encodeURIComponent(shortCode)}`;
+  return buildInvitationAcceptUrl(shortCode, resolveRequestOrigin(req));
 }
 
 function canManageInvitationDepartment(
@@ -769,12 +779,13 @@ v1Router.post('/invitations/verify-sms-otp', authAttemptRateLimiter, async (req,
 });
 
 const acceptInviteSchema = z.object({
-  code: z.string().min(6).max(2048).optional(),
-  token: z.string().min(6).max(2048).optional(),
-  fullName: z.string().min(2).max(140),
-  phone: z.string().max(32).optional().default(''),
-  companyName: z.string().max(160).optional().default(''),
+  code: z.string().trim().min(6).max(2048).optional(),
+  token: z.string().trim().min(6).max(2048).optional(),
+  fullName: z.string().trim().min(2).max(140),
+  phone: z.string().trim().max(32).optional().default(''),
+  companyName: z.string().trim().max(160).optional().default(''),
   accountTier: z.enum(['individual', 'business', 'enterprise']).optional().default('individual'),
+  referralCode: z.string().trim().max(64).optional().default(''),
 });
 
 v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Response) => {
@@ -990,6 +1001,23 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
         idToken
       );
 
+      const clientReferralMeta = await ensureClientReferralProfile({
+        uid: decoded.uid,
+        fullName: trimmedName,
+        idToken,
+      }).catch(() => null);
+
+      if (parsed.data.referralCode) {
+        await attributeClientReferral({
+          referredUid: decoded.uid,
+          referredEmail: authedEmail,
+          referredPhone: resolvedPhone,
+          referredName: trimmedName,
+          referralCode: parsed.data.referralCode,
+          idToken,
+        }).catch(() => undefined);
+      }
+
       const nextInviteStatus = singleUse ? 'accepted' : 'opened';
       const nextAcceptedCount = Number(inviteDoc.acceptedCount || 0) + 1;
       await firestorePatchFields(
@@ -1005,6 +1033,8 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
         },
         idToken
       );
+
+      void clientReferralMeta;
 
       if (invMeta.codeHash) {
         await firestorePatchFields(
@@ -1528,27 +1558,56 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
 });
 
 // --- Staff Invitation & Verification Governance Endpoints ---
-const createInvitationSchema = z.object({
-  invitationType: z.enum(VALID_INVITATION_TYPES).default('staff_account'),
-  fullName: z.string().max(140).optional().default(''),
-  email: z
-    .string()
-    .max(254)
-    .optional()
-    .default('')
-    .refine((v) => v.trim() === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()), {
-      message: 'Invalid recipient email address',
-    }),
-  phone: z.string().max(32).optional().default(''),
-  department: z.enum(VALID_DEPARTMENTS),
-  departmentRole: z.string().min(2).max(80),
-  permissions: z.array(z.enum(VALID_PERMISSIONS)).min(1).max(48),
-  expiryHours: z.number().int().min(1).max(720).default(48),
-  singleUse: z.boolean().default(true),
-  requiresPhone: z.boolean().default(false),
-  shareMessage: z.string().max(1000).optional().default(''),
-  sendEmail: z.boolean().default(true),
-});
+const createInvitationSchema = z
+  .object({
+    invitationType: z.enum(VALID_INVITATION_TYPES).default('staff_account'),
+    fullName: z.string().trim().max(140).optional().default(''),
+    email: z
+      .string()
+      .trim()
+      .max(254)
+      .optional()
+      .default('')
+      .refine((v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v), {
+        message: 'Enter a valid email address or leave blank for an open link.',
+      }),
+    phone: z.string().trim().max(32).optional().default(''),
+    department: z.enum(VALID_DEPARTMENTS).optional(),
+    departmentRole: z.string().trim().max(80).optional().default(''),
+    permissions: z.array(z.enum(VALID_PERMISSIONS)).max(48).optional().default(['view']),
+    expiryHours: z.coerce.number().int().min(1).max(720).default(48),
+    singleUse: z.boolean().optional().default(true),
+    requiresPhone: z.boolean().optional().default(false),
+    shareMessage: z.string().trim().max(1000).optional().default(''),
+    sendEmail: z.boolean().optional().default(true),
+  })
+  .superRefine((data, ctx) => {
+    const isClientOrWorker =
+      data.invitationType === 'client_account' || data.invitationType === 'worker_account';
+    if (!isClientOrWorker) {
+      if (!data.department) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['department'],
+          message: 'Department selection is required for staff invitations.',
+        });
+      }
+      if (!data.departmentRole || data.departmentRole.trim().length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['departmentRole'],
+          message: 'Select or enter a department role (at least 2 characters).',
+        });
+      }
+      if (!data.permissions || data.permissions.length === 0) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['permissions'],
+          message: 'Select at least one permission.',
+        });
+      }
+    }
+  });
 
 v1Router.post(
   '/admin/invitations',
@@ -1557,26 +1616,33 @@ v1Router.post(
   async (req: AuthenticatedRequest, res: Response) => {
     const parsed = createInvitationSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid invitation parameters.', details: parsed.error.flatten() });
+      res.status(400).json({
+        error: 'Invalid invitation parameters.',
+        details: parsed.error.flatten(),
+      });
       return;
     }
 
     const isClientInvite = parsed.data.invitationType === 'client_account';
     const isWorkerInvite = parsed.data.invitationType === 'worker_account';
-    if (isClientInvite && parsed.data.department !== 'client_management') {
+    const targetDepartment =
+      parsed.data.department ||
+      (isClientInvite ? 'client_management' : isWorkerInvite ? 'user_management' : 'user_management');
+
+    if (isClientInvite && targetDepartment !== 'client_management') {
       res.status(400).json({
         error: 'Client account invitations must belong to the client_management department.',
       });
       return;
     }
-    if (isWorkerInvite && parsed.data.department !== 'user_management') {
+    if (isWorkerInvite && targetDepartment !== 'user_management') {
       res.status(400).json({
         error: 'Worker account invitations must belong to the user_management department.',
       });
       return;
     }
 
-    if (!canManageInvitationDepartment(req.admin!, parsed.data.department)) {
+    if (!canManageInvitationDepartment(req.admin!, targetDepartment)) {
       res.status(403).json({
         error: `You may only generate invitations for your assigned department (${req.admin!.primaryDepartment}).`,
       });
@@ -1589,7 +1655,11 @@ v1Router.post(
       ? 'Worker Account'
       : parsed.data.departmentRole.trim();
     const effectivePermissions =
-      isClientInvite || isWorkerInvite ? (['view'] as const) : parsed.data.permissions;
+      isClientInvite || isWorkerInvite
+        ? (['view'] as const)
+        : parsed.data.permissions.length > 0
+        ? parsed.data.permissions
+        : (['view'] as const);
 
     const invitationId = `inv_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const shortCode = generateShortInviteCode(8);
@@ -1599,7 +1669,7 @@ v1Router.post(
     const now = new Date().toISOString();
     const normalizedEmail = parsed.data.email.trim().toLowerCase();
     const emailRestricted = Boolean(normalizedEmail);
-    const departmentLabel = DEPARTMENT_LABELS[parsed.data.department] || parsed.data.department;
+    const departmentLabel = DEPARTMENT_LABELS[targetDepartment] || targetDepartment;
     const inviteUrl = buildShortInviteUrl(req, shortCode);
 
     const shareMessage =
@@ -1645,7 +1715,7 @@ v1Router.post(
         codeHash,
         invitationId,
         invitationType: parsed.data.invitationType,
-        department: parsed.data.department,
+        department: targetDepartment,
         departmentLabel,
         departmentRole: effectiveDepartmentRole,
         inviterName: req.admin!.displayName,
@@ -1674,7 +1744,7 @@ v1Router.post(
           phone: parsed.data.phone.trim(),
           requiresPhone: parsed.data.requiresPhone,
           singleUse: parsed.data.singleUse,
-          department: parsed.data.department,
+          department: targetDepartment,
           departmentRole: effectiveDepartmentRole,
           permissions: effectivePermissions,
           shareMessage,
@@ -1704,7 +1774,7 @@ v1Router.post(
         {
           email: normalizedEmail || '(open-shareable)',
           invitationType: parsed.data.invitationType,
-          department: parsed.data.department,
+          department: targetDepartment,
           departmentRole: effectiveDepartmentRole,
           singleUse: parsed.data.singleUse,
           emailDeliveryStatus: persistedDeliveryStatus,
@@ -5157,6 +5227,26 @@ v1Router.post(
         ).catch(() => undefined);
       }
 
+      if (parsed.data.status === 'approved' && existing.taskId) {
+        await firestorePatchFields(
+          'tasks',
+          String(existing.taskId),
+          { status: 'completed', updatedAt: now },
+          req.admin!.idToken
+        ).catch(() => undefined);
+
+        if (typeof existing.clientId === 'string' && existing.clientId) {
+          await processReferralQualificationReward({
+            clientUid: existing.clientId,
+            taskId: String(existing.taskId),
+            taskTitle: String(existing.taskTitle || existing.taskId),
+            idToken: req.admin!.idToken,
+          }).catch((err) => {
+            console.error('Referral qualification processing skipped:', err);
+          });
+        }
+      }
+
       await appendAuditLog(req, 'admin', `SUBMISSION_${parsed.data.status.toUpperCase()}`, `work_submissions/${submissionId}`, 'success', {
         reviewerNote: parsed.data.reviewerNote || '',
       });
@@ -7800,6 +7890,22 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         ).catch(() => undefined);
       }
 
+      let finalUserDoc = userDoc;
+      let finalClientDoc = clientDoc;
+      if (role === 'client') {
+        const ensuredRef = await ensureClientReferralProfile({
+          uid: decoded.uid,
+          fullName: String(clientDoc?.name || userDoc.fullName || decoded.name || 'SWAS Client'),
+          idToken,
+        }).catch(() => null);
+        if (ensuredRef) {
+          finalUserDoc = { ...userDoc, referralCode: ensuredRef.referralCode };
+          if (clientDoc) {
+            finalClientDoc = { ...clientDoc, referralCode: ensuredRef.referralCode };
+          }
+        }
+      }
+
       dispatchThrottledLoginAlert({
         uid: decoded.uid,
         email: email || String(userDoc.email || ''),
@@ -7808,6 +7914,9 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         portalUrl: `${OFFICIAL_PLATFORM_URL}/${role === 'client' ? 'client' : 'worker'}/dashboard`,
         idToken,
       });
+
+      void finalUserDoc;
+      void finalClientDoc;
 
       res.json({
         success: true,
@@ -7924,6 +8033,7 @@ const publicRegisterSchema = z.object({
   experience: z.string().trim().max(160).optional().default(''),
   specialization: z.string().trim().max(160).optional().default(''),
   portfolioUrl: z.string().trim().max(500).optional().default(''),
+  referralCode: z.string().trim().max(64).optional().default(''),
   acceptedTerms: z.literal(true),
 });
 
@@ -8036,7 +8146,7 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
       userPayload.portfolioUrl = parsed.data.portfolioUrl;
     }
 
-    const savedUser = await firestoreSetDoc('users', decoded.uid, userPayload, idToken);
+    let savedUser = await firestoreSetDoc('users', decoded.uid, userPayload, idToken);
 
     let savedClient: Record<string, unknown> | null = null;
     if (accountType === 'client') {
@@ -8064,6 +8174,41 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
         },
         idToken
       );
+
+      const ownReferral = await ensureClientReferralProfile({
+        uid: decoded.uid,
+        fullName,
+        idToken,
+      }).catch(() => null);
+      if (ownReferral) {
+        savedUser = { ...savedUser, referralCode: ownReferral.referralCode };
+        savedClient = { ...savedClient, referralCode: ownReferral.referralCode };
+      }
+
+      if (parsed.data.referralCode) {
+        const attrRes = await attributeClientReferral({
+          referredUid: decoded.uid,
+          referredEmail: email,
+          referredPhone: parsed.data.phone,
+          referredName: fullName,
+          referralCode: parsed.data.referralCode,
+          idToken,
+        }).catch(() => null);
+        if (attrRes && attrRes.attributed) {
+          savedUser = {
+            ...savedUser,
+            referredByCode: attrRes.referral.referralCode,
+            referredByUid: attrRes.referral.referrerUid,
+          };
+          if (savedClient) {
+            savedClient = {
+              ...savedClient,
+              referredByCode: attrRes.referral.referralCode,
+              referredByUid: attrRes.referral.referrerUid,
+            };
+          }
+        }
+      }
     }
 
     await firestoreSetDoc(
@@ -8115,6 +8260,7 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
           accountType,
           country: parsed.data.country,
           region: parsed.data.region,
+          ...(parsed.data.referralCode ? { referralCodeAttempted: parsed.data.referralCode } : {}),
         },
         createdAt: now,
       },
@@ -8162,51 +8308,109 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
   }
 });
 
-// Public Published Tasks & Active Categories (No fake defaults; strips moderation internals)
+// Public Published Tasks & Active Categories (Strict published/open_for_proposals only, zero PII, zero fake samples)
 v1Router.get('/public/tasks', async (req, res: Response) => {
   try {
     const categoryFilter =
       typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : '';
     const searchFilter = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+    const taskIdFilter = typeof req.query.taskId === 'string' ? req.query.taskId.trim() : '';
+    const minBudgetRaw = typeof req.query.minBudget === 'string' ? Number(req.query.minBudget) : NaN;
+    const maxBudgetRaw = typeof req.query.maxBudget === 'string' ? Number(req.query.maxBudget) : NaN;
+    const skillFilterRaw = typeof req.query.skills === 'string' ? req.query.skills.trim().toLowerCase() : '';
+    const deadlineBeforeRaw = typeof req.query.deadlineBefore === 'string' ? req.query.deadlineBefore.trim() : '';
+    const sortBy = typeof req.query.sort === 'string' ? req.query.sort.trim().toLowerCase() : 'newest';
 
-    const rawTasks = await firestoreQueryByField(
-      'tasks',
-      'status',
-      'EQUAL',
-      'published',
-      undefined,
-      100
-    );
+    if (taskIdFilter) {
+      if (!validateSafeId(taskIdFilter)) {
+        res.status(400).json({ error: 'Invalid task ID.' });
+        return;
+      }
+      const doc = await firestoreGetDoc('tasks', taskIdFilter).catch(() => null);
+      if (!doc || !PUBLIC_LISTABLE_TASK_STATUSES.has(String(doc.status || '').toLowerCase())) {
+        res.status(404).json({ error: 'Published task not found.' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+      res.json({ tasks: [buildSanitizedPublicTask(doc)] });
+      return;
+    }
 
-    const sanitized = rawTasks
-      .map((t) => ({
-        taskId: String(t.taskId || t.id || ''),
-        title: String(t.title || ''),
-        description: String(t.description || ''),
-        category: String(t.category || ''),
-        skills: Array.isArray(t.skills) ? (t.skills as string[]) : [],
-        budgetKes: Number(t.budgetKes || 0),
-        status: 'published',
-        deadline: typeof t.deadline === 'string' ? t.deadline : undefined,
-        clientName: typeof t.clientName === 'string' ? t.clientName : 'Verified Client',
-        createdAt: String(t.createdAt || ''),
-        updatedAt: String(t.updatedAt || ''),
-      }))
+    const [publishedTasks, openProposalTasks] = await Promise.all([
+      firestoreQueryByField('tasks', 'status', 'EQUAL', 'published', undefined, 100).catch(() => []),
+      firestoreQueryByField('tasks', 'status', 'EQUAL', 'open_for_proposals', undefined, 100).catch(() => []),
+    ]);
+
+    const deduped = new Map<string, Record<string, unknown>>();
+    for (const row of [...publishedTasks, ...openProposalTasks]) {
+      const tid = String(row.taskId || row.id || '');
+      if (tid) deduped.set(tid, row);
+    }
+
+    const requiredSkills = skillFilterRaw
+      ? skillFilterRaw.split(',').map((s) => s.trim()).filter(Boolean)
+      : [];
+    const deadlineBeforeMs = deadlineBeforeRaw ? Date.parse(deadlineBeforeRaw) : NaN;
+
+    const sanitized = Array.from(deduped.values())
+      .filter((t) => PUBLIC_LISTABLE_TASK_STATUSES.has(String(t.status || '').toLowerCase()))
+      .map((t) => buildSanitizedPublicTask(t))
       .filter((t) => {
+        if (!t.taskId || !t.title) return false;
         if (categoryFilter && t.category.toLowerCase() !== categoryFilter) return false;
+        if (Number.isFinite(minBudgetRaw) && t.budgetKes < minBudgetRaw) return false;
+        if (Number.isFinite(maxBudgetRaw) && maxBudgetRaw > 0 && t.budgetKes > maxBudgetRaw) return false;
+        if (requiredSkills.length > 0) {
+          const haySkills = `${t.skills.join(' ')} ${t.title} ${t.description}`.toLowerCase();
+          if (!requiredSkills.some((sk) => haySkills.includes(sk))) return false;
+        }
+        if (Number.isFinite(deadlineBeforeMs) && t.deadline) {
+          const tMs = Date.parse(t.deadline);
+          if (Number.isFinite(tMs) && tMs > deadlineBeforeMs) return false;
+        }
         if (searchFilter) {
           const hay = `${t.title} ${t.description} ${t.category} ${t.skills.join(' ')}`.toLowerCase();
           if (!hay.includes(searchFilter)) return false;
         }
         return true;
       })
-      .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      .sort((a, b) => {
+        if (sortBy === 'budget_high') return b.budgetKes - a.budgetKes;
+        if (sortBy === 'budget_low') return a.budgetKes - b.budgetKes;
+        if (sortBy === 'deadline_soon') {
+          const ad = a.deadline ? Date.parse(a.deadline) : Number.MAX_SAFE_INTEGER;
+          const bd = b.deadline ? Date.parse(b.deadline) : Number.MAX_SAFE_INTEGER;
+          return (Number.isFinite(ad) ? ad : Number.MAX_SAFE_INTEGER) - (Number.isFinite(bd) ? bd : Number.MAX_SAFE_INTEGER);
+        }
+        return (b.createdAt || '').localeCompare(a.createdAt || '');
+      });
 
     res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
     res.json({ tasks: sanitized });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to load published tasks.',
+    });
+  }
+});
+
+v1Router.get('/public/tasks/:taskId', async (req, res: Response) => {
+  const taskId = String(req.params.taskId || '').trim();
+  if (!validateSafeId(taskId)) {
+    res.status(400).json({ error: 'Invalid task ID.' });
+    return;
+  }
+  try {
+    const doc = await firestoreGetDoc('tasks', taskId).catch(() => null);
+    if (!doc || !PUBLIC_LISTABLE_TASK_STATUSES.has(String(doc.status || '').toLowerCase())) {
+      res.status(404).json({ error: 'Published task not found.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
+    res.json({ task: buildSanitizedPublicTask(doc) });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to load published task.',
     });
   }
 });
@@ -8387,6 +8591,10 @@ const createTaskSchema = z.object({
   skills: z.array(z.string().trim().min(1).max(60)).max(20).optional().default([]),
   budgetKes: z.number().min(100).max(50000000),
   deadline: z.string().trim().max(64).optional().default(''),
+  expectedDeliveryFormat: z.string().trim().max(240).optional().default(''),
+  additionalInstructions: z.string().trim().max(3000).optional().default(''),
+  saveAsDraft: z.boolean().optional().default(false),
+  referenceAttachments: z.array(z.record(z.string(), z.unknown())).max(20).optional().default([]),
 });
 
 v1Router.post('/marketplace/tasks', async (req, res: Response) => {
@@ -8417,9 +8625,23 @@ v1Router.post('/marketplace/tasks', async (req, res: Response) => {
     }
 
     const requireModeration = publicSettings?.requireTaskModeration === true;
-    const status = requireModeration ? 'pending' : 'published';
+    const status = parsed.data.saveAsDraft
+      ? 'draft'
+      : requireModeration
+      ? 'pending'
+      : 'published';
     const taskId = `tsk_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const now = new Date().toISOString();
+    const safeAttachments = sanitizeReferenceAttachmentMeta(parsed.data.referenceAttachments);
+
+    const universalLink = await ensureEntityUniversalLink({
+      entityType: 'task',
+      entityId: taskId,
+      title: parsed.data.title,
+      accessScope: status === 'draft' ? 'client_owner' : 'public',
+      createdByUid: user.uid,
+      idToken: user.idToken,
+    }).catch(() => null);
 
     const task = await firestoreSetDoc(
       'tasks',
@@ -8435,6 +8657,15 @@ v1Router.post('/marketplace/tasks', async (req, res: Response) => {
         budgetKes: Math.round(parsed.data.budgetKes),
         status,
         ...(parsed.data.deadline ? { deadline: parsed.data.deadline } : {}),
+        ...(parsed.data.expectedDeliveryFormat
+          ? { expectedDeliveryFormat: parsed.data.expectedDeliveryFormat }
+          : {}),
+        ...(parsed.data.additionalInstructions
+          ? { additionalInstructions: parsed.data.additionalInstructions }
+          : {}),
+        ...(safeAttachments.length > 0 ? { referenceAttachments: safeAttachments } : {}),
+        ...(universalLink?.shortCode ? { universalLinkCode: universalLink.shortCode } : {}),
+        proposalCount: 0,
         jobSource: 'client',
         fundingStatus: 'unfunded',
         fundedAmountKes: 0,
@@ -8449,42 +8680,46 @@ v1Router.post('/marketplace/tasks', async (req, res: Response) => {
       user.idToken
     );
 
-    const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    await firestoreSetDoc(
-      'notifications',
-      notifId,
-      {
-        notificationId: notifId,
-        department: 'task_monitoring',
-        type: 'new_task',
-        title: requireModeration ? 'New Task Awaiting Moderation' : 'New Task Published',
-        message: `${user.fullName} posted "${parsed.data.title}" (${parsed.data.category}) · KES ${Math.round(parsed.data.budgetKes).toLocaleString()}.`,
-        read: false,
-        createdAt: now,
-      },
-      user.idToken
-    ).catch(() => undefined);
+    if (status !== 'draft') {
+      const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await firestoreSetDoc(
+        'notifications',
+        notifId,
+        {
+          notificationId: notifId,
+          department: 'task_monitoring',
+          type: 'new_task',
+          title: requireModeration ? 'New Task Awaiting Moderation' : 'New Task Published',
+          message: `${user.fullName} posted "${parsed.data.title}" (${parsed.data.category}) · KES ${Math.round(parsed.data.budgetKes).toLocaleString()}.`,
+          read: false,
+          createdAt: now,
+        },
+        user.idToken
+      ).catch(() => undefined);
+    }
 
-    const evtId = `evt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    await firestoreSetDoc(
-      'activity_logs',
-      evtId,
-      {
-        eventId: evtId,
-        category: 'client',
-        actorId: user.uid,
-        actorEmail: user.email,
-        actorRole: 'client',
-        action: 'PUBLIC_TASK_POSTED',
-        affectedRecord: `tasks/${taskId}`,
-        result: 'success',
-        metadata: { status, budgetKes: Math.round(parsed.data.budgetKes) },
-        createdAt: now,
-      },
-      user.idToken
-    ).catch(() => undefined);
+    await logTaskActivity({
+      taskId,
+      actorUid: user.uid,
+      actorEmail: user.email,
+      actorRole: 'client',
+      action: status === 'draft' ? 'PUBLIC_TASK_SAVED_DRAFT' : 'PUBLIC_TASK_POSTED',
+      summary: `${user.fullName} ${status === 'draft' ? 'saved draft' : 'posted'} "${parsed.data.title}" (KES ${Math.round(parsed.data.budgetKes).toLocaleString()}).`,
+      metadata: { status, budgetKes: Math.round(parsed.data.budgetKes) },
+      idToken: user.idToken,
+    });
 
-    res.status(201).json({ task });
+    if (status === 'published') {
+      void notifyTaskPublishedWorkflow({
+        task,
+        clientUid: user.uid,
+        clientEmail: user.email,
+        clientName: user.fullName,
+        idToken: user.idToken,
+      }).catch(() => undefined);
+    }
+
+    res.status(201).json({ task, universalLink });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to create task.' });
   }
@@ -8959,6 +9194,7 @@ const submitWorkSchema = z.object({
   assignmentId: z.string().trim().min(1).max(128),
   summary: z.string().trim().min(5).max(4000),
   deliverableUrl: z.string().trim().max(500).optional().default(''),
+  documentIds: z.array(z.string().trim().min(1).max(128)).max(20).optional().default([]),
 });
 
 v1Router.post('/marketplace/submissions', async (req, res: Response) => {
@@ -8997,9 +9233,19 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
       return;
     }
 
+    const existingSubs = await firestoreQueryByField(
+      'task_submissions',
+      'assignmentId',
+      'EQUAL',
+      parsed.data.assignmentId,
+      user.idToken,
+      50
+    ).catch(() => []);
+
     const now = new Date().toISOString();
     const reviewDeadlineAt = new Date(Date.now() + 90 * 60 * 1000).toISOString();
     const isResubmission = asg.status === 'revision_requested';
+    const nextVersion = existingSubs.length + 1;
     const submissionId = `sub_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const submission = await firestoreSetDoc(
       'work_submissions',
@@ -9014,7 +9260,7 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
         clientId: String(asg.clientId),
         summary: parsed.data.summary,
         deliverableUrl: parsed.data.deliverableUrl,
-        revisionCount: isResubmission ? 1 : 0,
+        revisionCount: isResubmission ? Math.max(1, nextVersion - 1) : 0,
         reviewDeadlineAt,
         status: 'submitted',
         createdAt: now,
@@ -9023,18 +9269,51 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
       user.idToken
     );
 
-    await firestorePatchFields(
-      'assignments',
-      parsed.data.assignmentId,
+    await firestoreSetDoc(
+      'task_submissions',
+      submissionId,
       {
-        status: 'submitted',
-        supervisionStatus: 'submitted',
+        submissionId,
+        assignmentId: parsed.data.assignmentId,
+        taskId: String(asg.taskId),
+        taskTitle: String(asg.taskTitle || ''),
+        workerUid: user.uid,
+        workerName: user.fullName,
+        clientId: String(asg.clientId),
+        version: nextVersion,
+        summary: parsed.data.summary,
+        deliverableUrl: parsed.data.deliverableUrl,
+        documentIds: parsed.data.documentIds,
+        revisionCount: isResubmission ? Math.max(1, nextVersion - 1) : 0,
         reviewDeadlineAt,
-        ...(parsed.data.deliverableUrl ? { submissionUrl: parsed.data.deliverableUrl } : {}),
+        status: 'submitted',
+        createdAt: now,
         updatedAt: now,
       },
       user.idToken
-    );
+    ).catch(() => undefined);
+
+    const asgPatch = {
+      status: 'submitted',
+      supervisionStatus: 'submitted',
+      reviewDeadlineAt,
+      ...(parsed.data.deliverableUrl ? { submissionUrl: parsed.data.deliverableUrl } : {}),
+      updatedAt: now,
+    };
+    await Promise.all([
+      firestorePatchFields('assignments', parsed.data.assignmentId, asgPatch, user.idToken),
+      firestorePatchFields('task_assignments', parsed.data.assignmentId, asgPatch, user.idToken).catch(
+        () => undefined
+      ),
+      asg.taskId
+        ? firestorePatchFields(
+            'tasks',
+            String(asg.taskId),
+            { status: isResubmission ? 'resubmitted' : 'submitted_for_review', updatedAt: now },
+            user.idToken
+          ).catch(() => undefined)
+        : Promise.resolve(),
+    ]);
 
     const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const targetIsPlatform = !asg.clientId || asg.clientId === 'platform_admin' || asg.clientId === 'platform_swas';
@@ -9249,6 +9528,15 @@ v1Router.post('/marketplace/submissions/:submissionId/review', async (req, res: 
         { status: 'completed', updatedAt: now },
         user.idToken
       ).catch(() => undefined);
+
+      await processReferralQualificationReward({
+        clientUid: user.uid,
+        taskId: subDoc.taskId,
+        taskTitle: String(subDoc.taskTitle || subDoc.taskId),
+        idToken: user.idToken,
+      }).catch((err) => {
+        console.error('Client referral qualification skipped:', err);
+      });
     }
 
     const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
@@ -9688,6 +9976,247 @@ v1Router.post('/marketplace/disputes', async (req, res: Response) => {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to open dispute.' });
   }
 });
+
+// --- Client Referral Programme Endpoints ---
+
+v1Router.get('/public/referrals/validate', async (req, res: Response) => {
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  try {
+    const result = await validatePublicReferralCode(code);
+    if (!result.valid) {
+      res.status(404).json(result);
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.json({
+      valid: true,
+      code: result.code,
+      referrerFirstName: result.referrerFirstName,
+      rewardUsd: 5,
+    });
+  } catch (err) {
+    res.status(500).json({
+      valid: false,
+      error: err instanceof Error ? err.message : 'Unable to validate referral code.',
+    });
+  }
+});
+
+v1Router.get('/client/referrals', async (req, res: Response) => {
+  const authRes = await authenticatePublicUser(req);
+  if (!authRes.ok) {
+    res.status(authRes.status).json({ error: authRes.error });
+    return;
+  }
+  if (authRes.user.role !== 'client') {
+    res.status(403).json({ error: 'Client Referral Programme is reserved for verified Client accounts.' });
+    return;
+  }
+  try {
+    const summary = await listClientReferralSummary({
+      uid: authRes.user.uid,
+      fullName: authRes.user.fullName,
+      idToken: authRes.user.idToken,
+    });
+    res.json(summary);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to load client referral dashboard.',
+    });
+  }
+});
+
+v1Router.post('/client/referrals/ensure', async (req, res: Response) => {
+  const authRes = await authenticatePublicUser(req);
+  if (!authRes.ok) {
+    res.status(authRes.status).json({ error: authRes.error });
+    return;
+  }
+  if (authRes.user.role !== 'client') {
+    res.status(403).json({ error: 'Client referral codes are issued exclusively to Client accounts.' });
+    return;
+  }
+  try {
+    const profile = await ensureClientReferralProfile({
+      uid: authRes.user.uid,
+      fullName: authRes.user.fullName,
+      idToken: authRes.user.idToken,
+    });
+    res.json(profile);
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to initialize client referral code.',
+    });
+  }
+});
+
+v1Router.get(
+  '/admin/referrals',
+  requireAdminAuth,
+  (req, res, next) => {
+    const admin = (req as AuthenticatedRequest).admin;
+    if (
+      admin &&
+      (admin.role === 'SUPER_ADMIN' ||
+        admin.departments.includes('client_management') ||
+        admin.departments.includes('finance_control'))
+    ) {
+      next();
+      return;
+    }
+    res.status(403).json({ error: 'Requires client_management, finance_control, or Super Admin access.' });
+  },
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const data = await listAdminReferrals(req.admin!.idToken);
+      res.json(data);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load referral records.',
+      });
+    }
+  }
+);
+
+const referralSettingsSchema = z.object({
+  referralProgramEnabled: z.boolean().optional(),
+  referralRewardUsd: z.number().min(1).max(500).optional(),
+  usdToKesRate: z.number().min(0).max(1000).optional(),
+});
+
+v1Router.patch(
+  '/admin/referrals/settings',
+  requireAdminAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = referralSettingsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid referral configuration payload.', details: parsed.error.flatten() });
+      return;
+    }
+    try {
+      const updated = await saveClientPayoutSettings(req.admin!, parsed.data);
+      res.json({ settings: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to update referral settings.',
+      });
+    }
+  }
+);
+
+const referralActionSchema = z.object({
+  action: z.enum(['flag', 'unflag', 'suspend', 'settle_fx']),
+  reason: z.string().trim().min(2).max(500),
+});
+
+v1Router.post(
+  '/admin/referrals/:referredUid/action',
+  requireAdminAuth,
+  (req, res, next) => {
+    const admin = (req as AuthenticatedRequest).admin;
+    if (
+      admin &&
+      (admin.role === 'SUPER_ADMIN' ||
+        admin.departments.includes('client_management') ||
+        admin.departments.includes('finance_control'))
+    ) {
+      next();
+      return;
+    }
+    res.status(403).json({ error: 'Requires client_management or finance_control access.' });
+  },
+  async (req: AuthenticatedRequest, res: Response) => {
+    const referredUid = String(req.params.referredUid || '').trim();
+    if (!validateSafeId(referredUid)) {
+      res.status(400).json({ error: 'Invalid referred client UID.' });
+      return;
+    }
+    const parsed = referralActionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Valid referral action and reason are required.' });
+      return;
+    }
+
+    try {
+      if (parsed.data.action === 'settle_fx') {
+        const result = await settlePendingFxReferral({
+          referredClientUid: referredUid,
+          adminUid: req.admin!.uid,
+          adminEmail: req.admin!.email,
+          idToken: req.admin!.idToken,
+        });
+        await appendAuditLog(
+          req,
+          'financial',
+          'SETTLE_REFERRAL_FX_REWARD',
+          `referrals/${referredUid}`,
+          'success',
+          { ...result, reason: parsed.data.reason }
+        );
+        res.json({ settled: true, ...result });
+        return;
+      }
+
+      const existing = await firestoreGetDoc('referrals', referredUid, req.admin!.idToken);
+      if (!existing) {
+        res.status(404).json({ error: 'Referral record not found.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const nextStatus =
+        parsed.data.action === 'suspend'
+          ? 'suspended'
+          : parsed.data.action === 'flag'
+          ? 'flagged'
+          : existing.qualificationStatus === 'qualified'
+          ? existing.rewardKes && Number(existing.rewardKes) > 0
+            ? 'credited'
+            : 'pending_fx'
+          : 'registered';
+      const nextRewardStatus =
+        parsed.data.action === 'suspend' || parsed.data.action === 'flag'
+          ? 'blocked'
+          : existing.qualificationStatus === 'qualified'
+          ? existing.rewardKes && Number(existing.rewardKes) > 0
+            ? 'credited'
+            : 'pending_fx'
+          : 'pending';
+
+      const updated = await firestorePatchFields(
+        'referrals',
+        referredUid,
+        {
+          status: nextStatus,
+          rewardStatus: nextRewardStatus,
+          flagReason: parsed.data.action === 'unflag' ? '' : parsed.data.reason,
+          reviewedByUid: req.admin!.uid,
+          reviewedByEmail: req.admin!.email,
+          reviewedAt: now,
+          updatedAt: now,
+        },
+        req.admin!.idToken
+      );
+
+      await appendAuditLog(
+        req,
+        'client',
+        `REFERRAL_${parsed.data.action.toUpperCase()}`,
+        `referrals/${referredUid}`,
+        'success',
+        { reason: parsed.data.reason, nextStatus }
+      );
+
+      res.json({ referral: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to update referral record.',
+      });
+    }
+  }
+);
+
 
 
 

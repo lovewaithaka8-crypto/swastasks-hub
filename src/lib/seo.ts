@@ -26,8 +26,15 @@ const PRIVATE_PREFIXES = [
   '/register',
   '/signup',
   '/join',
+  '/invitation',
+  '/verify-email',
   '/auth',
   '/__/auth',
+  '/u',
+  '/proposals',
+  '/assignments',
+  '/documents',
+  '/disputes',
   '/api',
 ];
 
@@ -110,12 +117,30 @@ export function applyRouteSeo(input: ClientSeoInput): void {
     } else if (lower === '/register' || lower === '/signup') {
       title = `Create Account | ${siteName}`;
       description = `Register as a Client or Worker on ${siteName}.`;
-    } else if (lower.startsWith('/join')) {
+    } else if (lower.startsWith('/join') || lower.startsWith('/invitation')) {
       title = `Accept Invitation | ${siteName}`;
       description = `Complete your invited account onboarding on ${siteName}.`;
+    } else if (lower === '/verify-email') {
+      title = `Email Verification | ${siteName}`;
+      description = `Confirm your ${siteName} email address to unlock your workspace.`;
     } else if (lower.startsWith('/auth') || lower.startsWith('/__/auth')) {
       title = `Account Security Verification | ${siteName}`;
       description = `Verify your email address or reset your ${siteName} password.`;
+    } else if (lower.startsWith('/assignments')) {
+      title = `Assignment Delivery Workspace | ${siteName}`;
+      description = `Collaborate on task deliverables, file versions, and milestone reviews on ${siteName}.`;
+    } else if (lower.startsWith('/proposals')) {
+      title = `Task Proposal Details | ${siteName}`;
+      description = `Inspect task proposal details and allocation status on ${siteName}.`;
+    } else if (lower.startsWith('/documents')) {
+      title = `Protected Document Viewer | ${siteName}`;
+      description = `Secure authenticated document preview and download on ${siteName}.`;
+    } else if (lower.startsWith('/disputes')) {
+      title = `Dispute Resolution Record | ${siteName}`;
+      description = `Authorized dispute evidence and resolution status on ${siteName}.`;
+    } else if (lower.startsWith('/u/')) {
+      title = `Resolving Universal Link | ${siteName}`;
+      description = `Cross-browser universal destination resolution on ${siteName}.`;
     }
 
     document.title = title;
@@ -179,14 +204,17 @@ export function applyRouteSeo(input: ClientSeoInput): void {
       orgSchema,
       { '@context': 'https://schema.org', '@type': 'WebPage', name: title, url: `${baseUrl}/how-it-works` },
     ];
-  } else if (lower === '/tasks' || lower === '/categories') {
-    title = `Browse Open Tasks in KES | ${siteName}`;
+  } else if (lower === '/tasks' || lower.startsWith('/tasks/') || lower === '/categories') {
+    const isTaskDetail = lower.startsWith('/tasks/');
+    title = isTaskDetail
+      ? `Task Details & Open Briefs | ${siteName}`
+      : `Browse Open Tasks in KES | ${siteName}`;
     description =
       'Search live open client tasks across Data & Research, Copywriting, Design, QA Testing, Field Errands, and Web Technical categories.';
-    canonicalPath = '/tasks';
+    canonicalPath = isTaskDetail ? pathname : '/tasks';
     jsonLd = [
       orgSchema,
-      { '@context': 'https://schema.org', '@type': 'CollectionPage', name: title, url: `${baseUrl}/tasks` },
+      { '@context': 'https://schema.org', '@type': 'CollectionPage', name: title, url: `${baseUrl}${canonicalPath}` },
     ];
   } else if (lower === '/contact' || lower === '/support') {
     title = `Contact ${siteName} Support`;

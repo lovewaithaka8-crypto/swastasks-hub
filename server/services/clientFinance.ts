@@ -222,6 +222,10 @@ export const DEFAULT_CLIENT_PAYOUT_SETTINGS: FinancialSettingsConfig = {
   defaultFixedFeeKes: 20,
   withdrawalsPaused: false,
   emergencyPauseReason: '',
+  referralProgramEnabled: true,
+  referralRewardUsd: 5,
+  usdToKesRate: 0,
+  usdToKesUpdatedAt: '',
   updatedAt: new Date(0).toISOString(),
 };
 
@@ -248,6 +252,10 @@ export async function getClientPayoutSettings(idToken?: string): Promise<Financi
     pausedByUid: cfg.pausedByUid ? String(cfg.pausedByUid) : undefined,
     pausedByEmail: cfg.pausedByEmail ? String(cfg.pausedByEmail) : undefined,
     pausedAt: cfg.pausedAt ? String(cfg.pausedAt) : undefined,
+    referralProgramEnabled: cfg.referralProgramEnabled !== false,
+    referralRewardUsd: Number(cfg.referralRewardUsd ?? DEFAULT_CLIENT_PAYOUT_SETTINGS.referralRewardUsd ?? 5),
+    usdToKesRate: Number(cfg.usdToKesRate ?? DEFAULT_CLIENT_PAYOUT_SETTINGS.usdToKesRate ?? 0),
+    usdToKesUpdatedAt: cfg.usdToKesUpdatedAt ? String(cfg.usdToKesUpdatedAt) : undefined,
     updatedAt: String(doc?.updatedAt || DEFAULT_CLIENT_PAYOUT_SETTINGS.updatedAt),
     updatedByUid: doc?.updatedBy ? String(doc.updatedBy) : undefined,
   };
@@ -266,6 +274,9 @@ export async function saveClientPayoutSettings(
     updatedAt: now,
     updatedByUid: admin.uid,
   };
+  if (updates.usdToKesRate !== undefined) {
+    next.usdToKesUpdatedAt = now;
+  }
   if (updates.withdrawalsPaused === true && !current.withdrawalsPaused) {
     next.pausedByUid = admin.uid;
     next.pausedByEmail = admin.email;
@@ -290,6 +301,10 @@ export async function saveClientPayoutSettings(
         pausedByUid: next.pausedByUid || '',
         pausedByEmail: next.pausedByEmail || '',
         pausedAt: next.pausedAt || '',
+        referralProgramEnabled: next.referralProgramEnabled !== false,
+        referralRewardUsd: Number(next.referralRewardUsd ?? 5),
+        usdToKesRate: Number(next.usdToKesRate ?? 0),
+        usdToKesUpdatedAt: next.usdToKesUpdatedAt || '',
       },
       updatedBy: admin.uid,
       updatedAt: now,

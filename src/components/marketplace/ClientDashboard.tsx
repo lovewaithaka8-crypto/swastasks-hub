@@ -20,6 +20,7 @@ import {
   FileText,
   FolderKanban,
   Gavel,
+  Gift,
   HelpCircle,
   History,
   Home,
@@ -78,6 +79,7 @@ import type {
   WalletRecord,
   WorkSubmission,
 } from '../../types/admin';
+import { ClientReferralsView } from '../client/ClientReferralsView';
 import { ClientPayoutHub } from '../finance/ClientPayoutHub';
 import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
 
@@ -99,6 +101,7 @@ export type ClientTab =
   | 'withdrawal_history'
   | 'receipts'
   | 'payments'
+  | 'referrals'
   | 'audit'
   | 'messages'
   | 'notifications'
@@ -176,6 +179,7 @@ const CLIENT_SIDEBAR_GROUPS: Array<{
       { id: 'withdrawal_history', label: 'Withdrawal History', path: '/client/withdrawals', icon: History },
       { id: 'receipts', label: 'Payout Receipts', path: '/client/receipts', icon: FileText },
       { id: 'payments', label: 'Transaction Ledger', path: '/client/payments', icon: Receipt },
+      { id: 'referrals', label: 'Referrals & $5 Bonus', path: '/client/referrals', icon: Gift },
     ],
   },
   {
@@ -213,6 +217,7 @@ const TAB_META: Record<ClientTab, { section: string; title: string }> = {
   withdrawal_history: { section: 'Finance & Payouts', title: 'Withdrawal History' },
   receipts: { section: 'Finance & Payouts', title: 'Payout Receipts & Statements' },
   payments: { section: 'Finance & Payouts', title: 'Transaction Ledger & Receipts' },
+  referrals: { section: 'Finance & Payouts', title: 'Referrals & $5 USD Bonus' },
   messages: { section: 'Communication', title: 'Messages' },
   notifications: { section: 'Communication', title: 'Notifications' },
   support: { section: 'Communication', title: 'Help & Support' },
@@ -2310,6 +2315,8 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
               platformFeePercent={publicConfig?.settings?.platformFeePercent ?? 10}
             />
           ) : null}
+
+          {activeTab === 'referrals' ? <ClientReferralsView /> : null}
 
           {/* 11. PAYMENTS & RECEIPTS */}
           {activeTab === 'payments' ? (

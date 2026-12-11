@@ -443,6 +443,10 @@ export interface UserAccount {
   rating?: number;
   completedTasks?: number;
   lastLoginAt?: string;
+  referralCode?: string;
+  referredByCode?: string;
+  referredByUid?: string;
+  referredAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -463,8 +467,91 @@ export interface ClientAccount {
   verificationStatus: 'unverified' | 'pending' | 'verified' | 'rejected';
   totalProjects?: number;
   openComplaints?: number;
+  referralCode?: string;
+  referredByCode?: string;
+  referredByUid?: string;
+  referredAt?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface ReferralRecord {
+  referredClientUid: string;
+  referredClientName: string;
+  referredClientEmail: string;
+  referrerUid: string;
+  referrerName: string;
+  referrerEmail: string;
+  referralCode: string;
+  status: 'registered' | 'qualified' | 'credited' | 'pending_fx' | 'flagged' | 'suspended';
+  qualificationStatus: 'pending' | 'qualified';
+  rewardStatus: 'pending' | 'credited' | 'pending_fx' | 'blocked';
+  rewardUsd: number;
+  rewardKes: number;
+  usdToKesRate?: number;
+  qualifyingTaskId?: string;
+  qualifyingTaskTitle?: string;
+  qualifiedAt?: string;
+  creditedAt?: string;
+  transactionId?: string;
+  flagReason?: string;
+  reviewedByUid?: string;
+  reviewedByEmail?: string;
+  reviewedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReferralTransactionRecord {
+  transactionId: string;
+  referralId: string;
+  referrerUid: string;
+  referrerEmail?: string;
+  referrerName?: string;
+  referredClientUid: string;
+  referredClientName?: string;
+  referralCode: string;
+  taskId: string;
+  taskTitle?: string;
+  amountUsd: number;
+  amountKes: number;
+  usdToKesRate?: number;
+  currency: 'USD' | 'KES';
+  status: 'credited' | 'pending_fx' | 'reversed' | 'blocked';
+  note?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type CanonicalTaskStatus =
+  | 'draft'
+  | 'pending'
+  | 'published'
+  | 'open_for_proposals'
+  | 'under_proposal_review'
+  | 'shortlisted'
+  | 'assigned'
+  | 'active'
+  | 'in_progress'
+  | 'submitted_for_review'
+  | 'under_review'
+  | 'corrections_requested'
+  | 'resubmitted'
+  | 'approved'
+  | 'completed'
+  | 'cancelled'
+  | 'disputed'
+  | 'rejected'
+  | 'reported'
+  | 'removed';
+
+export interface TaskAttachmentMeta {
+  docId: string;
+  fileName: string;
+  extension: string;
+  sizeBytes: number;
+  mimeType: string;
+  category?: string;
 }
 
 export interface TaskRecord {
@@ -476,8 +563,16 @@ export interface TaskRecord {
   category: string;
   skills?: string[];
   budgetKes: number;
-  status: 'draft' | 'pending' | 'published' | 'active' | 'completed' | 'rejected' | 'reported' | 'removed';
+  status: CanonicalTaskStatus;
   deadline?: string;
+  expectedDeliveryFormat?: string;
+  additionalInstructions?: string;
+  referenceAttachments?: TaskAttachmentMeta[];
+  proposalCount?: number;
+  universalLinkCode?: string;
+  assignedWorkerUid?: string;
+  assignedWorkerName?: string;
+  assignedAt?: string;
   reportReason?: string;
   moderationNotes?: string;
   jobSource?: 'client' | 'admin_staff';
@@ -891,7 +986,8 @@ export interface FinancialLedgerEntry {
     | 'withdrawal_release'
     | 'withdrawal_payout_settled'
     | 'platform_fee'
-    | 'manual_reconciliation_adjustment';
+    | 'manual_reconciliation_adjustment'
+    | 'referral_bonus';
   direction: 'debit' | 'credit' | 'reserve' | 'release' | 'fee';
   currency: string;
   grossAmountKes: number;
@@ -955,6 +1051,10 @@ export interface FinancialSettingsConfig {
   pausedByUid?: string;
   pausedByEmail?: string;
   pausedAt?: string;
+  referralProgramEnabled?: boolean;
+  referralRewardUsd?: number;
+  usdToKesRate?: number;
+  usdToKesUpdatedAt?: string;
   updatedAt: string;
   updatedByUid?: string;
 }
@@ -971,7 +1071,8 @@ export interface TransactionRecord {
     | 'refund'
     | 'job_funding'
     | 'advance_payment'
-    | 'balance_payment';
+    | 'balance_payment'
+    | 'referral_bonus';
   amountKes: number;
   platformFeeKes?: number;
   currency: 'KES';
@@ -1182,7 +1283,8 @@ export interface AdminNotification {
     | 'job_funding'
     | 'payment_release'
     | 'gateway_alert'
-    | 'reconciliation_alert';
+    | 'reconciliation_alert'
+    | 'referral';
   department?: string;
   title: string;
   message: string;
@@ -1223,4 +1325,191 @@ export interface AccountResolutionResponse {
   profile?: AdminUser | UserAccount | Record<string, unknown>;
   clientProfile?: ClientAccount | null;
 }
+
+export type UniversalLinkEntityType =
+  | 'task'
+  | 'proposal'
+  | 'assignment'
+  | 'document'
+  | 'dispute'
+  | 'withdrawal'
+  | 'invitation'
+  | 'admin_route'
+  | 'password_reset'
+  | 'email_verification';
+
+export type UniversalLinkAccessScope =
+  | 'public'
+  | 'authenticated'
+  | 'client_owner'
+  | 'assigned_worker'
+  | 'participants'
+  | 'admin'
+  | 'invite_token';
+
+export interface UniversalLinkRecord {
+  linkId: string;
+  shortCode: string;
+  entityType: UniversalLinkEntityType;
+  entityId: string;
+  targetPath: string;
+  canonicalUrl: string;
+  shortUrl: string;
+  title?: string;
+  accessScope: UniversalLinkAccessScope;
+  status: 'active' | 'revoked' | 'expired' | 'consumed';
+  singleUse?: boolean;
+  expiresAt?: string;
+  createdByUid?: string;
+  createdAt: string;
+  updatedAt: string;
+  lastOpenedAt?: string;
+  lastBrowser?: string;
+  openCount: number;
+  revokedAt?: string;
+  revokedByUid?: string;
+  revokedReason?: string;
+}
+
+export interface TaskProposal {
+  proposalId: string;
+  bidId?: string;
+  taskId: string;
+  taskTitle?: string;
+  clientId: string;
+  clientName?: string;
+  workerUid: string;
+  workerName: string;
+  workerEmail?: string;
+  workerTitle?: string;
+  workerSkills?: string[];
+  workerRating?: number;
+  workerCompletedTasks?: number;
+  amountKes: number;
+  proposedApproach: string;
+  relevantExperience?: string;
+  matchingSkills?: string[];
+  estimatedDeliveryTime: string;
+  estimatedDeliveryDays?: number;
+  comments?: string;
+  attachmentIds?: string[];
+  status:
+    | 'submitted'
+    | 'pending'
+    | 'under_review'
+    | 'shortlisted'
+    | 'accepted'
+    | 'rejected'
+    | 'withdrawn';
+  assignmentId?: string;
+  adminNote?: string;
+  rejectionReason?: string;
+  reviewedByUid?: string;
+  reviewedByEmail?: string;
+  reviewedAt?: string;
+  canonicalUrl?: string;
+  shortUrl?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TaskDocumentCategory =
+  | 'task_reference'
+  | 'proposal_attachment'
+  | 'deliverable_submission'
+  | 'dispute_evidence';
+
+export interface TaskDocumentRecord {
+  docId: string;
+  category: TaskDocumentCategory;
+  taskId: string;
+  proposalId?: string;
+  assignmentId?: string;
+  submissionId?: string;
+  replacesDocId?: string;
+  replacedByDocId?: string;
+  isSuperseded?: boolean;
+  version: number;
+  fileName: string;
+  extension: string;
+  mimeType: string;
+  sizeBytes: number;
+  storagePath: string;
+  storageUrl: string;
+  sha256?: string;
+  uploadedByUid: string;
+  uploadedByName?: string;
+  uploadedByRole?: string;
+  accessScope: 'authenticated' | 'participants';
+  canonicalUrl: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TaskReviewRecord {
+  reviewId: string;
+  assignmentId: string;
+  taskId: string;
+  submissionId?: string;
+  reviewerUid: string;
+  reviewerName: string;
+  reviewerRole: string;
+  decision: 'approve' | 'corrections_requested' | 'reject' | 'mark_completed';
+  notes?: string;
+  adminOverride?: boolean;
+  createdAt: string;
+}
+
+export interface TaskCommentRecord {
+  commentId: string;
+  taskId: string;
+  assignmentId?: string;
+  proposalId?: string;
+  authorUid: string;
+  authorName: string;
+  authorRole: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface TaskActivityLogRecord {
+  logId: string;
+  taskId: string;
+  assignmentId?: string;
+  proposalId?: string;
+  documentId?: string;
+  actorUid: string;
+  actorEmail?: string;
+  actorRole: string;
+  action: string;
+  summary: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface MarketplaceMonitoringSnapshot {
+  statusCounts: Record<string, number>;
+  totals: {
+    totalTasks: number;
+    draftTasks: number;
+    openForProposals: number;
+    underProposalReview: number;
+    shortlistedTasks: number;
+    assignedAndActive: number;
+    submittedForReview: number;
+    correctionsRequested: number;
+    completedTasks: number;
+    disputedTasks: number;
+    totalProposals: number;
+    proposalsAwaitingReview: number;
+    shortlistedProposals: number;
+    totalDocuments: number;
+    activeUniversalLinks: number;
+    overdueDeadlines: number;
+  };
+  recentTasks: TaskRecord[];
+  recentProposals: TaskProposal[];
+  recentActivity: TaskActivityLogRecord[];
+}
+
 

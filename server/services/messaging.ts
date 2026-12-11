@@ -3,6 +3,7 @@ import dns from 'node:dns/promises';
 import nodemailer from 'nodemailer';
 import {
   findEmailEventDefinition,
+  normalizeCanonicalUrl,
   OFFICIAL_PLATFORM_URL,
 } from '../../src/config/platformIdentity.ts';
 import {
@@ -916,10 +917,16 @@ export async function sendPlatformEmail(params: {
     EMAIL: normalizedToEmail || params.toEmail,
     PLATFORM_NAME: 'SWAS TASKS',
     CURRENCY: 'KES',
-    LINK:
-      params.ctaUrl ||
-      (eventDef ? `${OFFICIAL_PLATFORM_URL}${eventDef.defaultCtaPath}` : OFFICIAL_PLATFORM_URL),
+    LINK: normalizeCanonicalUrl(
+      typeof params.vars?.LINK === 'string' && params.vars.LINK.trim()
+        ? params.vars.LINK
+        : params.ctaUrl ||
+            (eventDef ? `${OFFICIAL_PLATFORM_URL}${eventDef.defaultCtaPath}` : OFFICIAL_PLATFORM_URL)
+    ),
     ...(params.vars || {}),
+    ...(typeof params.vars?.LINK === 'string' && params.vars.LINK.trim()
+      ? { LINK: normalizeCanonicalUrl(params.vars.LINK) }
+      : {}),
   };
 
   const bodyHtmlIsFullDoc = Boolean(
@@ -971,9 +978,10 @@ export async function sendPlatformEmail(params: {
   const rawCtaUrl =
     params.ctaUrl ??
     (eventDef ? `${OFFICIAL_PLATFORM_URL}${eventDef.defaultCtaPath}` : undefined);
-  const effectiveCtaUrl = rawCtaUrl
+  const replacedCtaUrl = rawCtaUrl
     ? replaceTemplatePlaceholders(rawCtaUrl, resolvedVars, { escapeHtml: false })
     : undefined;
+  const effectiveCtaUrl = replacedCtaUrl ? normalizeCanonicalUrl(replacedCtaUrl) : undefined;
   const rawFooterText =
     applyOverride && templateOverride?.footerText
       ? templateOverride.footerText
@@ -2035,6 +2043,7 @@ export async function sendInvitationEmail(params: {
     ? 'worker_invitation'
     : 'staff_invitation';
 
+  const canonicalInviteUrl = normalizeCanonicalUrl(params.inviteUrl);
   const { delivery } = await sendPlatformEmail({
     toEmail: params.toEmail,
     recipientName: displayName,
@@ -2050,14 +2059,14 @@ export async function sendInvitationEmail(params: {
       ? 'Worker Account Invitation'
       : 'Department Workplace Invitation',
     greeting: `Hello ${safeName},`,
-    bodyText,
+    bodyText: bodyText.replace(params.inviteUrl, canonicalInviteUrl),
     bodyHtml,
     ctaLabel: isClientInvite
       ? 'COMPLETE CLIENT REGISTRATION →'
       : isWorkerInvite
       ? 'JOIN AS WORKER →'
       : 'COMPLETE STAFF REGISTRATION →',
-    ctaUrl: params.inviteUrl,
+    ctaUrl: canonicalInviteUrl,
     scope: isClientInvite || isWorkerInvite ? 'public_website' : 'control_centre',
     department: isClientInvite ? 'client_management' : 'user_management',
     kind: 'automatic',
@@ -2071,7 +2080,7 @@ export async function sendInvitationEmail(params: {
         ? 'Worker Account'
         : `${params.departmentLabel} · ${params.departmentRole}`,
       INVITATION_EXPIRY: expiryStr,
-      LINK: params.inviteUrl,
+      LINK: canonicalInviteUrl,
     },
     triggeredByUid: params.triggeredByUid,
     idToken: params.idToken,

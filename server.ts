@@ -3,29 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
+import { createApiApp } from './server/app.ts';
 import { serverConfig } from './server/config.ts';
 import {
-  apiRateLimiter,
-  corsMiddleware,
-  securityHeadersMiddleware,
-} from './server/middleware/security.ts';
-import { renderSwaggerHtml } from './server/openapi.ts';
-import { v1Router } from './server/routes/v1.ts';
-import {
-  generateRobotsTxt,
-  generateSitemapXml,
   injectRouteSeoHtml,
   isPrivatePath,
   resolvePublicBaseUrl,
 } from './server/seo.ts';
 import { startEmailSchedulerLoop } from './server/services/messaging.ts';
 import { startVerificationSlaLoop } from './server/services/clientFinance.ts';
-
-const PUBLIC_CACHEABLE_API_PATHS = new Set([
-  '/api/v1/public/tasks',
-  '/api/v1/public/categories',
-  '/api/v1/config/public',
-]);
 
 function isHtmlPageRequest(req: Request): boolean {
   if (req.method !== 'GET') return false;
@@ -46,70 +32,7 @@ function isHtmlPageRequest(req: Request): boolean {
 }
 
 async function bootstrap() {
-  const app = express();
-  app.set('trust proxy', 1);
-
-  app.use(securityHeadersMiddleware);
-  app.use(corsMiddleware);
-
-  // Enforce X-Robots-Tag and cache policy across private/API vs public routes
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    if (isPrivatePath(req.path)) {
-      res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-      if (req.path.startsWith('/api')) {
-        if (req.method === 'GET' && PUBLIC_CACHEABLE_API_PATHS.has(req.path)) {
-          res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=60');
-        } else {
-          res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-        }
-      } else {
-        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-      }
-    }
-    next();
-  });
-
-  app.get('/robots.txt', (req: Request, res: Response) => {
-    const baseUrl = resolvePublicBaseUrl(req);
-    res.setHeader('Cache-Control', 'public, max-age=300');
-    res.type('text/plain; charset=utf-8').send(generateRobotsTxt(baseUrl));
-  });
-
-  app.get('/sitemap.xml', (req: Request, res: Response) => {
-    const baseUrl = resolvePublicBaseUrl(req);
-    res.setHeader('Cache-Control', 'public, max-age=300');
-    res.type('application/xml; charset=utf-8').send(generateSitemapXml(baseUrl));
-  });
-
-  app.use(
-    express.json({
-      limit: '1mb',
-      verify: (req, _res, buf) => {
-        (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
-      },
-    })
-  );
-
-  app.get('/api/docs', (_req: Request, res: Response) => {
-    res.type('html').send(renderSwaggerHtml());
-  });
-
-  app.post('/api/auth/resolve-account', apiRateLimiter, (req, res, next) => {
-    req.url = '/auth/resolve-account';
-    v1Router(req, res, next);
-  });
-
-  app.use('/api/v1', apiRateLimiter, v1Router);
-
-  app.use('/api', (_req: Request, res: Response) => {
-    res.status(404).json({ error: 'API endpoint not found.' });
-  });
-
-  // Centralized API Error Handler
-  app.use('/api', (err: Error, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('API Error:', err.message);
-    res.status(500).json({ error: err.message || 'Internal server error' });
-  });
+  const app = createApiApp();
 
   if (serverConfig.nodeEnv !== 'production') {
     const vite = await createViteServer({

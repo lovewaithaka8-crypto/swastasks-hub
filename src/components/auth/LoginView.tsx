@@ -13,21 +13,50 @@ import {
   UserPlus,
   XCircle,
 } from 'lucide-react';
-import { sendEmailVerification } from 'firebase/auth';
 import { EIGHT_DEPARTMENTS } from '../../config/navigation';
 import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
+import {
+  getAuthContinueUrl,
+  getVerificationCooldownSeconds,
+} from '../../lib/firebase';
+import {
+  buildRegisterWithNextUrl,
+  extractNextPathFromSearch,
+  sanitizeNextPath,
+} from '../../lib/universalLinks';
 import { PublicFooter } from '../public/PublicFooter';
 import { PublicHeader } from '../public/PublicHeader';
 
 interface LoginViewProps {
   initialMode?: 'login' | 'forgot-password';
+  fallbackNextPath?: string | null;
   onNavigate?: (path: string) => void;
   onAuthResolved?: (redirectTo: string) => void;
 }
 
+function resolvePostLoginDestination(
+  roleRedirectTo: string,
+  role?: string | null,
+  fallbackNext?: string | null
+): string {
+  const safeNext = extractNextPathFromSearch() || sanitizeNextPath(fallbackNext);
+  if (!safeNext) return roleRedirectTo;
+  if (safeNext.startsWith('/client') && role !== 'client') return roleRedirectTo;
+  if (safeNext.startsWith('/worker') && role !== 'worker') return roleRedirectTo;
+  if (
+    (safeNext.startsWith('/control-centre') || safeNext.startsWith('/staff')) &&
+    role !== 'super_admin' &&
+    role !== 'staff'
+  ) {
+    return roleRedirectTo;
+  }
+  return safeNext;
+}
+
 export function LoginView({
   initialMode = 'login',
+  fallbackNextPath = null,
   onNavigate,
   onAuthResolved,
 }: LoginViewProps) {
@@ -41,6 +70,7 @@ export function LoginView({
     sessionExpired,
     signInWithGoogle,
     signInWithEmail,
+    resendVerificationEmail,
     sendResetEmail,
     refreshProfile,
     logout,
@@ -50,6 +80,17 @@ export function LoginView({
   const [refreshingStatus, setRefreshingStatus] = useState(false);
   const [resendingVerification, setResendingVerification] = useState(false);
   const [verificationSent, setVerificationSent] = useState<string | null>(null);
+  const [verificationError, setVerificationError] = useState<string | null>(null);
+  const [resendCooldownSec, setResendCooldownSec] = useState<number>(() =>
+    getVerificationCooldownSeconds(firebaseUser?.uid)
+  );
+  const [verifiedNotice] = useState<boolean>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('verified') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [mode, setMode] = useState<'login' | 'forgot-password'>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -61,6 +102,15 @@ export function LoginView({
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    if (!firebaseUser?.uid) return;
+    setResendCooldownSec(getVerificationCooldownSeconds(firebaseUser.uid));
+    const timer = window.setInterval(() => {
+      setResendCooldownSec(getVerificationCooldownSeconds(firebaseUser.uid));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [firebaseUser?.uid, verificationSent, verificationError]);
 
   const navigate = (path: string) => {
     if (onNavigate) {
@@ -83,7 +133,9 @@ export function LoginView({
       if (mode === 'login') {
         const res = await signInWithEmail(email, password, rememberMe);
         if (res?.success && res.redirectTo && onAuthResolved) {
-          onAuthResolved(res.redirectTo);
+          onAuthResolved(
+            resolvePostLoginDestination(res.redirectTo, res.role, fallbackNextPath)
+          );
         }
       } else {
         await sendResetEmail(email);
@@ -107,7 +159,9 @@ export function LoginView({
     try {
       const res = await signInWithGoogle(rememberMe);
       if (res?.success && res.redirectTo && onAuthResolved) {
-        onAuthResolved(res.redirectTo);
+        onAuthResolved(
+          resolvePostLoginDestination(res.redirectTo, res.role, fallbackNextPath)
+        );
       }
     } catch {
       // handled by AuthContext
@@ -117,30 +171,21 @@ export function LoginView({
   };
 
   const handleResendVerification = async () => {
-    if (!firebaseUser) return;
+    if (!firebaseUser || resendingVerification) return;
     setResendingVerification(true);
     setVerificationSent(null);
+    setVerificationError(null);
     try {
-      try {
-        await sendEmailVerification(firebaseUser, {
-          url: `${window.location.origin}/auth/action`,
-          handleCodeInApp: false,
-        });
-      } catch (innerErr) {
-        const raw = innerErr instanceof Error ? innerErr.message : String(innerErr);
-        if (
-          raw.includes('auth/unauthorized-continue-uri') ||
-          raw.includes('auth/invalid-continue-uri')
-        ) {
-          await sendEmailVerification(firebaseUser);
-        } else {
-          throw innerErr;
-        }
-      }
-      setVerificationSent(`Verification email sent to ${firebaseUser.email || 'your email'}. Check your inbox and spam folder.`);
+      const safeNext = extractNextPathFromSearch() || sanitizeNextPath(fallbackNextPath);
+      await resendVerificationEmail({ continueUrl: getAuthContinueUrl(safeNext || '/') });
+      setResendCooldownSec(getVerificationCooldownSeconds(firebaseUser.uid));
+      setVerificationSent(
+        `Verification email sent to ${firebaseUser.email || 'your email'}. Check your inbox and spam folder.`
+      );
     } catch (err) {
+      setResendCooldownSec(getVerificationCooldownSeconds(firebaseUser.uid));
       const msg = err instanceof Error ? err.message : 'Unable to send verification email.';
-      setVerificationSent(msg);
+      setVerificationError(msg);
     } finally {
       setResendingVerification(false);
     }
@@ -217,6 +262,14 @@ export function LoginView({
                       {verificationSent}
                     </div>
                   ) : null}
+                  {verificationError ? (
+                    <div
+                      role="alert"
+                      className="mt-4 p-3 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552]"
+                    >
+                      {verificationError}
+                    </div>
+                  ) : null}
                   <div className="mt-5 space-y-2.5">
                     <button
                       type="button"
@@ -224,17 +277,20 @@ export function LoginView({
                       onClick={async () => {
                         setRefreshingStatus(true);
                         setVerificationSent(null);
+                        setVerificationError(null);
                         try {
                           await firebaseUser.reload().catch(() => undefined);
                           await firebaseUser.getIdToken(true).catch(() => undefined);
                           const res = await refreshProfile();
                           if (res?.success && res.redirectTo && onAuthResolved) {
-                            onAuthResolved(res.redirectTo);
+                            onAuthResolved(
+                              resolvePostLoginDestination(res.redirectTo, res.role, fallbackNextPath)
+                            );
                           } else if (
                             !firebaseUser.emailVerified ||
                             res?.accountStatus === 'email_unverified'
                           ) {
-                            setVerificationSent(
+                            setVerificationError(
                               'Email verification is not confirmed yet. Open the verification link sent to your inbox (including Spam), then click "I Have Verified My Email" again.'
                             );
                           }
@@ -249,12 +305,18 @@ export function LoginView({
                     </button>
                     <button
                       type="button"
-                      disabled={resendingVerification}
+                      disabled={resendingVerification || resendCooldownSec > 0}
                       onClick={() => void handleResendVerification()}
                       className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] disabled:opacity-60 cursor-pointer"
                     >
                       <Mail className="w-4 h-4" />
-                      <span>{resendingVerification ? 'Sending...' : 'Resend Verification Email'}</span>
+                      <span>
+                        {resendingVerification
+                          ? 'Sending...'
+                          : resendCooldownSec > 0
+                          ? `Resend Available in ${resendCooldownSec}s`
+                          : 'Resend Verification Email'}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -371,6 +433,15 @@ export function LoginView({
                     ? 'Enter your account email and we will send a password reset link.'
                     : 'Access your SWAS TASKS client or worker dashboard securely.'}
                 </p>
+
+                {verifiedNotice && mode === 'login' ? (
+                  <div className="mt-4 p-3.5 rounded-[9px] bg-[#eaf8f2] border border-[#bce8d4] text-[13px] text-[#15966b] flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Your email address is verified. Sign in below to open your SWAS TASKS workspace.
+                    </span>
+                  </div>
+                ) : null}
 
                 {sessionExpired ? (
                   <div className="mt-4 p-3.5 rounded-[9px] bg-[#fff8e6] border border-[#f0d590] text-[13px] text-[#8a5d00]">
@@ -551,13 +622,21 @@ export function LoginView({
                 <div className="mt-6 pt-4 border-t border-[#e1e8f2] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[13px] text-[#5b6d85]">
                   <span>New to SWAS TASKS?</span>
                   <a
-                    href="/register"
+                    href={buildRegisterWithNextUrl(
+                      undefined,
+                      extractNextPathFromSearch() || sanitizeNextPath(fallbackNextPath)
+                    )}
                     onClick={(e) => {
                       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
                         return;
                       }
                       e.preventDefault();
-                      navigate('/register');
+                      navigate(
+                        buildRegisterWithNextUrl(
+                          undefined,
+                          extractNextPathFromSearch() || sanitizeNextPath(fallbackNextPath)
+                        )
+                      );
                     }}
                     className="inline-flex items-center min-h-[36px] text-[#1265c8] hover:underline font-semibold text-left sm:text-right"
                   >

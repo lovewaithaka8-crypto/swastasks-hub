@@ -7,7 +7,6 @@ import {
   onAuthStateChanged,
   reauthenticateWithCredential,
   reauthenticateWithPopup,
-  sendEmailVerification,
   sendPasswordResetEmail,
   setPersistence,
   signInWithEmailAndPassword,
@@ -16,12 +15,14 @@ import {
   verifyBeforeUpdateEmail,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
 import {
   auth,
   createBasicGoogleAuthProvider,
   db,
   formatGoogleAuthError,
+  getAuthContinueUrl,
+  sendVerificationEmailSafely,
 } from '../lib/firebase';
 import {
   apiFetch,
@@ -80,7 +81,11 @@ interface AuthContextValue {
     password: string,
     rememberMe?: boolean
   ) => Promise<AccountResolutionResponse | null>;
-  registerFirebaseEmail: (email: string, password: string) => Promise<User>;
+  registerFirebaseEmail: (
+    email: string,
+    password: string
+  ) => Promise<{ user: User; verificationEmailSent: boolean; verificationEmailError?: string }>;
+  resendVerificationEmail: (options?: { continueUrl?: string; user?: User | null }) => Promise<void>;
   sendResetEmail: (email: string) => Promise<void>;
   requestEmailChange: (newEmail: string, currentPassword?: string) => Promise<void>;
   refreshProfile: () => Promise<AccountResolutionResponse | null>;
@@ -102,25 +107,6 @@ function isProfileAccessActive(profile: AdminUser | null): boolean {
   if (profile.status !== 'active') return false;
   if (profile.accessStatus === 'inactive' || profile.accessStatus === 'blocked') return false;
   return true;
-}
-
-async function sendEmailVerificationWithFallback(user: User, redirectPath = '/auth/action') {
-  try {
-    await sendEmailVerification(user, {
-      url: `${window.location.origin}${redirectPath}`,
-      handleCodeInApp: false,
-    });
-  } catch (err) {
-    const raw = err instanceof Error ? err.message : String(err);
-    if (
-      raw.includes('auth/unauthorized-continue-uri') ||
-      raw.includes('auth/invalid-continue-uri')
-    ) {
-      await sendEmailVerification(user);
-      return;
-    }
-    throw err;
-  }
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -267,8 +253,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               return null;
             }
             if (userData.status === 'active') {
+              const nowIso = new Date().toISOString();
+              const syncedUser: UserAccount =
+                userData.verificationStatus === 'pending'
+                  ? { ...userData, verificationStatus: 'verified' as const, updatedAt: nowIso }
+                  : userData;
+              if (userData.verificationStatus === 'pending') {
+                void updateDoc(doc(db, 'users', user.uid), {
+                  verificationStatus: 'verified',
+                  updatedAt: nowIso,
+                }).catch(() => undefined);
+              }
               setAdminProfile(null);
-              setUserProfile(userData);
+              setUserProfile(syncedUser);
               if (role === 'client') {
                 const clientSnap = await getDoc(doc(db, 'clients', user.uid)).catch(() => null);
                 setClientProfile(clientSnap?.exists() ? (clientSnap.data() as ClientAccount) : null);
@@ -452,52 +449,93 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [verifyUnifiedAccount]
   );
 
-  const registerFirebaseEmail = useCallback(async (email: string, password: string): Promise<User> => {
-    setAuthError(null);
-    try {
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      await sendEmailVerificationWithFallback(cred.user, '/login').catch(() => undefined);
-      return cred.user;
-    } catch (err) {
-      const raw = err instanceof Error ? err.message : String(err);
-      if (raw.includes('auth/operation-not-allowed')) {
-        const guidance =
-          'Email/Password sign-up is not yet enabled in the Firebase Console (Authentication → Sign-in method). Enable Email/Password in Firebase Console or register with Google.';
-        setAuthError(guidance);
-        throw new Error(guidance);
+  const registerFirebaseEmail = useCallback(
+    async (
+      email: string,
+      password: string
+    ): Promise<{ user: User; verificationEmailSent: boolean; verificationEmailError?: string }> => {
+      setAuthError(null);
+      try {
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        let verificationEmailSent = false;
+        let verificationEmailError: string | undefined;
+        try {
+          await sendVerificationEmailSafely(cred.user, {
+            continueUrl: getAuthContinueUrl('/'),
+            bypassCooldown: true,
+          });
+          verificationEmailSent = true;
+        } catch (sendErr) {
+          verificationEmailError =
+            sendErr instanceof Error
+              ? sendErr.message
+              : 'Account created, but we could not dispatch the verification email immediately. Click Resend Verification Email below.';
+        }
+        return {
+          user: cred.user,
+          verificationEmailSent,
+          verificationEmailError,
+        };
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err);
+        if (raw.includes('auth/operation-not-allowed')) {
+          const guidance =
+            'Email/Password sign-up is not yet enabled in the Firebase Console (Authentication → Sign-in method). Enable Email/Password in Firebase Console or register with Google.';
+          setAuthError(guidance);
+          throw new Error(guidance);
+        }
+        if (raw.includes('auth/email-already-in-use')) {
+          const friendly =
+            'This email address is already registered. Please sign in on the Login portal.';
+          setAuthError(friendly);
+          throw new Error(friendly);
+        }
+        if (raw.includes('auth/weak-password')) {
+          const friendly = 'Password is too weak. Please enter at least 8 characters.';
+          setAuthError(friendly);
+          throw new Error(friendly);
+        }
+        if (raw.includes('auth/invalid-email')) {
+          const friendly = 'Please enter a valid email address.';
+          setAuthError(friendly);
+          throw new Error(friendly);
+        }
+        if (raw.includes('auth/too-many-requests')) {
+          const friendly = 'Too many registration requests. Please wait a few minutes and try again.';
+          setAuthError(friendly);
+          throw new Error(friendly);
+        }
+        setAuthError(raw);
+        throw err;
       }
-      if (raw.includes('auth/email-already-in-use')) {
-        const friendly =
-          'This email address is already registered. Please sign in on the Login portal.';
-        setAuthError(friendly);
-        throw new Error(friendly);
+    },
+    []
+  );
+
+  const resendVerificationEmail = useCallback(
+    async (options?: { continueUrl?: string; user?: User | null }) => {
+      const targetUser = options?.user ?? auth.currentUser;
+      if (!targetUser) {
+        throw new Error('Sign in to your account first to request a fresh verification email.');
       }
-      if (raw.includes('auth/weak-password')) {
-        const friendly = 'Password is too weak. Please enter at least 8 characters.';
-        setAuthError(friendly);
-        throw new Error(friendly);
+      await targetUser.reload().catch(() => undefined);
+      if (targetUser.emailVerified) {
+        await verifyUnifiedAccount(targetUser, true);
+        throw new Error('Your email address is already verified. Refreshing your session now.');
       }
-      if (raw.includes('auth/invalid-email')) {
-        const friendly = 'Please enter a valid email address.';
-        setAuthError(friendly);
-        throw new Error(friendly);
-      }
-      if (raw.includes('auth/too-many-requests')) {
-        const friendly = 'Too many registration requests. Please wait a few minutes and try again.';
-        setAuthError(friendly);
-        throw new Error(friendly);
-      }
-      setAuthError(raw);
-      throw err;
-    }
-  }, []);
+      await sendVerificationEmailSafely(targetUser, {
+        continueUrl: options?.continueUrl || getAuthContinueUrl('/'),
+      });
+    },
+    [verifyUnifiedAccount]
+  );
 
   const sendResetEmail = useCallback(async (email: string) => {
     setAuthError(null);
     const normalized = email.trim();
     try {
       await sendPasswordResetEmail(auth, normalized, {
-        url: `${window.location.origin}/auth/action`,
+        url: getAuthContinueUrl('/login'),
         handleCodeInApp: false,
       });
     } catch (err) {
@@ -540,7 +578,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const sendChangeVerification = async () => {
       try {
         await verifyBeforeUpdateEmail(user, cleanEmail, {
-          url: `${window.location.origin}/auth/action`,
+          url: getAuthContinueUrl('/'),
           handleCodeInApp: false,
         });
       } catch (innerErr) {
@@ -836,6 +874,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signInWithGoogle,
         signInWithEmail,
         registerFirebaseEmail,
+        resendVerificationEmail,
         sendResetEmail,
         requestEmailChange,
         refreshProfile,

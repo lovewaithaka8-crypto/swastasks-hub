@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Building2,
@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   FileBarChart2,
+  Gift,
   Link2,
   Mail,
   MessageCircle,
@@ -18,12 +19,17 @@ import {
   X,
 } from 'lucide-react';
 import { EIGHT_DEPARTMENTS } from '../../config/navigation';
+import { buildInvitationAcceptUrl } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
 import {
+  actOnAdminReferral,
   apiFetch,
   exportRecordsToCsv,
+  fetchAdminReferrals,
+  updateAdminReferralSettings,
   updateClientRecord,
   updateSupportTicketStatus,
+  type AdminReferralsResponse,
 } from '../../services/firestoreService';
 import type {
   ActivityLog,
@@ -95,6 +101,44 @@ export function ClientManagementView({
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
+  // Client Referrals state
+  const [referralsData, setReferralsData] = useState<AdminReferralsResponse | null>(null);
+  const [referralsLoading, setReferralsLoading] = useState(false);
+  const [refSearch, setRefSearch] = useState('');
+  const [refEnabledDraft, setRefEnabledDraft] = useState(true);
+  const [refRewardUsdDraft, setRefRewardUsdDraft] = useState('5');
+  const [refFxRateDraft, setRefFxRateDraft] = useState('');
+  const [refSavingSettings, setRefSavingSettings] = useState(false);
+  const [refBusyId, setRefBusyId] = useState<string | null>(null);
+
+  const loadReferralsAdmin = async () => {
+    setReferralsLoading(true);
+    try {
+      const data = await fetchAdminReferrals();
+      setReferralsData(data);
+      setRefEnabledDraft(data.settings.referralProgramEnabled !== false);
+      setRefRewardUsdDraft(String(data.settings.referralRewardUsd ?? 5));
+      setRefFxRateDraft(
+        data.settings.usdToKesRate && data.settings.usdToKesRate > 0
+          ? String(data.settings.usdToKesRate)
+          : ''
+      );
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to load client referrals.',
+      });
+    } finally {
+      setReferralsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (subId === 'client_referrals') {
+      void loadReferralsAdmin();
+    }
+  }, [subId]);
+
   const clientInvitations = useMemo(
     () =>
       [...invitations]
@@ -104,6 +148,87 @@ export function ClientManagementView({
   );
 
   const canManageInvites = hasAction('manage');
+  const isSuperAdmin = adminProfile?.role === 'SUPER_ADMIN';
+
+  const filteredReferrals = useMemo(() => {
+    const items = referralsData?.referrals || [];
+    const q = refSearch.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (r) =>
+        r.referredClientName.toLowerCase().includes(q) ||
+        r.referredClientEmail.toLowerCase().includes(q) ||
+        r.referrerName.toLowerCase().includes(q) ||
+        r.referrerEmail.toLowerCase().includes(q) ||
+        r.referralCode.toLowerCase().includes(q)
+    );
+  }, [referralsData, refSearch]);
+
+  const handleSaveReferralSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    const rewardUsdNum = Number(refRewardUsdDraft);
+    const fxRateNum = refFxRateDraft.trim() ? Number(refFxRateDraft) : 0;
+    if (!Number.isFinite(rewardUsdNum) || rewardUsdNum <= 0) {
+      setFeedback({ type: 'err', text: 'Enter a valid USD reward amount greater than 0.' });
+      return;
+    }
+    if (refFxRateDraft.trim() && (!Number.isFinite(fxRateNum) || fxRateNum <= 0)) {
+      setFeedback({ type: 'err', text: 'Enter a valid positive USD to KES rate.' });
+      return;
+    }
+    setRefSavingSettings(true);
+    try {
+      await updateAdminReferralSettings({
+        referralProgramEnabled: refEnabledDraft,
+        referralRewardUsd: rewardUsdNum,
+        ...(fxRateNum > 0 ? { usdToKesRate: fxRateNum } : {}),
+      });
+      setFeedback({ type: 'ok', text: 'Client referral programme settings saved.' });
+      await loadReferralsAdmin();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save referral settings.',
+      });
+    } finally {
+      setRefSavingSettings(false);
+    }
+  };
+
+  const handleReferralAction = async (
+    referredClientUid: string,
+    action: 'flag' | 'unflag' | 'suspend' | 'settle_fx'
+  ) => {
+    setFeedback(null);
+    setRefBusyId(referredClientUid);
+    try {
+      const res = await actOnAdminReferral(
+        referredClientUid,
+        action,
+        action === 'flag'
+          ? 'Flagged for manual compliance review'
+          : action === 'suspend'
+          ? 'Blocked under anti-abuse review'
+          : undefined
+      );
+      setFeedback({
+        type: 'ok',
+        text:
+          action === 'settle_fx'
+            ? `Referral settled in KES (${res.rewardKes ? `KES ${res.rewardKes}` : 'credited'}).`
+            : `Referral status updated to ${res.status || action}.`,
+      });
+      await loadReferralsAdmin();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update referral record.',
+      });
+    } finally {
+      setRefBusyId(null);
+    }
+  };
 
   const copyInviteText = async (text: string, key: string) => {
     try {
@@ -773,7 +898,7 @@ export function ClientManagementView({
                   <tbody className="divide-y divide-slate-100">
                     {clientInvitations.map((inv) => {
                       const invUrl = inv.shortCode
-                        ? `${window.location.origin}/join/${inv.shortCode}`
+                        ? buildInvitationAcceptUrl(inv.shortCode, window.location.origin)
                         : '';
                       const expired =
                         (inv.status === 'pending' || inv.status === 'opened') &&
@@ -859,6 +984,265 @@ export function ClientManagementView({
                         </tr>
                       );
                     })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : subId === 'client_referrals' ? (
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Total Referrals</p>
+              <p className="mt-1 tabular-nums text-xl font-semibold text-[#172B46]">
+                {referralsData?.totals.totalReferrals ?? 0}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Qualified First Tasks</p>
+              <p className="mt-1 tabular-nums text-xl font-semibold text-[#1265C8]">
+                {referralsData?.totals.qualifiedReferrals ?? 0}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Credited Wallets</p>
+              <p className="mt-1 tabular-nums text-xl font-semibold text-[#15966B]">
+                {referralsData?.totals.creditedReferrals ?? 0}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Pending FX Settlement</p>
+              <p className="mt-1 tabular-nums text-xl font-semibold text-[#E6A23C]">
+                {referralsData?.totals.pendingFxReferrals ?? 0}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Total Paid (KES)</p>
+              <p className="mt-1 tabular-nums text-xl font-semibold text-[#15966B]">
+                KES {Number(referralsData?.totals.totalRewardKes || 0).toLocaleString()}
+              </p>
+            </div>
+          </div>
+
+          {/* Programme & FX Rate Configuration */}
+          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="typo-card-heading text-[#172B46] flex items-center gap-2">
+                  <Gift className="w-4 h-4 text-[#1265C8]" />
+                  <span>Client Referral Programme &amp; USD/KES Exchange Rate</span>
+                </h2>
+                <p className="typo-meta text-[#75869D] mt-0.5">
+                  Configure referral eligibility, USD reward amount, and the verified USD to KES
+                  conversion rate used to credit referrer wallets automatically.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadReferralsAdmin()}
+                disabled={referralsLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-md hover:bg-slate-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${referralsLoading ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+
+            {referralsData && !(referralsData.settings.usdToKesRate > 0) ? (
+              <div className="p-3 rounded-md bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                USD/KES exchange rate is currently unconfigured. Qualified referrals are tracked as{' '}
+                <span className="font-mono font-semibold">pending_fx</span> until a verified USD/KES rate is saved below or <span className="font-mono">EXCHANGE_RATE_API_KEY</span> is configured.
+              </div>
+            ) : null}
+
+            {isSuperAdmin ? (
+              <form onSubmit={handleSaveReferralSettings} className="grid grid-cols-1 md:grid-cols-4 gap-4 items-end">
+                <label className="flex items-center gap-2 text-xs font-medium text-[#172B46] py-2">
+                  <input
+                    type="checkbox"
+                    checked={refEnabledDraft}
+                    onChange={(e) => setRefEnabledDraft(e.target.checked)}
+                    className="rounded border-slate-300 text-[#1265C8]"
+                  />
+                  <span>Programme Enabled</span>
+                </label>
+                <div>
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Reward Amount (USD)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="1"
+                    value={refRewardUsdDraft}
+                    onChange={(e) => setRefRewardUsdDraft(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#172B46] mb-1">
+                    Verified Rate (1 USD = KES)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="1"
+                    placeholder="e.g. 129.50"
+                    value={refFxRateDraft}
+                    onChange={(e) => setRefFxRateDraft(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-md"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={refSavingSettings}
+                  className="px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60"
+                >
+                  {refSavingSettings ? 'Saving...' : 'Save Settings'}
+                </button>
+              </form>
+            ) : null}
+          </div>
+
+          {/* Search & Export */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex-1 min-w-[240px] bg-white border border-slate-200 rounded-lg p-3 flex items-center gap-3">
+              <Search className="w-4 h-4 text-[#75869D]" />
+              <input
+                type="text"
+                value={refSearch}
+                onChange={(e) => setRefSearch(e.target.value)}
+                placeholder="Search by referrer, referred client, email, or referral code..."
+                className="flex-1 typo-input text-[#172B46] focus:outline-none"
+              />
+            </div>
+            {hasAction('export') || isSuperAdmin ? (
+              <button
+                type="button"
+                onClick={() =>
+                  exportRecordsToCsv(
+                    'swas_client_referrals.csv',
+                    ['ReferredUid', 'ReferredName', 'ReferredEmail', 'ReferrerName', 'ReferrerEmail', 'Code', 'Status', 'QualificationStatus', 'RewardStatus', 'RewardUSD', 'RewardKES', 'CreatedAt'],
+                    filteredReferrals.map((r) => [
+                      r.referredClientUid,
+                      r.referredClientName,
+                      r.referredClientEmail,
+                      r.referrerName,
+                      r.referrerEmail,
+                      r.referralCode,
+                      r.status,
+                      r.qualificationStatus,
+                      r.rewardStatus,
+                      r.rewardUsd,
+                      r.rewardKes,
+                      r.createdAt,
+                    ])
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 typo-button text-[#172B46] bg-white border border-slate-200 hover:bg-slate-50 rounded-md"
+              >
+                <Download className="w-4 h-4" />
+                <span>Export Referrals CSV</span>
+              </button>
+            ) : null}
+          </div>
+
+          {referralsLoading && !referralsData ? (
+            <div className="bg-white border border-slate-200 rounded-lg p-8 text-center text-sm text-[#75869D]">
+              Loading client referrals...
+            </div>
+          ) : filteredReferrals.length === 0 ? (
+            <EmptyState
+              title="No Client Referrals Recorded"
+              description="Client referrals appear here automatically when a new client registers with a SWAS-C referral code."
+            />
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full typo-table">
+                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Referred Client</th>
+                      <th className="px-4 py-3 font-medium">Referring Client</th>
+                      <th className="px-4 py-3 font-medium">First Task</th>
+                      <th className="px-4 py-3 font-medium">Status</th>
+                      <th className="px-4 py-3 font-medium">Reward</th>
+                      <th className="px-4 py-3 font-medium text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredReferrals.map((r) => (
+                      <tr key={r.referredClientUid} className="hover:bg-slate-50">
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#172B46]">{r.referredClientName}</p>
+                          <p className="typo-meta text-[#75869D]">{r.referredClientEmail}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#172B46]">{r.referrerName}</p>
+                          <p className="typo-meta font-mono text-[#1265C8]">{r.referralCode}</p>
+                        </td>
+                        <td className="px-4 py-3 typo-meta text-[#75869D]">
+                          {r.qualifyingTaskTitle || 'Pending first approved task'}
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusText status={r.status} />
+                        </td>
+                        <td className="px-4 py-3 tabular-nums typo-meta">
+                          <p className="font-semibold text-[#172B46]">
+                            ${Number(r.rewardUsd || 0).toFixed(2)} USD
+                          </p>
+                          <p className="text-[#75869D]">
+                            {r.rewardKes > 0
+                              ? `KES ${Number(r.rewardKes).toLocaleString()}`
+                              : r.rewardStatus === 'pending_fx'
+                              ? 'Pending FX'
+                              : '—'}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                          {r.rewardStatus === 'pending_fx' ? (
+                            <button
+                              type="button"
+                              disabled={refBusyId === r.referredClientUid}
+                              onClick={() => void handleReferralAction(r.referredClientUid, 'settle_fx')}
+                              className="text-xs font-medium text-[#15966B] hover:underline disabled:opacity-50"
+                            >
+                              Settle FX
+                            </button>
+                          ) : null}
+                          {r.status !== 'flagged' && r.status !== 'suspended' && r.status !== 'credited' ? (
+                            <button
+                              type="button"
+                              disabled={refBusyId === r.referredClientUid}
+                              onClick={() => void handleReferralAction(r.referredClientUid, 'flag')}
+                              className="text-xs font-medium text-[#E6A23C] hover:underline disabled:opacity-50"
+                            >
+                              Flag
+                            </button>
+                          ) : null}
+                          {r.status === 'flagged' || r.status === 'suspended' ? (
+                            <button
+                              type="button"
+                              disabled={refBusyId === r.referredClientUid}
+                              onClick={() => void handleReferralAction(r.referredClientUid, 'unflag')}
+                              className="text-xs font-medium text-[#1265C8] hover:underline disabled:opacity-50"
+                            >
+                              Unflag
+                            </button>
+                          ) : r.status !== 'credited' ? (
+                            <button
+                              type="button"
+                              disabled={refBusyId === r.referredClientUid}
+                              onClick={() => void handleReferralAction(r.referredClientUid, 'suspend')}
+                              className="text-xs font-medium text-[#D34552] hover:underline disabled:opacity-50"
+                            >
+                              Suspend
+                            </button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>

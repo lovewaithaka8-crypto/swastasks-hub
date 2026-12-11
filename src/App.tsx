@@ -7,6 +7,7 @@ import { PublicHomepage } from './components/public/PublicHomepage';
 import type { PublicRouteKey } from './components/public/PublicHeader';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { applyRouteSeo } from './lib/seo';
+import { extractNextPathFromSearch } from './lib/universalLinks';
 import type { DepartmentId } from './types/admin';
 
 const ControlCentreWorkspace = lazy(() =>
@@ -42,6 +43,11 @@ const FirebaseActionHandlerView = lazy(() =>
     default: m.FirebaseActionHandlerView,
   }))
 );
+const UniversalDeepLinkPage = lazy(() =>
+  import('./components/common/UniversalDeepLinkPage').then((m) => ({
+    default: m.UniversalDeepLinkPage,
+  }))
+);
 
 const VALID_ADMIN_DEPTS: DepartmentId[] = [
   'overview',
@@ -60,13 +66,43 @@ const VALID_ADMIN_DEPTS: DepartmentId[] = [
   'support_announcements',
 ];
 
-function extractInviteTokenFromLocation(): string | null {
-  const pathMatch = window.location.pathname.match(/^\/join\/([A-Za-z0-9_-]{4,64})\/?$/);
-  if (pathMatch && pathMatch[1]) {
-    return decodeURIComponent(pathMatch[1]);
+const PENDING_REF_STORAGE_KEY = 'swas_pending_referral_code';
+
+function captureReferralQueryParam(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const refRaw = params.get('ref');
+    if (refRaw && refRaw.trim()) {
+      const normalized = refRaw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+      if (normalized.length >= 4 && normalized.length <= 32) {
+        window.sessionStorage.setItem(PENDING_REF_STORAGE_KEY, normalized);
+      }
+    }
+  } catch {
+    // ignore storage access issues
   }
+}
+
+function extractInviteTokenFromLocation(): string | null {
+  const pathname = window.location.pathname || '/';
   const params = new URLSearchParams(window.location.search);
-  const qToken = params.get('invite');
+  const joinMatch = pathname.match(/^\/join\/([A-Za-z0-9_.-]{4,128})\/?$/);
+  if (joinMatch && joinMatch[1]) {
+    return decodeURIComponent(joinMatch[1]);
+  }
+  const acceptMatch = pathname.match(/^\/invitation\/accept\/?$/i);
+  if (acceptMatch) {
+    const q = params.get('token') || params.get('code') || params.get('invite');
+    if (q && q.trim()) return q.trim();
+  }
+  const directInvMatch = pathname.match(/^\/invitation\/([A-Za-z0-9_.-]{4,128})\/?$/i);
+  if (directInvMatch && directInvMatch[1] && directInvMatch[1].toLowerCase() !== 'accept') {
+    return decodeURIComponent(directInvMatch[1]);
+  }
+  const qToken =
+    params.get('invite') ||
+    (pathname.toLowerCase().includes('invitation') ? params.get('token') || params.get('code') : null);
   if (qToken && qToken.trim()) return qToken.trim();
   const hash = window.location.hash;
   if (hash.startsWith('#/invite/')) {
@@ -98,10 +134,10 @@ function getClientTabFromPath(pathname: string): ClientTab {
   if (pathname === '/client/withdrawals') return 'withdrawal_history';
   if (pathname === '/client/receipts') return 'receipts';
   if (pathname === '/client/payments') return 'payments';
+  if (pathname === '/client/referrals') return 'referrals';
   if (pathname === '/client/audit') return 'audit';
   if (pathname === '/client/messages') return 'messages';
   if (pathname === '/client/notifications') return 'notifications';
-  if (pathname === '/client/wallet') return 'wallet';
   if (pathname === '/client/support') return 'support';
   if (pathname === '/client/profile') return 'profile';
   return 'overview';
@@ -122,24 +158,55 @@ function getWorkerTabFromPath(pathname: string): WorkerTab {
   return 'overview';
 }
 
-function parsePublicRoute(pathname: string): { route: PublicRouteKey; policySlug: string | null } {
+function parsePublicRoute(pathname: string): {
+  route: PublicRouteKey;
+  policySlug: string | null;
+  taskId: string | null;
+} {
   const clean = pathname.replace(/\/+$/, '') || '/';
-  if (clean === '/about') return { route: 'about', policySlug: null };
-  if (clean === '/how' || clean === '/how-it-works') return { route: 'how', policySlug: null };
-  if (clean === '/tasks' || clean === '/categories') return { route: 'tasks', policySlug: null };
-  if (clean === '/contact' || clean === '/support') return { route: 'contact', policySlug: null };
-  if (clean === '/policies') return { route: 'policies', policySlug: null };
+  if (clean === '/about') return { route: 'about', policySlug: null, taskId: null };
+  if (clean === '/how' || clean === '/how-it-works') return { route: 'how', policySlug: null, taskId: null };
+  if (clean === '/tasks' || clean === '/categories') return { route: 'tasks', policySlug: null, taskId: null };
+  if (clean.startsWith('/tasks/')) {
+    const rawId = clean.slice('/tasks/'.length).split('/')[0] || '';
+    return {
+      route: 'tasks',
+      policySlug: null,
+      taskId: rawId ? decodeURIComponent(rawId) : null,
+    };
+  }
+  if (clean === '/contact' || clean === '/support') return { route: 'contact', policySlug: null, taskId: null };
+  if (clean === '/policies') return { route: 'policies', policySlug: null, taskId: null };
   if (clean.startsWith('/policies/')) {
     return {
       route: 'policies',
       policySlug: decodeURIComponent(clean.slice('/policies/'.length)) || null,
+      taskId: null,
     };
   }
-  if (clean === '/terms') return { route: 'policies', policySlug: 'terms-and-conditions' };
-  if (clean === '/privacy') return { route: 'policies', policySlug: 'privacy' };
-  if (clean === '/refund') return { route: 'policies', policySlug: 'refund' };
-  if (clean === '/guidelines') return { route: 'policies', policySlug: 'user-conduct' };
-  return { route: 'home', policySlug: null };
+  if (clean === '/terms') return { route: 'policies', policySlug: 'terms-and-conditions', taskId: null };
+  if (clean === '/privacy') return { route: 'policies', policySlug: 'privacy', taskId: null };
+  if (clean === '/refund') return { route: 'policies', policySlug: 'refund', taskId: null };
+  if (clean === '/guidelines') return { route: 'policies', policySlug: 'user-conduct', taskId: null };
+  return { route: 'home', policySlug: null, taskId: null };
+}
+
+function parseUniversalDeepLinkRoute(pathname: string): {
+  mode: 'short_code' | 'proposal' | 'assignment' | 'document' | 'dispute';
+  identifier: string;
+} | null {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  const uMatch = clean.match(/^\/u\/([A-Za-z0-9_-]{4,64})$/);
+  if (uMatch?.[1]) return { mode: 'short_code', identifier: decodeURIComponent(uMatch[1]) };
+  const propMatch = clean.match(/^\/proposals\/([A-Za-z0-9_.-]{2,128})$/);
+  if (propMatch?.[1]) return { mode: 'proposal', identifier: decodeURIComponent(propMatch[1]) };
+  const asgMatch = clean.match(/^\/assignments\/([A-Za-z0-9_.-]{2,128})$/);
+  if (asgMatch?.[1]) return { mode: 'assignment', identifier: decodeURIComponent(asgMatch[1]) };
+  const docMatch = clean.match(/^\/documents\/([A-Za-z0-9_.-]{2,128})$/);
+  if (docMatch?.[1]) return { mode: 'document', identifier: decodeURIComponent(docMatch[1]) };
+  const dspMatch = clean.match(/^\/disputes\/([A-Za-z0-9_.-]{2,128})$/);
+  if (dspMatch?.[1]) return { mode: 'dispute', identifier: decodeURIComponent(dspMatch[1]) };
+  return null;
 }
 
 function PageSuspenseFallback({ label = 'Loading view...' }: { label?: string }) {
@@ -182,6 +249,7 @@ function UnifiedRouter() {
     if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
       window.history.pushState({}, '', nextUrl);
     }
+    captureReferralQueryParam();
     setLocationPath(cleanPath);
     setLocationSearch(cleanSearch);
     setInviteToken(extractInviteTokenFromLocation());
@@ -189,7 +257,9 @@ function UnifiedRouter() {
   }, []);
 
   useEffect(() => {
+    captureReferralQueryParam();
     const syncLocation = () => {
+      captureReferralQueryParam();
       setLocationPath(window.location.pathname || '/');
       setLocationSearch(window.location.search || '');
       setInviteToken(extractInviteTokenFromLocation());
@@ -205,9 +275,11 @@ function UnifiedRouter() {
   // Dynamically update page title, canonical, OpenGraph, Twitter & robots metadata on route navigation
   useEffect(() => {
     applyRouteSeo({
-      pathname: inviteToken ? `/join/${inviteToken}` : locationPath,
+      pathname: inviteToken ? '/invitation/accept' : locationPath,
     });
   }, [locationPath, inviteToken]);
+
+  const normalizedPath = locationPath.replace(/\/+$/, '') || '/';
 
   const activeDashboardForRole =
     resolvedRedirect && resolvedRedirect !== '/register'
@@ -230,25 +302,47 @@ function UnifiedRouter() {
 
   useEffect(() => {
     if (loading || !isRoleActive || !activeDashboardForRole) return;
-    if (locationPath === '/login' || locationPath === '/register' || locationPath === '/signup') {
-      navigatePath(activeDashboardForRole);
+    if (
+      normalizedPath === '/login' ||
+      normalizedPath === '/register' ||
+      normalizedPath === '/signup'
+    ) {
+      const safeNext = extractNextPathFromSearch(locationSearch);
+      const roleAllowed =
+        safeNext &&
+        !(safeNext.startsWith('/client') && resolvedRole !== 'client') &&
+        !(safeNext.startsWith('/worker') && resolvedRole !== 'worker') &&
+        !(
+          (safeNext.startsWith('/control-centre') || safeNext.startsWith('/staff')) &&
+          resolvedRole !== 'super_admin' &&
+          resolvedRole !== 'staff'
+        );
+      navigatePath(roleAllowed && safeNext ? safeNext : activeDashboardForRole);
     }
-  }, [loading, isRoleActive, activeDashboardForRole, locationPath, navigatePath]);
+  }, [
+    loading,
+    isRoleActive,
+    activeDashboardForRole,
+    normalizedPath,
+    locationSearch,
+    resolvedRole,
+    navigatePath,
+  ]);
 
   useEffect(() => {
     if (loading || !isRoleActive || !activeDashboardForRole) return;
-    if (locationPath.startsWith('/client') && resolvedRole !== 'client') {
+    if (normalizedPath.startsWith('/client') && resolvedRole !== 'client') {
       navigatePath(activeDashboardForRole);
-    } else if (locationPath.startsWith('/worker') && resolvedRole !== 'worker') {
+    } else if (normalizedPath.startsWith('/worker') && resolvedRole !== 'worker') {
       navigatePath(activeDashboardForRole);
     } else if (
-      (locationPath.startsWith('/control-centre') || locationPath.startsWith('/staff')) &&
+      (normalizedPath.startsWith('/control-centre') || normalizedPath.startsWith('/staff')) &&
       resolvedRole !== 'super_admin' &&
       resolvedRole !== 'staff'
     ) {
       navigatePath(activeDashboardForRole);
     }
-  }, [loading, isRoleActive, activeDashboardForRole, locationPath, resolvedRole, navigatePath]);
+  }, [loading, isRoleActive, activeDashboardForRole, normalizedPath, resolvedRole, navigatePath]);
 
   // 1. Staff & Client Invitation Flow (/join/:code, ?invite=..., #/invite/...)
   if (inviteToken) {
@@ -272,8 +366,12 @@ function UnifiedRouter() {
     );
   }
 
-  // 1b. Firebase Auth Action Handler (/auth/action, /__/auth/action)
-  if (locationPath === '/auth/action' || locationPath === '/__/auth/action') {
+  // 1b. Firebase Auth Action Handler (/verify-email, /auth/action, /__/auth/action)
+  if (
+    normalizedPath === '/verify-email' ||
+    normalizedPath === '/auth/action' ||
+    normalizedPath === '/__/auth/action'
+  ) {
     return (
       <Suspense fallback={<PageSuspenseFallback label="Verifying security request..." />}>
         <FirebaseActionHandlerView onNavigate={navigatePath} />
@@ -282,14 +380,14 @@ function UnifiedRouter() {
   }
 
   // 2. Unified Login Portal (/login, /forgot-password)
-  if (locationPath === '/login' || locationPath === '/forgot-password') {
+  if (normalizedPath === '/login' || normalizedPath === '/forgot-password') {
     if (loading) {
       return <PageSuspenseFallback label="Verifying account access..." />;
     }
     return (
       <Suspense fallback={<PageSuspenseFallback label="Loading sign in..." />}>
         <LoginView
-          initialMode={locationPath === '/forgot-password' ? 'forgot-password' : 'login'}
+          initialMode={normalizedPath === '/forgot-password' ? 'forgot-password' : 'login'}
           onNavigate={navigatePath}
           onAuthResolved={(redirectTo) => navigatePath(redirectTo)}
         />
@@ -298,7 +396,7 @@ function UnifiedRouter() {
   }
 
   // 3. Public Registration (/register, /signup) — strictly Client & Worker
-  if (locationPath === '/register' || locationPath === '/signup') {
+  if (normalizedPath === '/register' || normalizedPath === '/signup') {
     const roleParam = new URLSearchParams(locationSearch).get('role');
     const initialRole = roleParam === 'client' ? 'client' : 'worker';
     return (
@@ -321,6 +419,7 @@ function UnifiedRouter() {
       return (
         <Suspense fallback={<PageSuspenseFallback label="Loading sign in..." />}>
           <LoginView
+            fallbackNextPath={`${locationPath}${locationSearch}`}
             onNavigate={navigatePath}
             onAuthResolved={(redirectTo) => navigatePath(redirectTo)}
           />
@@ -346,6 +445,7 @@ function UnifiedRouter() {
       return (
         <Suspense fallback={<PageSuspenseFallback label="Loading sign in..." />}>
           <LoginView
+            fallbackNextPath={`${locationPath}${locationSearch}`}
             onNavigate={navigatePath}
             onAuthResolved={(redirectTo) => navigatePath(redirectTo)}
           />
@@ -376,6 +476,7 @@ function UnifiedRouter() {
       return (
         <Suspense fallback={<PageSuspenseFallback label="Loading sign in..." />}>
           <LoginView
+            fallbackNextPath={`${locationPath}${locationSearch}${window.location.hash || ''}`}
             onNavigate={navigatePath}
             onAuthResolved={(redirectTo) => navigatePath(redirectTo)}
           />
@@ -389,12 +490,27 @@ function UnifiedRouter() {
     );
   }
 
+  // 6b. Universal Cross-Browser Deep Links (/u/:shortCode, /proposals/:id, /assignments/:id, /documents/:id, /disputes/:id)
+  const deepLinkMatch = parseUniversalDeepLinkRoute(locationPath);
+  if (deepLinkMatch) {
+    return (
+      <Suspense fallback={<PageSuspenseFallback label="Resolving Universal Link..." />}>
+        <UniversalDeepLinkPage
+          mode={deepLinkMatch.mode}
+          identifier={deepLinkMatch.identifier}
+          onNavigate={navigatePath}
+        />
+      </Suspense>
+    );
+  }
+
   // 7. Public Homepage, About, How It Works, Browse Tasks, Policies & Legal Centre, Contact
-  const { route: publicRoute, policySlug } = parsePublicRoute(locationPath);
+  const { route: publicRoute, policySlug, taskId } = parsePublicRoute(locationPath);
   return (
     <PublicHomepage
       route={publicRoute}
       policySlug={policySlug}
+      initialTaskId={taskId}
       onNavigate={navigatePath}
     />
   );
