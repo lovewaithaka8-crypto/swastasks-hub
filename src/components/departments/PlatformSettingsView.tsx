@@ -7,6 +7,7 @@ import {
   HardDrive,
   Lock,
   Mail,
+  MessageCircle,
   Palette,
   Save,
   Settings,
@@ -18,6 +19,7 @@ import {
 import { EIGHT_DEPARTMENTS } from '../../config/navigation';
 import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
+import { useSupportConfig } from '../../context/SupportConfigContext';
 import {
   connectGoogleDriveAccount,
   useDriveConnection,
@@ -31,6 +33,7 @@ import {
 import { uploadDriveTextFile } from '../../services/googleDriveService';
 import type {
   ActivityLog,
+  AdminUser,
   EmailLogRecord,
   MessagingStatus,
   PlatformSetting,
@@ -38,6 +41,7 @@ import type {
 import { ConfirmModal } from '../common/ConfirmModal';
 import { StatusText } from '../common/StatusText';
 import { CentralEmailSettingsPanel } from './CentralEmailSettingsPanel';
+import { WhatsAppSupportAdminPanel } from './WhatsAppSupportAdminPanel';
 
 interface PlatformSettingsViewProps {
   subId: string;
@@ -45,6 +49,7 @@ interface PlatformSettingsViewProps {
   settingsDocs: PlatformSetting[];
   activityLogs: ActivityLog[];
   emailLogs: EmailLogRecord[];
+  adminUsers?: AdminUser[];
   onOpenEmailCentre?: () => void;
 }
 
@@ -54,9 +59,11 @@ export function PlatformSettingsView({
   settingsDocs,
   activityLogs,
   emailLogs,
+  adminUsers = [],
   onOpenEmailCentre,
 }: PlatformSettingsViewProps) {
   const { adminProfile, hasAction } = useAuth();
+  const { supportConfig } = useSupportConfig();
   const subdepartments =
     EIGHT_DEPARTMENTS.find((d) => d.id === 'platform_settings')?.subdepartments || [];
 
@@ -379,6 +386,15 @@ export function PlatformSettingsView({
                 { id: 'finance_settings', label: 'Commission & Withdrawals', sub: `${platformFeePercent}% fee · Min KES ${minWithdrawalKes}`, icon: Settings },
                 { id: 'maintenance_mode', label: 'Maintenance Mode', sub: maintenanceMode ? 'Active' : 'Publicly Live', icon: ShieldAlert },
                 {
+                  id: 'whatsapp_support',
+                  label: 'WhatsApp Customer Support',
+                  sub:
+                    supportConfig.whatsappEnabled && supportConfig.whatsappNumber
+                      ? `${supportConfig.whatsappNumber} · ${supportConfig.availabilityStatus}`
+                      : 'Paused or unconfigured',
+                  icon: MessageCircle,
+                },
+                {
                   id: 'email_configuration',
                   label: 'Central Email Settings',
                   sub: messagingStatus?.emailConfigured
@@ -639,8 +655,18 @@ export function PlatformSettingsView({
               <Mail className="w-4 h-4" />
               Manage Email Templates & Logs
             </button>
+            <button
+              type="button"
+              onClick={() => onSelectSub('whatsapp_support')}
+              className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#128C7E] hover:bg-[#0e7266] rounded-md"
+            >
+              <MessageCircle className="w-4 h-4" />
+              Configure WhatsApp Support
+            </button>
           </div>
         </form>
+      ) : subId === 'whatsapp_support' ? (
+        <WhatsAppSupportAdminPanel adminUsers={adminUsers} />
       ) : subId === 'email_configuration' ? (
         <div className="space-y-4">
           {onOpenEmailCentre ? (

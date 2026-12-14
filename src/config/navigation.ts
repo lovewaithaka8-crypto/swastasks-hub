@@ -338,6 +338,7 @@ export const EIGHT_DEPARTMENTS: DepartmentNavConfig[] = [
       { id: 'client_settings', label: 'Client Settings' },
       { id: 'task_settings', label: 'Task Settings' },
       { id: 'finance_settings', label: 'Finance Settings' },
+      { id: 'whatsapp_support', label: 'WhatsApp Support' },
       { id: 'notification_settings', label: 'Notification Settings' },
       { id: 'email_configuration', label: 'Email Configuration' },
       { id: 'security_settings', label: 'Security Settings' },

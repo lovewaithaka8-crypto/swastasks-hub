@@ -2,15 +2,18 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Banknote,
+  Bell,
   Briefcase,
   CheckCircle2,
   ClipboardCheck,
+  ClipboardList,
   Download,
   ExternalLink,
   FileBarChart2,
   FileCheck2,
   Gavel,
   Mail,
+  Paperclip,
   Plus,
   RefreshCw,
   Search,
@@ -23,7 +26,10 @@ import { EIGHT_DEPARTMENTS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
 import {
   allocateAdminJob,
+  decideAdminProposal,
   exportRecordsToCsv,
+  fetchMarketplaceDocuments,
+  fetchMarketplaceProposals,
   fetchWorkerWorkload,
   reassignAdminAssignment,
   releaseAssignmentPayment,
@@ -31,6 +37,7 @@ import {
   reviewBidDecision,
   reviewWorkSubmission,
   superviseAdminAssignment,
+  triggerDeadlineRemindersApi,
   updateAssignmentStatus,
   type WorkerWorkloadRow,
 } from '../../services/firestoreService';
@@ -42,6 +49,8 @@ import type {
   EmailTemplateRecord,
   JobFundingRecord,
   PaymentArrangement,
+  TaskDocumentRecord,
+  TaskProposal,
   TaskRecord,
   TeamMemberAllocation,
   TransactionRecord,
@@ -53,6 +62,8 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { EmptyState } from '../common/EmptyState';
 import { StatusText } from '../common/StatusText';
 import { TablePagination, usePaginatedList } from '../common/TablePagination';
+import { DocumentManagerPanel } from '../marketplace/DocumentManagerPanel';
+import { TaskWorkspaceView } from '../marketplace/TaskWorkspaceView';
 import { DepartmentEmailModal, type DepartmentEmailTarget } from './DepartmentEmailModal';
 
 interface BidsAssignmentsViewProps {
@@ -149,6 +160,21 @@ export function BidsAssignmentsView({
     onConfirm: (reason: string) => Promise<void>;
   } | null>(null);
 
+  const [structuredProposals, setStructuredProposals] = useState<TaskProposal[]>([]);
+  const [proposalLoading, setProposalLoading] = useState(false);
+  const [proposalActionTarget, setProposalActionTarget] = useState<{
+    proposal: TaskProposal;
+    decision: 'under_review' | 'shortlist' | 'request_clarification' | 'reject' | 'approve_allocate';
+  } | null>(null);
+  const [proposalReason, setProposalReason] = useState('');
+  const [proposalAgreedKes, setProposalAgreedKes] = useState('');
+  const [proposalDeadline, setProposalDeadline] = useState('');
+  const [proposalBusy, setProposalBusy] = useState(false);
+  const [inspectProposal, setInspectProposal] = useState<TaskProposal | null>(null);
+  const [inspectProposalDocs, setInspectProposalDocs] = useState<TaskDocumentRecord[]>([]);
+  const [workspaceAssignmentId, setWorkspaceAssignmentId] = useState<string | null>(null);
+  const [reminderBusy, setReminderBusy] = useState(false);
+
   const activeWorkers = useMemo(
     () =>
       users.filter(
@@ -216,6 +242,113 @@ export function BidsAssignmentsView({
       void loadWorkload();
     }
   }, [subId, loadWorkload]);
+
+  const loadStructuredProposals = useCallback(async () => {
+    setProposalLoading(true);
+    try {
+      const list = await fetchMarketplaceProposals();
+      setStructuredProposals(list);
+    } catch {
+      // keep existing state
+    } finally {
+      setProposalLoading(false);
+    }
+  }, []);
+
+  const isBidSub = [
+    'all_bids',
+    'pending_bids',
+    'accepted_bids',
+    'rejected_bids',
+    'withdrawn_bids',
+  ].includes(subId);
+
+  useEffect(() => {
+    if (isBidSub || subId === 'dashboard') {
+      void loadStructuredProposals();
+    }
+  }, [isBidSub, subId, loadStructuredProposals]);
+
+  useEffect(() => {
+    let active = true;
+    if (!inspectProposal) {
+      setInspectProposalDocs([]);
+      return;
+    }
+    fetchMarketplaceDocuments({
+      proposalId: inspectProposal.proposalId,
+      taskId: inspectProposal.taskId,
+    })
+      .then((docs) => {
+        if (active) setInspectProposalDocs(docs);
+      })
+      .catch(() => {
+        if (active) setInspectProposalDocs([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [inspectProposal]);
+
+  const handleRunDeadlineReminders = async () => {
+    setFeedback(null);
+    setReminderBusy(true);
+    try {
+      const res = await triggerDeadlineRemindersApi();
+      setFeedback({
+        type: 'ok',
+        text: `Deadline check complete: ${res.checked} active assignments checked, ${res.dueSoonCount} due within 24h, ${res.overdueCount} overdue, ${res.remindersSent} reminders sent.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to run deadline reminder sweep.',
+      });
+    } finally {
+      setReminderBusy(false);
+    }
+  };
+
+  const handleProposalDecisionSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!proposalActionTarget) return;
+    setFeedback(null);
+    setProposalBusy(true);
+    try {
+      const { proposal, decision } = proposalActionTarget;
+      const res = await decideAdminProposal(proposal.proposalId, {
+        decision,
+        reason: decision === 'reject' ? proposalReason.trim() : undefined,
+        clarificationMessage:
+          decision === 'request_clarification' ? proposalReason.trim() : undefined,
+        agreedAmountKes:
+          decision === 'approve_allocate' && proposalAgreedKes
+            ? Math.round(Number(proposalAgreedKes))
+            : undefined,
+        deadline:
+          decision === 'approve_allocate' && proposalDeadline ? proposalDeadline : undefined,
+      });
+      setFeedback({
+        type: 'ok',
+        text:
+          decision === 'approve_allocate'
+            ? `Proposal approved and task allocated to ${proposal.workerName} (${res.assignment?.assignmentId || 'Assigned'}).`
+            : `Proposal status updated (${res.status || decision.replace(/_/g, ' ')}).`,
+      });
+      setProposalActionTarget(null);
+      setProposalReason('');
+      setProposalAgreedKes('');
+      setProposalDeadline('');
+      await loadStructuredProposals();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to update proposal decision.',
+      });
+    } finally {
+      setProposalBusy(false);
+    }
+  };
 
   const allocatableTasks = useMemo(
     () =>
@@ -427,6 +560,28 @@ export function BidsAssignmentsView({
       );
     });
   }, [bids, subId, search]);
+
+  const filteredStructuredProposals = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return structuredProposals.filter((p) => {
+      const st = (p.status || '').toLowerCase();
+      if (
+        subId === 'pending_bids' &&
+        !['submitted', 'pending', 'under_review', 'shortlisted'].includes(st)
+      ) {
+        return false;
+      }
+      if (subId === 'accepted_bids' && st !== 'accepted') return false;
+      if (subId === 'rejected_bids' && st !== 'rejected') return false;
+      if (subId === 'withdrawn_bids' && st !== 'withdrawn') return false;
+      if (!q) return true;
+      return (
+        (p.taskTitle || p.taskId).toLowerCase().includes(q) ||
+        (p.workerName || p.workerUid).toLowerCase().includes(q) ||
+        (p.proposedApproach || '').toLowerCase().includes(q)
+      );
+    });
+  }, [structuredProposals, subId, search]);
 
   const filteredAssignments = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -645,6 +800,17 @@ export function BidsAssignmentsView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {(canSupervise || canApprove || canAllocate || hasAction('update')) ? (
+            <button
+              type="button"
+              onClick={() => void handleRunDeadlineReminders()}
+              disabled={reminderBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-2 typo-button text-[#172B46] bg-[#F3F6FA] border border-slate-200 hover:bg-[#E9F2FF] rounded-md whitespace-nowrap disabled:opacity-60"
+            >
+              <Bell className="w-3.5 h-3.5 text-[#1265C8]" />
+              {reminderBusy ? 'Checking...' : 'Check Deadlines & Reminders'}
+            </button>
+          ) : null}
           {canAllocate ? (
             <button
               type="button"
@@ -1075,6 +1241,14 @@ export function BidsAssignmentsView({
                               <StatusText status={a.status} />
                             </td>
                             <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setWorkspaceAssignmentId(a.assignmentId)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#102B50] hover:underline"
+                              >
+                                <ClipboardList className="w-3 h-3" />
+                                Open Workspace
+                              </button>
                               {canAllocate && !isSettled ? (
                                 <button
                                   type="button"
@@ -1690,103 +1864,269 @@ export function BidsAssignmentsView({
               </div>
             )
           ) : isBidView ? (
-            filteredBids.length === 0 ? (
-              <EmptyState
-                title="No Bids Found"
-                description="Worker bids submitted on published SWAS TASKS will appear here in real time."
-              />
-            ) : (
+            <div className="space-y-6">
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full typo-table">
-                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
-                    <tr>
-                      <th className="px-4 py-3 font-medium">Task</th>
-                      <th className="px-4 py-3 font-medium">Worker</th>
-                      <th className="px-4 py-3 font-medium text-right">Bid Amount</th>
-                      <th className="px-4 py-3 font-medium">Status</th>
-                      <th className="px-4 py-3 font-medium text-right">Submitted / Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {bidsPagination.pagedItems.map((b) => (
-                      <tr key={b.bidId} className="hover:bg-slate-50">
-                        <td className="px-4 py-3 font-medium text-[#172B46]">
-                          {b.taskTitle || b.taskId}
-                        </td>
-                        <td className="px-4 py-3 text-[#75869D]">{b.workerName || b.workerUid}</td>
-                        <td className="px-4 py-3 text-right tabular-nums">
-                          KES {Number(b.amountKes).toLocaleString()}
-                        </td>
-                        <td className="px-4 py-3">
-                          <StatusText status={b.status} />
-                        </td>
-                        <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
-                          {hasAction('approve') && b.status === 'pending' ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => handleBidReview(b, 'accepted')}
-                                className="text-xs font-medium text-[#15966B] hover:underline"
-                              >
-                                Accept
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleBidReview(b, 'rejected')}
-                                className="text-xs font-medium text-[#D34552] hover:underline"
-                              >
-                                Reject
-                              </button>
-                            </>
-                          ) : (
-                            <span className="tabular-nums typo-meta text-[#75869D]">
-                              {new Date(b.createdAt).toLocaleDateString()}
-                            </span>
-                          )}
-                          {canEmail
-                            ? (() => {
-                                const worker = users.find((u) => u.uid === b.workerUid);
-                                if (!worker?.email) return null;
-                                return (
+                <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+                  <div>
+                    <h2 className="typo-card-heading text-[#172B46]">
+                      Structured Task Proposals ({filteredStructuredProposals.length})
+                    </h2>
+                    <p className="typo-meta text-[#75869D]">
+                      Full worker proposals with delivery estimates, skill matches, attachments, and one-click allocation.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void loadStructuredProposals()}
+                    disabled={proposalLoading}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 typo-button text-[#172B46] bg-[#F3F6FA] border border-slate-200 hover:bg-[#E9F2FF] rounded-md"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${proposalLoading ? 'animate-spin' : ''}`} />
+                    Refresh
+                  </button>
+                </div>
+                {filteredStructuredProposals.length === 0 ? (
+                  <EmptyState
+                    title="No Structured Proposals in This Filter"
+                    description="Workers applying via the structured proposal workflow will appear here with full execution plans."
+                  />
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full typo-table">
+                      <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                        <tr>
+                          <th className="px-4 py-3 font-medium">Task &amp; Approach</th>
+                          <th className="px-4 py-3 font-medium">Worker &amp; Skills</th>
+                          <th className="px-4 py-3 font-medium text-right">Amount &amp; ETA</th>
+                          <th className="px-4 py-3 font-medium">Status</th>
+                          <th className="px-4 py-3 font-medium text-right">Proposal Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredStructuredProposals.map((p) => {
+                          const pst = (p.status || '').toLowerCase();
+                          const isActionable = ['submitted', 'pending', 'under_review', 'shortlisted'].includes(pst);
+                          return (
+                            <tr key={p.proposalId} className="hover:bg-slate-50">
+                              <td className="px-4 py-3 max-w-xs">
+                                <p className="font-medium text-[#172B46]">{p.taskTitle || p.taskId}</p>
+                                <p className="typo-small text-[#75869D] line-clamp-2 mt-0.5">
+                                  {p.proposedApproach}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3">
+                                <p className="font-medium text-[#172B46]">{p.workerName || p.workerUid}</p>
+                                {p.matchingSkills?.length ? (
+                                  <p className="typo-small text-[#75869D] mt-0.5">
+                                    Skills: {p.matchingSkills.slice(0, 4).join(', ')}
+                                  </p>
+                                ) : null}
+                              </td>
+                              <td className="px-4 py-3 text-right tabular-nums">
+                                <p className="font-semibold text-[#172B46]">
+                                  KES {Number(p.amountKes || 0).toLocaleString()}
+                                </p>
+                                <p className="typo-small text-[#75869D]">
+                                  {p.estimatedDeliveryTime || `${p.estimatedDeliveryDays || '-'}d`}
+                                </p>
+                              </td>
+                              <td className="px-4 py-3">
+                                <StatusText status={p.status} />
+                              </td>
+                              <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectProposal(p)}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-[#102B50] hover:underline"
+                                >
+                                  <Paperclip className="w-3 h-3" />
+                                  Inspect / Files
+                                </button>
+                                {(canSupervise || canApprove || hasAction('approve')) && isActionable ? (
+                                  <>
+                                    {pst !== 'under_review' ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setProposalActionTarget({ proposal: p, decision: 'under_review' });
+                                          setProposalReason('');
+                                        }}
+                                        className="text-xs font-medium text-[#1265C8] hover:underline"
+                                      >
+                                        Review
+                                      </button>
+                                    ) : null}
+                                    {pst !== 'shortlisted' ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setProposalActionTarget({ proposal: p, decision: 'shortlist' });
+                                          setProposalReason('');
+                                        }}
+                                        className="text-xs font-medium text-[#1265C8] hover:underline"
+                                      >
+                                        Shortlist
+                                      </button>
+                                    ) : null}
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setProposalActionTarget({
+                                          proposal: p,
+                                          decision: 'request_clarification',
+                                        });
+                                        setProposalReason('');
+                                      }}
+                                      className="text-xs font-medium text-[#B7791F] hover:underline"
+                                    >
+                                      Clarify
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setProposalActionTarget({ proposal: p, decision: 'reject' });
+                                        setProposalReason('');
+                                      }}
+                                      className="text-xs font-medium text-[#D34552] hover:underline"
+                                    >
+                                      Reject
+                                    </button>
+                                  </>
+                                ) : null}
+                                {(canAllocate || hasAction('approve')) && isActionable ? (
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      setEmailSubjectDefault(
-                                        `SWAS TASKS – Bid Update: ${b.taskTitle || b.taskId}`
-                                      );
-                                      setEmailTarget({
-                                        name: worker.fullName,
-                                        email: worker.email,
-                                        uid: worker.uid,
-                                        recipientType: 'worker',
-                                        sourceRecord: `bids/${b.bidId}`,
-                                      });
+                                      setProposalActionTarget({ proposal: p, decision: 'approve_allocate' });
+                                      setProposalAgreedKes(String(p.amountKes || 0));
+                                      setProposalDeadline('');
+                                      setProposalReason('');
                                     }}
-                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                                    className="text-xs font-semibold text-[#15966B] hover:underline"
                                   >
-                                    <Mail className="w-3 h-3" />
-                                    Email
+                                    Approve &amp; Allocate
                                   </button>
-                                );
-                              })()
-                            : null}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                </div>
-                <TablePagination
-                  page={bidsPagination.page}
-                  pageSize={bidsPagination.pageSize}
-                  totalItems={bidsPagination.totalItems}
-                  totalPages={bidsPagination.totalPages}
-                  onPageChange={bidsPagination.setPage}
-                  onPageSizeChange={bidsPagination.setPageSize}
-                />
+                                ) : null}
+                                {p.assignmentId ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setWorkspaceAssignmentId(p.assignmentId || null)}
+                                    className="text-xs font-medium text-[#102B50] hover:underline"
+                                  >
+                                    Workspace
+                                  </button>
+                                ) : null}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
-            )
+
+              {filteredBids.length === 0 ? (
+                <EmptyState
+                  title="No Legacy Bids Found"
+                  description="Worker bids submitted on published SWAS TASKS will appear here in real time."
+                />
+              ) : (
+                <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+                  <div className="px-5 py-3 border-b border-slate-200">
+                    <h3 className="typo-card-heading text-[#172B46]">Marketplace Bid Ledger</h3>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full typo-table">
+                    <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Task</th>
+                        <th className="px-4 py-3 font-medium">Worker</th>
+                        <th className="px-4 py-3 font-medium text-right">Bid Amount</th>
+                        <th className="px-4 py-3 font-medium">Status</th>
+                        <th className="px-4 py-3 font-medium text-right">Submitted / Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {bidsPagination.pagedItems.map((b) => (
+                        <tr key={b.bidId} className="hover:bg-slate-50">
+                          <td className="px-4 py-3 font-medium text-[#172B46]">
+                            {b.taskTitle || b.taskId}
+                          </td>
+                          <td className="px-4 py-3 text-[#75869D]">{b.workerName || b.workerUid}</td>
+                          <td className="px-4 py-3 text-right tabular-nums">
+                            KES {Number(b.amountKes).toLocaleString()}
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusText status={b.status} />
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                            {hasAction('approve') && b.status === 'pending' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleBidReview(b, 'accepted')}
+                                  className="text-xs font-medium text-[#15966B] hover:underline"
+                                >
+                                  Accept
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleBidReview(b, 'rejected')}
+                                  className="text-xs font-medium text-[#D34552] hover:underline"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            ) : (
+                              <span className="tabular-nums typo-meta text-[#75869D]">
+                                {new Date(b.createdAt).toLocaleDateString()}
+                              </span>
+                            )}
+                            {canEmail
+                              ? (() => {
+                                  const worker = users.find((u) => u.uid === b.workerUid);
+                                  if (!worker?.email) return null;
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setEmailSubjectDefault(
+                                          `SWAS TASKS – Bid Update: ${b.taskTitle || b.taskId}`
+                                        );
+                                        setEmailTarget({
+                                          name: worker.fullName,
+                                          email: worker.email,
+                                          uid: worker.uid,
+                                          recipientType: 'worker',
+                                          sourceRecord: `bids/${b.bidId}`,
+                                        });
+                                      }}
+                                      className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                                    >
+                                      <Mail className="w-3 h-3" />
+                                      Email
+                                    </button>
+                                  );
+                                })()
+                              : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  </div>
+                  <TablePagination
+                    page={bidsPagination.page}
+                    pageSize={bidsPagination.pageSize}
+                    totalItems={bidsPagination.totalItems}
+                    totalPages={bidsPagination.totalPages}
+                    onPageChange={bidsPagination.setPage}
+                    onPageSizeChange={bidsPagination.setPageSize}
+                  />
+                </div>
+              )}
+            </div>
           ) : filteredAssignments.length === 0 ? (
             <EmptyState
               title="No Assignments in This View"
@@ -1844,6 +2184,14 @@ export function BidsAssignmentsView({
                           ) : null}
                         </td>
                         <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => setWorkspaceAssignmentId(a.assignmentId)}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[#102B50] hover:underline"
+                          >
+                            <ClipboardList className="w-3 h-3" />
+                            Open Workspace
+                          </button>
                           {canAllocate && !isSettled ? (
                             <button
                               type="button"
@@ -2183,6 +2531,184 @@ export function BidsAssignmentsView({
         defaultSubject={emailSubjectDefault}
         templates={emailTemplates}
       />
+
+      {inspectProposal ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-lg max-w-2xl w-full p-6 space-y-4">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3">
+              <div>
+                <h3 className="typo-section-heading text-[#172B46]">
+                  Proposal Details · {inspectProposal.taskTitle || inspectProposal.taskId}
+                </h3>
+                <p className="typo-meta text-[#75869D]">
+                  Submitted by {inspectProposal.workerName} · KES{' '}
+                  {Number(inspectProposal.amountKes || 0).toLocaleString()} ·{' '}
+                  {inspectProposal.estimatedDeliveryTime || `${inspectProposal.estimatedDeliveryDays || '-'} days`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectProposal(null)}
+                className="text-[#75869D] hover:text-[#172B46]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-3 typo-meta">
+              <div>
+                <p className="font-semibold text-[#172B46]">Proposed Approach</p>
+                <p className="text-[#75869D] whitespace-pre-wrap mt-0.5">
+                  {inspectProposal.proposedApproach}
+                </p>
+              </div>
+              {inspectProposal.relevantExperience ? (
+                <div>
+                  <p className="font-semibold text-[#172B46]">Relevant Experience</p>
+                  <p className="text-[#75869D] whitespace-pre-wrap mt-0.5">
+                    {inspectProposal.relevantExperience}
+                  </p>
+                </div>
+              ) : null}
+              {inspectProposal.comments ? (
+                <div>
+                  <p className="font-semibold text-[#172B46]">Additional Notes</p>
+                  <p className="text-[#75869D] whitespace-pre-wrap mt-0.5">
+                    {inspectProposal.comments}
+                  </p>
+                </div>
+              ) : null}
+            </div>
+            <DocumentManagerPanel
+              taskId={inspectProposal.taskId}
+              proposalId={inspectProposal.proposalId}
+              category="proposal_attachment"
+              documents={inspectProposalDocs}
+              canUpload={false}
+              canReplace={false}
+              title="Proposal & Task Reference Attachments"
+              onDocumentsChange={setInspectProposalDocs}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {proposalActionTarget ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleProposalDecisionSubmit}
+            className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+              <h3 className="typo-section-heading text-[#172B46]">
+                {proposalActionTarget.decision === 'approve_allocate'
+                  ? 'Approve Proposal & Allocate Task'
+                  : proposalActionTarget.decision === 'request_clarification'
+                  ? 'Request Proposal Clarification'
+                  : proposalActionTarget.decision === 'reject'
+                  ? 'Reject Proposal'
+                  : proposalActionTarget.decision === 'shortlist'
+                  ? 'Shortlist Proposal'
+                  : 'Mark Proposal Under Review'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setProposalActionTarget(null)}
+                className="text-[#75869D] hover:text-[#172B46]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-3 rounded bg-[#F3F6FA] border border-slate-200 typo-meta space-y-0.5">
+              <p className="font-semibold text-[#172B46]">
+                {proposalActionTarget.proposal.taskTitle || proposalActionTarget.proposal.taskId}
+              </p>
+              <p className="text-[#75869D]">
+                Worker: {proposalActionTarget.proposal.workerName} · Proposed KES{' '}
+                {Number(proposalActionTarget.proposal.amountKes || 0).toLocaleString()}
+              </p>
+            </div>
+            {proposalActionTarget.decision === 'approve_allocate' ? (
+              <>
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">
+                    Agreed Assignment Amount (KES)
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min={50}
+                    value={proposalAgreedKes}
+                    onChange={(e) => setProposalAgreedKes(e.target.value)}
+                    className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">
+                    Delivery Deadline (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={proposalDeadline}
+                    onChange={(e) => setProposalDeadline(e.target.value)}
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                  />
+                </div>
+              </>
+            ) : proposalActionTarget.decision === 'request_clarification' ||
+              proposalActionTarget.decision === 'reject' ? (
+              <div>
+                <label className="block typo-label text-[#172B46] mb-1">
+                  {proposalActionTarget.decision === 'reject'
+                    ? 'Rejection Reason (Required)'
+                    : 'Clarification Message (Required)'}
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  minLength={3}
+                  value={proposalReason}
+                  onChange={(e) => setProposalReason(e.target.value)}
+                  placeholder="Provide clear details for the specialist..."
+                  className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                />
+              </div>
+            ) : (
+              <p className="typo-meta text-[#75869D]">
+                Confirm updating this proposal status to{' '}
+                <strong>{proposalActionTarget.decision.replace(/_/g, ' ')}</strong>.
+              </p>
+            )}
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => setProposalActionTarget(null)}
+                className="px-4 py-2 typo-button text-[#172B46] bg-slate-100 rounded-md"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={proposalBusy}
+                className="px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60"
+              >
+                {proposalBusy ? 'Saving...' : 'Confirm Decision'}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {workspaceAssignmentId ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#F7F9FC] border border-slate-200 rounded-xl w-full max-w-5xl max-h-[90vh] overflow-y-auto p-5">
+            <TaskWorkspaceView
+              assignmentId={workspaceAssignmentId}
+              viewerRoleOverride="staff"
+              onBack={() => setWorkspaceAssignmentId(null)}
+            />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

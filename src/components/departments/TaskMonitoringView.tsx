@@ -1,12 +1,14 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpDown,
   Banknote,
+  Bell,
   Briefcase,
   CheckCircle2,
   ClipboardList,
   Clock,
+  Copy,
   Download,
   Edit3,
   FileBarChart2,
@@ -16,14 +18,18 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { buildPublicTaskUrl } from '../../config/platformIdentity';
 import { EIGHT_DEPARTMENTS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
+import { copyUniversalLinkToClipboard } from '../../lib/universalLinks';
 import {
   allocateAdminJob,
   createAdminJob,
   exportRecordsToCsv,
+  fetchMarketplaceDocuments,
   fundAdminJob,
   saveTaskCategory,
+  triggerDeadlineRemindersApi,
   updateAdminJob,
   updateTaskModeration,
 } from '../../services/firestoreService';
@@ -35,6 +41,7 @@ import type {
   JobFundingRecord,
   PaymentArrangement,
   TaskCategory,
+  TaskDocumentRecord,
   TaskRecord,
   UserAccount,
 } from '../../types/admin';
@@ -42,6 +49,8 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { EmptyState } from '../common/EmptyState';
 import { StatusText } from '../common/StatusText';
 import { TablePagination, usePaginatedList } from '../common/TablePagination';
+import { DocumentManagerPanel } from '../marketplace/DocumentManagerPanel';
+import { TaskWorkspaceView } from '../marketplace/TaskWorkspaceView';
 import { DepartmentEmailModal, type DepartmentEmailTarget } from './DepartmentEmailModal';
 
 interface TaskMonitoringViewProps {
@@ -148,6 +157,48 @@ export function TaskMonitoringView({
     requireReason: boolean;
     onConfirm: (reason: string) => Promise<void>;
   } | null>(null);
+
+  const [selectedTaskDocs, setSelectedTaskDocs] = useState<TaskDocumentRecord[]>([]);
+  const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
+  const [workspaceAssignmentId, setWorkspaceAssignmentId] = useState<string | null>(null);
+  const [reminderBusy, setReminderBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedTask?.taskId) {
+      setSelectedTaskDocs([]);
+      return;
+    }
+    fetchMarketplaceDocuments({ taskId: selectedTask.taskId })
+      .then((docs) => {
+        if (active) setSelectedTaskDocs(docs);
+      })
+      .catch(() => {
+        if (active) setSelectedTaskDocs([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedTask?.taskId]);
+
+  const handleRunDeadlineReminders = async () => {
+    setFeedback(null);
+    setReminderBusy(true);
+    try {
+      const res = await triggerDeadlineRemindersApi();
+      setFeedback({
+        type: 'ok',
+        text: `Deadline check complete: ${res.checked} active assignments checked, ${res.dueSoonCount} due within 24h, ${res.overdueCount} overdue, ${res.remindersSent} reminders sent.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to run deadline reminder sweep.',
+      });
+    } finally {
+      setReminderBusy(false);
+    }
+  };
 
   const activeWorkers = useMemo(
     () =>
@@ -565,6 +616,17 @@ export function TaskMonitoringView({
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {(canEditJob || hasAction('update')) ? (
+            <button
+              type="button"
+              onClick={() => void handleRunDeadlineReminders()}
+              disabled={reminderBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-2 typo-button text-[#172B46] bg-[#F3F6FA] border border-slate-200 hover:bg-[#E9F2FF] rounded-md whitespace-nowrap disabled:opacity-60"
+            >
+              <Bell className="w-3.5 h-3.5 text-[#1265C8]" />
+              {reminderBusy ? 'Checking...' : 'Check Deadlines & Reminders'}
+            </button>
+          ) : null}
           {canCreateJob ? (
             <button
               type="button"
@@ -1637,6 +1699,21 @@ export function TaskMonitoringView({
                 <p className="text-[#172B46] whitespace-pre-wrap">
                   {selectedTask.description || 'No description provided.'}
                 </p>
+                {selectedTask.expectedDeliveryFormat ? (
+                  <div className="p-2.5 rounded bg-[#F3F6FA] border border-slate-200 typo-meta text-[#172B46]">
+                    Expected Delivery Format: {selectedTask.expectedDeliveryFormat}
+                  </div>
+                ) : null}
+                {selectedTask.additionalInstructions ? (
+                  <div className="p-2.5 rounded bg-[#F3F6FA] border border-slate-200 typo-meta text-[#172B46] whitespace-pre-wrap">
+                    Additional Instructions: {selectedTask.additionalInstructions}
+                  </div>
+                ) : null}
+                {typeof selectedTask.proposalCount === 'number' ? (
+                  <div className="p-2.5 rounded bg-[#F3F6FA] border border-slate-200 typo-meta text-[#172B46]">
+                    Structured Proposals Received: {selectedTask.proposalCount}
+                  </div>
+                ) : null}
                 {selectedTask.paymentConditions ? (
                   <div className="p-3 rounded bg-[#F3F6FA] border border-slate-200 typo-meta text-[#172B46]">
                     Payment Conditions: {selectedTask.paymentConditions}
@@ -1652,10 +1729,53 @@ export function TaskMonitoringView({
                     Moderation Note: {selectedTask.moderationNotes}
                   </div>
                 ) : null}
+
+                <div className="pt-2">
+                  <DocumentManagerPanel
+                    taskId={selectedTask.taskId}
+                    category="task_reference"
+                    documents={selectedTaskDocs}
+                    canUpload={canEditJob}
+                    canReplace={canEditJob}
+                    title="Task Reference Documents"
+                    onDocumentsChange={setSelectedTaskDocs}
+                  />
+                </div>
               </div>
             </div>
 
             <div className="pt-4 mt-6 border-t border-slate-200 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const ok = await copyUniversalLinkToClipboard(buildPublicTaskUrl(selectedTask.taskId));
+                  if (ok) {
+                    setCopiedTaskId(selectedTask.taskId);
+                    window.setTimeout(() => setCopiedTaskId(null), 2000);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 typo-button text-[#172B46] bg-[#F3F6FA] border border-slate-200 hover:bg-[#E9F2FF] rounded-md"
+              >
+                <Copy className="w-3.5 h-3.5 text-[#1265C8]" />
+                {copiedTaskId === selectedTask.taskId ? 'Link Copied' : 'Copy Universal Link'}
+              </button>
+              {(() => {
+                const linkedAssignment = assignments.find((a) => a.taskId === selectedTask.taskId);
+                if (!linkedAssignment) return null;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWorkspaceAssignmentId(linkedAssignment.assignmentId);
+                      setSelectedTask(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 typo-button text-white bg-[#102B50] hover:bg-[#1265C8] rounded-md"
+                  >
+                    <ClipboardList className="w-3.5 h-3.5" />
+                    Open Delivery Workspace
+                  </button>
+                );
+              })()}
               {canEditJob ? (
                 <button
                   type="button"
@@ -1917,6 +2037,18 @@ export function TaskMonitoringView({
         defaultSubject={emailSubjectDefault}
         templates={emailTemplates}
       />
+
+      {workspaceAssignmentId ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#F7F9FC] border border-slate-200 rounded-xl w-full max-w-5xl max-h-[90vh] overflow-y-auto p-5">
+            <TaskWorkspaceView
+              assignmentId={workspaceAssignmentId}
+              viewerRoleOverride="staff"
+              onBack={() => setWorkspaceAssignmentId(null)}
+            />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

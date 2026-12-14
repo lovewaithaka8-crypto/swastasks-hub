@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Printer, RefreshCw, Search } from 'lucide-react';
+import { MessageCircle, Printer, RefreshCw, Search } from 'lucide-react';
 import { EIGHT_DEPARTMENTS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
+import { useSupportConfig } from '../../context/SupportConfigContext';
 import type {
   ActivityLog,
   AssignmentRecord,
@@ -57,6 +58,7 @@ export function MainDashboard({
   onNavigate,
 }: MainDashboardProps) {
   const { adminProfile, hasDepartment } = useAuth();
+  const { supportConfig } = useSupportConfig();
   const [range, setRange] = useState<DateRangeKey>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -288,6 +290,35 @@ export function MainDashboard({
           >
             Inspect full technical diagnostics →
           </button>
+
+          <div className="mt-5 pt-4 border-t border-slate-200 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="typo-label text-[#172B46] flex items-center gap-1.5">
+                <MessageCircle className="w-4 h-4 text-[#128C7E]" />
+                WhatsApp Support Desk
+              </span>
+              <StatusText
+                status={supportConfig.whatsappEnabled ? supportConfig.availabilityStatus : 'offline'}
+                label={
+                  supportConfig.whatsappEnabled
+                    ? supportConfig.availabilityStatus
+                    : 'Paused'
+                }
+              />
+            </div>
+            <p className="typo-meta text-[#75869D]">
+              {supportConfig.whatsappEnabled && supportConfig.whatsappNumber
+                ? `${supportConfig.whatsappNumber} · ${(supportConfig.activeAgents || []).length} active agent(s)`
+                : 'No live WhatsApp number enabled yet'}
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate('platform_settings', 'whatsapp_support')}
+              className="typo-meta font-medium text-[#1265C8] hover:underline"
+            >
+              Configure WhatsApp Support →
+            </button>
+          </div>
         </div>
 
         <div className="lg:col-span-2 bg-white border border-slate-200 rounded-lg p-5">

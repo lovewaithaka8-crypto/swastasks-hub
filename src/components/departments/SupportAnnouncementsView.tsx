@@ -6,19 +6,22 @@ import {
 } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, updateSupportTicketStatus } from '../../services/firestoreService';
-import type { Announcement, SupportTicket } from '../../types/admin';
+import type { AdminUser, Announcement, SupportTicket } from '../../types/admin';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { EmptyState } from '../common/EmptyState';
 import { StatusText } from '../common/StatusText';
+import { WhatsAppSupportAdminPanel } from './WhatsAppSupportAdminPanel';
 
 interface SupportAnnouncementsViewProps {
   announcements: Announcement[];
   tickets: SupportTicket[];
+  adminUsers?: AdminUser[];
 }
 
 export function SupportAnnouncementsView({
   announcements,
   tickets,
+  adminUsers = [],
 }: SupportAnnouncementsViewProps) {
   const { adminProfile } = useAuth();
   const [title, setTitle] = useState('');
@@ -134,6 +137,8 @@ export function SupportAnnouncementsView({
           {feedback.text}
         </div>
       ) : null}
+
+      <WhatsAppSupportAdminPanel adminUsers={adminUsers} />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="space-y-6">

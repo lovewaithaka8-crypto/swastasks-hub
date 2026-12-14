@@ -136,6 +136,9 @@ export interface AdminUser {
   failedAttempts?: number;
   lockedUntil?: string;
   photoUrl?: string;
+  supportAgentActive?: boolean;
+  supportResponsibilities?: string;
+  supportSchedule?: string;
   notificationPrefs?: {
     emailAlerts?: boolean;
     securityAlerts?: boolean;
@@ -426,6 +429,8 @@ export interface UserAccount {
   lastName?: string;
   fullName: string;
   phone?: string;
+  phoneNumber?: string;
+  countryCode?: string;
   country?: string;
   region?: string;
   town?: string;
@@ -436,7 +441,9 @@ export interface UserAccount {
   portfolioUrl?: string;
   accountType: 'worker' | 'client' | 'hybrid';
   status: 'pending' | 'active' | 'suspended' | 'banned' | 'recovery_requested';
+  accountStatus?: string;
   verificationStatus: 'unverified' | 'pending' | 'verified' | 'rejected';
+  emailVerified?: boolean;
   role?: string;
   skills?: string[];
   reportCount?: number;
@@ -458,6 +465,8 @@ export interface ClientAccount {
   companyName?: string;
   email: string;
   phone?: string;
+  phoneNumber?: string;
+  countryCode?: string;
   country?: string;
   region?: string;
   town?: string;
@@ -1511,5 +1520,32 @@ export interface MarketplaceMonitoringSnapshot {
   recentProposals: TaskProposal[];
   recentActivity: TaskActivityLogRecord[];
 }
+
+export type SupportAvailabilityStatus = 'online' | 'away' | 'offline';
+
+export interface SupportAgentRosterEntry {
+  uid: string;
+  displayName: string;
+  departmentLabel: string;
+  responsibilities?: string;
+  schedule?: string;
+}
+
+export interface SystemSupportSettings {
+  settingId: 'support';
+  whatsappEnabled: boolean;
+  whatsappNumber: string;
+  countryCode: string;
+  whatsappLink: string;
+  welcomeMessage: string;
+  prefilledMessage: string;
+  supportHours: string;
+  availabilityStatus: SupportAvailabilityStatus;
+  activeAgents: SupportAgentRosterEntry[];
+  isConfigured?: boolean;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
 
 

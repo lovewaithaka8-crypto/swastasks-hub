@@ -6,6 +6,7 @@ import type { WorkerTab } from './components/marketplace/WorkerDashboard';
 import { PublicHomepage } from './components/public/PublicHomepage';
 import type { PublicRouteKey } from './components/public/PublicHeader';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { SupportConfigProvider } from './context/SupportConfigContext';
 import { applyRouteSeo } from './lib/seo';
 import { extractNextPathFromSearch } from './lib/universalLinks';
 import type { DepartmentId } from './types/admin';
@@ -520,8 +521,10 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <NetworkStatusBanner />
-        <UnifiedRouter />
+        <SupportConfigProvider>
+          <NetworkStatusBanner />
+          <UnifiedRouter />
+        </SupportConfigProvider>
       </AuthProvider>
     </ErrorBoundary>
   );

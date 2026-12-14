@@ -8,7 +8,10 @@ import {
 } from '../../src/config/platformIdentity.ts';
 import { firebaseConfig } from '../config.ts';
 import {
+  type AtomicWriteOperation,
+  firestoreCommitWrites,
   firestoreGetDoc,
+  firestoreGetDocWithMeta,
   firestoreListCollection,
   firestorePatchFields,
   firestoreQueryByField,
@@ -27,12 +30,15 @@ export const CANONICAL_TASK_STATUSES = [
   'draft',
   'published',
   'open_for_proposals',
+  'paused',
+  'closed_for_applications',
   'under_proposal_review',
   'shortlisted',
   'assigned',
   'in_progress',
   'submitted_for_review',
   'under_review',
+  'under_admin_review',
   'corrections_requested',
   'resubmitted',
   'approved',
@@ -63,6 +69,94 @@ export const PUBLIC_LISTABLE_TASK_STATUSES = new Set<string>([
   'published',
   'open_for_proposals',
 ]);
+
+export class MarketplaceConflictError extends Error {
+  status = 409;
+  constructor(message: string) {
+    super(message);
+    this.name = 'MarketplaceConflictError';
+  }
+}
+
+export function isTaskDeadlineExpired(deadline: unknown, nowMs = Date.now()): boolean {
+  if (typeof deadline !== 'string' || !deadline.trim()) return false;
+  const trimmed = deadline.trim();
+  const parsedMs = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? Date.parse(`${trimmed}T23:59:59.999Z`)
+    : Date.parse(trimmed);
+  if (!Number.isFinite(parsedMs)) return false;
+  return parsedMs < nowMs;
+}
+
+export function isTaskOpenForApplications(
+  taskDoc: Record<string, unknown>,
+  nowMs = Date.now()
+): boolean {
+  const statusStr = String(taskDoc.status || '').toLowerCase();
+  if (!OPEN_MARKETPLACE_TASK_STATUSES.has(statusStr)) return false;
+  if (taskDoc.applicationsPaused === true || taskDoc.applicationsClosed === true) return false;
+  if (isTaskDeadlineExpired(taskDoc.deadline, nowMs)) return false;
+  return true;
+}
+
+export function isTaskPubliclyListable(
+  taskDoc: Record<string, unknown>,
+  nowMs = Date.now()
+): boolean {
+  const statusStr = String(taskDoc.status || '').toLowerCase();
+  if (!PUBLIC_LISTABLE_TASK_STATUSES.has(statusStr)) return false;
+  if (taskDoc.applicationsPaused === true || taskDoc.applicationsClosed === true) return false;
+  if (isTaskDeadlineExpired(taskDoc.deadline, nowMs)) return false;
+  return true;
+}
+
+const VALID_TASK_TRANSITIONS: Record<string, Set<string>> = {
+  draft: new Set(['pending', 'published', 'open_for_proposals', 'cancelled']),
+  pending: new Set(['published', 'open_for_proposals', 'rejected', 'cancelled']),
+  published: new Set([
+    'open_for_proposals',
+    'paused',
+    'closed_for_applications',
+    'under_proposal_review',
+    'shortlisted',
+    'assigned',
+    'active',
+    'cancelled',
+  ]),
+  open_for_proposals: new Set([
+    'paused',
+    'closed_for_applications',
+    'under_proposal_review',
+    'shortlisted',
+    'assigned',
+    'active',
+    'cancelled',
+  ]),
+  paused: new Set(['published', 'open_for_proposals', 'closed_for_applications', 'cancelled']),
+  closed_for_applications: new Set(['published', 'open_for_proposals', 'assigned', 'cancelled']),
+  under_proposal_review: new Set(['published', 'open_for_proposals', 'paused', 'closed_for_applications', 'shortlisted', 'assigned', 'cancelled']),
+  shortlisted: new Set(['assigned', 'paused', 'closed_for_applications', 'cancelled']),
+  assigned: new Set(['in_progress', 'submitted_for_review', 'disputed', 'cancelled']),
+  active: new Set(['in_progress', 'submitted_for_review', 'under_admin_review', 'corrections_requested', 'approved', 'completed', 'disputed', 'cancelled']),
+  in_progress: new Set(['submitted_for_review', 'disputed', 'cancelled']),
+  submitted_for_review: new Set(['under_review', 'under_admin_review', 'corrections_requested', 'approved', 'completed', 'disputed']),
+  under_review: new Set(['under_admin_review', 'corrections_requested', 'approved', 'completed', 'disputed']),
+  under_admin_review: new Set(['corrections_requested', 'approved', 'completed', 'disputed']),
+  corrections_requested: new Set(['resubmitted', 'submitted_for_review', 'disputed', 'cancelled']),
+  resubmitted: new Set(['under_review', 'under_admin_review', 'corrections_requested', 'approved', 'completed', 'disputed']),
+  approved: new Set(['completed', 'disputed']),
+  completed: new Set(['completed']),
+  cancelled: new Set([]),
+  disputed: new Set(['in_progress', 'completed', 'cancelled']),
+};
+
+export function isValidTaskStatusTransition(fromStatus: string, toStatus: string): boolean {
+  const from = fromStatus.trim().toLowerCase();
+  const to = toStatus.trim().toLowerCase();
+  if (!from || from === to) return true;
+  const allowed = VALID_TASK_TRANSITIONS[from];
+  return allowed ? allowed.has(to) : true;
+}
 
 export const PAYMENT_ARRANGEMENTS = [
   'advance_before_work',
@@ -241,6 +335,11 @@ export function sanitizePublicTaskRecord(
   const taskId = String(t.taskId || t.id || '');
   const statusStr = String(t.status || 'published').toLowerCase();
   const normalizedStatus = PUBLIC_LISTABLE_TASK_STATUSES.has(statusStr) ? statusStr : 'published';
+  const quals = Array.isArray(t.requiredQualifications)
+    ? (t.requiredQualifications as unknown[]).map((q) => String(q)).filter(Boolean)
+    : typeof t.requiredQualifications === 'string' && t.requiredQualifications.trim()
+    ? t.requiredQualifications.trim()
+    : undefined;
 
   return {
     taskId,
@@ -251,6 +350,17 @@ export function sanitizePublicTaskRecord(
     budgetKes: Number(t.budgetKes || 0),
     status: normalizedStatus,
     deadline: typeof t.deadline === 'string' ? t.deadline : undefined,
+    expectedCompletionPeriod:
+      typeof t.expectedCompletionPeriod === 'string' && t.expectedCompletionPeriod.trim()
+        ? t.expectedCompletionPeriod.trim()
+        : undefined,
+    ...(quals ? { requiredQualifications: quals } : {}),
+    applicationsPaused: t.applicationsPaused === true,
+    applicationsClosed: t.applicationsClosed === true,
+    paymentArrangement:
+      typeof t.paymentArrangement === 'string' && t.paymentArrangement.trim()
+        ? t.paymentArrangement.trim()
+        : 'post_approval',
     expectedDeliveryFormat:
       typeof t.expectedDeliveryFormat === 'string' && t.expectedDeliveryFormat.trim()
         ? t.expectedDeliveryFormat.trim()
@@ -266,10 +376,12 @@ export function sanitizePublicTaskRecord(
         : Math.max(0, Number(t.proposalCount || 0)),
     universalUrl: buildPublicTaskUrl(taskId),
     ...(extra?.shortUrl ? { shortUrl: extra.shortUrl } : {}),
+    clientId: typeof t.clientId === 'string' ? t.clientId : undefined,
     clientName:
       typeof t.clientName === 'string' && t.clientName.trim()
         ? t.clientName
         : 'Verified Client',
+    publishedAt: typeof t.publishedAt === 'string' && t.publishedAt ? t.publishedAt : undefined,
     createdAt: String(t.createdAt || ''),
     updatedAt: String(t.updatedAt || ''),
   };
@@ -692,6 +804,477 @@ export async function computeMarketplaceMonitoring(idToken: string) {
     statusBreakdown,
     proposalCounts,
     assignmentCounts,
+  };
+}
+
+export async function acceptProposalAtomically(params: {
+  proposalId: string;
+  actorUid: string;
+  actorEmail: string;
+  actorName: string;
+  actorRole: 'client' | 'super_admin' | 'staff';
+  isAdminOverride: boolean;
+  idToken: string;
+  agreedAmountKes?: number;
+  deadline?: string;
+  paymentArrangement?: (typeof PAYMENT_ARRANGEMENTS)[number];
+  advanceAmountKes?: number;
+  paymentConditions?: string;
+  allocationType?: 'individual' | 'team' | 'client_proposals';
+}): Promise<{
+  assignment: Record<string, unknown>;
+  taskId: string;
+  workerUid: string;
+  clientUid: string;
+  taskTitle: string;
+  agreedKes: number;
+  deadlineStr: string;
+  universalLink: Awaited<ReturnType<typeof ensureEntityUniversalLink>> | null;
+  rejectedCount: number;
+}> {
+  const { proposalId, actorUid, actorEmail, actorName, actorRole, isAdminOverride, idToken } = params;
+  const [propMeta, bidMeta] = await Promise.all([
+    firestoreGetDocWithMeta('task_proposals', proposalId, idToken).catch(() => null),
+    firestoreGetDocWithMeta('bids', proposalId, idToken).catch(() => null),
+  ]);
+
+  const primaryMeta = propMeta || bidMeta;
+  if (!primaryMeta) {
+    throw Object.assign(new Error('Proposal or bid record not found.'), { status: 404 });
+  }
+  const record = primaryMeta.data;
+  const currentStatus = String(record.status || '').toLowerCase();
+  const acceptableStatuses = new Set([
+    'submitted',
+    'pending',
+    'under_review',
+    'shortlisted',
+    'clarification_requested',
+  ]);
+  if (!acceptableStatuses.has(currentStatus)) {
+    throw new MarketplaceConflictError(
+      `Proposal cannot be accepted from current status '${currentStatus}'.`
+    );
+  }
+
+  const taskId = String(record.taskId || '');
+  if (!taskId) {
+    throw Object.assign(new Error('Proposal is missing an associated task ID.'), { status: 400 });
+  }
+
+  const taskMeta = await firestoreGetDocWithMeta('tasks', taskId, idToken);
+  if (!taskMeta) {
+    throw Object.assign(new Error('Associated task record not found.'), { status: 404 });
+  }
+  const taskDoc = taskMeta.data;
+
+  const taskClientId = String(taskDoc.clientId || record.clientId || '');
+  if (!isAdminOverride && taskClientId !== actorUid && String(taskDoc.createdByUid || '') !== actorUid) {
+    throw Object.assign(new Error('Only the job owner client or an authorized administrator can accept this proposal.'), {
+      status: 403,
+    });
+  }
+
+  const taskStatus = String(taskDoc.status || '').toLowerCase();
+  if (!OPEN_MARKETPLACE_TASK_STATUSES.has(taskStatus) && taskStatus !== 'closed_for_applications') {
+    throw new MarketplaceConflictError(
+      `Task is already '${taskStatus}' and can no longer be allocated.`
+    );
+  }
+  if (taskDoc.assignedWorkerUid && String(taskDoc.assignedWorkerUid) !== '') {
+    throw new MarketplaceConflictError('This task has already been assigned to a worker.');
+  }
+
+  const workerUid = String(record.workerUid || '');
+  if (!workerUid) {
+    throw Object.assign(new Error('Proposal is missing worker identity.'), { status: 400 });
+  }
+  if (workerUid === taskClientId || workerUid === String(taskDoc.createdByUid || '')) {
+    throw Object.assign(new Error('Job owner cannot be assigned to their own job.'), { status: 403 });
+  }
+
+  const now = new Date().toISOString();
+  const workerName = String(record.workerName || 'Assigned Specialist');
+  const taskTitle = String(record.taskTitle || taskDoc.title || 'Task Assignment');
+  const agreedKes = Math.round(
+    params.agreedAmountKes ?? Number(record.amountKes || taskDoc.budgetKes || 0)
+  );
+  const arrangement = (params.paymentArrangement ||
+    (PAYMENT_ARRANGEMENTS.includes(
+      String(taskDoc.paymentArrangement) as (typeof PAYMENT_ARRANGEMENTS)[number]
+    )
+      ? String(taskDoc.paymentArrangement)
+      : 'post_approval')) as (typeof PAYMENT_ARRANGEMENTS)[number];
+  const { advanceAmountKes, remainingBalanceKes } = computeMarketplacePaymentTerms(
+    agreedKes,
+    arrangement,
+    params.advanceAmountKes ??
+      (taskDoc.advanceAmountKes !== undefined ? Number(taskDoc.advanceAmountKes) : undefined)
+  );
+  const fundedAmountKes = Math.max(0, Number(taskDoc.fundedAmountKes || 0));
+  const assignmentId = `asg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const deadlineStr =
+    params.deadline || (typeof taskDoc.deadline === 'string' ? taskDoc.deadline : '');
+
+  const assignmentPayload: Record<string, unknown> = {
+    assignmentId,
+    taskId,
+    taskTitle,
+    bidId: proposalId,
+    proposalId,
+    workerUid,
+    workerName,
+    clientId: taskClientId || 'platform_swas',
+    ...(taskDoc.clientName ? { clientName: String(taskDoc.clientName) } : {}),
+    agreedAmountKes: agreedKes,
+    status: 'active',
+    allocationType: params.allocationType || (isAdminOverride ? 'individual' : 'client_bid'),
+    paymentArrangement: arrangement,
+    advanceAmountKes,
+    remainingBalanceKes,
+    advancePaidKes: 0,
+    finalPaidKes: 0,
+    ...(params.paymentConditions || taskDoc.paymentConditions
+      ? { paymentConditions: String(params.paymentConditions || taskDoc.paymentConditions) }
+      : {}),
+    approvalRequired: taskDoc.approvalRequired !== false,
+    fundedAmountKes,
+    fundingStatus:
+      fundedAmountKes >= agreedKes
+        ? 'fully_funded'
+        : advanceAmountKes > 0 && fundedAmountKes >= advanceAmountKes
+        ? 'advance_funded'
+        : 'unfunded',
+    supervisionStatus: 'pending_start',
+    progressPercent: 0,
+    allocatedByUid: actorUid,
+    allocatedByEmail: actorEmail,
+    allocatedAt: now,
+    acceptedAt: now,
+    ...(deadlineStr ? { deadline: deadlineStr } : {}),
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  const { proposalId: _ignoredPropId, ...legacyAsgPayload } = assignmentPayload;
+  void _ignoredPropId;
+
+  const writes: AtomicWriteOperation[] = [
+    {
+      collection: 'assignments',
+      docId: assignmentId,
+      payload: legacyAsgPayload,
+      currentDocument: { exists: false },
+    },
+    {
+      collection: 'task_assignments',
+      docId: assignmentId,
+      payload: assignmentPayload,
+      currentDocument: { exists: false },
+    },
+    {
+      collection: 'tasks',
+      docId: taskId,
+      payload: {
+        status: 'assigned',
+        assignedWorkerUid: workerUid,
+        assignedWorkerName: workerName,
+        assignedAt: now,
+        updatedAt: now,
+      },
+      updateMaskFields: [
+        'status',
+        'assignedWorkerUid',
+        'assignedWorkerName',
+        'assignedAt',
+        'updatedAt',
+      ],
+      ...(taskMeta.updateTime ? { currentDocument: { updateTime: taskMeta.updateTime } } : {}),
+    },
+  ];
+
+  if (propMeta) {
+    writes.push({
+      collection: 'task_proposals',
+      docId: proposalId,
+      payload: {
+        status: 'accepted',
+        assignmentId,
+        acceptedAt: now,
+        reviewedByUid: actorUid,
+        reviewedByEmail: actorEmail,
+        reviewedAt: now,
+        updatedAt: now,
+      },
+      updateMaskFields: [
+        'status',
+        'assignmentId',
+        'acceptedAt',
+        'reviewedByUid',
+        'reviewedByEmail',
+        'reviewedAt',
+        'updatedAt',
+      ],
+      ...(propMeta.updateTime ? { currentDocument: { updateTime: propMeta.updateTime } } : {}),
+    });
+  }
+  if (bidMeta) {
+    writes.push({
+      collection: 'bids',
+      docId: proposalId,
+      payload: {
+        status: 'accepted',
+        assignmentId,
+        acceptedAt: now,
+        updatedAt: now,
+      },
+      updateMaskFields: ['status', 'assignmentId', 'acceptedAt', 'updatedAt'],
+      ...(bidMeta.updateTime ? { currentDocument: { updateTime: bidMeta.updateTime } } : {}),
+    });
+  }
+
+  try {
+    await firestoreCommitWrites(writes, idToken);
+  } catch (commitErr) {
+    const msg = commitErr instanceof Error ? commitErr.message : String(commitErr);
+    if (
+      msg.includes('(409)') ||
+      msg.includes('FAILED_PRECONDITION') ||
+      msg.includes('ABORTED') ||
+      msg.includes('ALREADY_EXISTS')
+    ) {
+      throw new MarketplaceConflictError(
+        'Another acceptance or task update completed concurrently. Refresh and inspect the current task status.'
+      );
+    }
+    throw commitErr;
+  }
+
+  // Close competing proposals cleanly
+  const [otherProps, otherBids] = await Promise.all([
+    queryRelatedTaskDocs('task_proposals', 'taskId', taskId, idToken),
+    queryRelatedTaskDocs('bids', 'taskId', taskId, idToken),
+  ]);
+
+  const competingMap = new Map<string, { id: string; workerUid: string; amountKes: number }>();
+  for (const op of [...otherProps, ...otherBids]) {
+    const oid = String(op.proposalId || op.bidId || op.id || '');
+    const st = String(op.status || '').toLowerCase();
+    if (
+      oid &&
+      oid !== proposalId &&
+      (st === 'submitted' ||
+        st === 'pending' ||
+        st === 'under_review' ||
+        st === 'shortlisted' ||
+        st === 'clarification_requested')
+    ) {
+      competingMap.set(oid, {
+        id: oid,
+        workerUid: String(op.workerUid || ''),
+        amountKes: Number(op.amountKes || 0),
+      });
+    }
+  }
+
+  const notifyToken = getCachedAdminIdToken() || idToken;
+  for (const [oid, meta] of competingMap.entries()) {
+    await Promise.all([
+      firestorePatchFields(
+        'task_proposals',
+        oid,
+        {
+          status: 'rejected',
+          rejectionReason: 'Another qualified proposal was selected for this task.',
+          updatedAt: now,
+        },
+        idToken
+      ).catch(() => undefined),
+      firestorePatchFields('bids', oid, { status: 'rejected', updatedAt: now }, idToken).catch(
+        () => undefined
+      ),
+    ]);
+    if (meta.workerUid) {
+      const loseInfo = await lookupUserEmailAndName(meta.workerUid, notifyToken);
+      await pushTaskNotification({
+        recipientUid: meta.workerUid,
+        department: 'bids_assignments',
+        taskId,
+        proposalId: oid,
+        eventType: 'bid_rejected',
+        title: 'Task Allocated to Another Specialist',
+        message: `Another specialist was selected for "${taskTitle}". Explore more open tasks.`,
+        actionUrl: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+        legacyType: 'bid_update',
+        idToken,
+      });
+      if (loseInfo.email) {
+        void triggerAutomaticWorkflowEmail({
+          toEmail: loseInfo.email,
+          recipientName: loseInfo.name,
+          recipientUid: meta.workerUid,
+          recipientType: 'worker',
+          department: 'bids_assignments',
+          eventType: 'bid_rejected',
+          subject: `SWAS TASKS – Proposal Update: ${taskTitle}`,
+          title: 'Proposal Status Update',
+          greeting: `Hello ${loseInfo.name},`,
+          bodyText: `Another applicant was selected for "${taskTitle}". Browse new open opportunities in your Worker Marketplace.`,
+          ctaLabel: 'Browse Open Tasks →',
+          ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+          vars: {
+            DISPLAY_NAME: loseInfo.name,
+            TASK_TITLE: taskTitle,
+            TASK_ID: taskId,
+            AMOUNT: meta.amountKes.toLocaleString(),
+            CURRENCY: 'KES',
+            LINK: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+          },
+          sourceRecord: `task_proposals/${oid}`,
+          idempotencyKey: `prop_autoclose_${oid}`,
+          triggeredByUid: actorUid,
+          triggeredByEmail: actorEmail,
+          idToken,
+        }).catch(() => undefined);
+      }
+    }
+  }
+
+  const workspaceLink = await ensureEntityUniversalLink({
+    entityType: 'assignment',
+    entityId: assignmentId,
+    title: `${taskTitle} – Delivery Workspace`,
+    accessScope: 'participants',
+    createdByUid: actorUid,
+    idToken,
+  }).catch(() => null);
+  const workspaceUrl = workspaceLink?.canonicalUrl || buildAssignmentWorkspaceUrl(assignmentId);
+
+  const [winInfo, clientInfo] = await Promise.all([
+    lookupUserEmailAndName(workerUid, notifyToken),
+    lookupUserEmailAndName(taskClientId, notifyToken),
+  ]);
+
+  await Promise.all([
+    pushTaskNotification({
+      recipientUid: workerUid,
+      department: 'bids_assignments',
+      taskId,
+      assignmentId,
+      proposalId,
+      eventType: 'bid_accepted',
+      title: 'Proposal Accepted & Task Assigned',
+      message: `Your proposal for "${taskTitle}" (KES ${agreedKes.toLocaleString()}) was accepted. Confirm & click Start Work in your Assignments workspace.`,
+      actionUrl: workspaceUrl,
+      legacyType: 'assignment_update',
+      idToken,
+    }),
+    taskClientId && taskClientId !== 'platform_swas' && taskClientId !== 'platform_admin'
+      ? pushTaskNotification({
+          recipientUid: taskClientId,
+          department: 'bids_assignments',
+          taskId,
+          assignmentId,
+          proposalId,
+          eventType: 'new_task_assignment',
+          title: 'Worker Assigned to Your Job',
+          message: `${workerName} has been assigned to "${taskTitle}" (KES ${agreedKes.toLocaleString()}).`,
+          actionUrl: workspaceUrl,
+          legacyType: 'assignment_update',
+          idToken,
+        })
+      : Promise.resolve(),
+  ]);
+
+  if (winInfo.email) {
+    void triggerAutomaticWorkflowEmail({
+      toEmail: winInfo.email,
+      recipientName: winInfo.name,
+      recipientUid: workerUid,
+      recipientType: 'worker',
+      department: 'bids_assignments',
+      eventType: 'bid_accepted',
+      subject: `SWAS TASKS – Proposal Accepted: ${taskTitle}`,
+      title: 'Your Proposal Was Accepted',
+      greeting: `Hello ${winInfo.name},`,
+      bodyText: `Your proposal for "${taskTitle}" (KES ${agreedKes.toLocaleString()}) has been accepted. Open your Delivery Workspace and click Start Work to begin.`,
+      ctaLabel: 'Open Delivery Workspace →',
+      ctaUrl: workspaceUrl,
+      vars: {
+        DISPLAY_NAME: winInfo.name,
+        WORKER_NAME: winInfo.name,
+        CLIENT_NAME: String(taskDoc.clientName || clientInfo.name || actorName),
+        TASK_TITLE: taskTitle,
+        TASK_ID: taskId,
+        AMOUNT: agreedKes.toLocaleString(),
+        CURRENCY: 'KES',
+        SUBMISSION_DEADLINE: deadlineStr || 'As scheduled',
+        LINK: workspaceUrl,
+      },
+      sourceRecord: `task_proposals/${proposalId}`,
+      idempotencyKey: `prop_acc_${proposalId}`,
+      triggeredByUid: actorUid,
+      triggeredByEmail: actorEmail,
+      idToken,
+    }).catch(() => undefined);
+  }
+
+  if (clientInfo.email && isAdminOverride) {
+    void triggerAutomaticWorkflowEmail({
+      toEmail: clientInfo.email,
+      recipientName: clientInfo.name,
+      recipientUid: taskClientId,
+      recipientType: 'client',
+      department: 'bids_assignments',
+      eventType: 'new_task_assignment',
+      subject: `SWAS TASKS – Worker Assigned to "${taskTitle}"`,
+      title: 'Worker Assigned to Your Task',
+      greeting: `Hello ${clientInfo.name},`,
+      bodyText: `${workerName} has been officially allocated to "${taskTitle}" at KES ${agreedKes.toLocaleString()}.`,
+      ctaLabel: 'Open Delivery Workspace →',
+      ctaUrl: workspaceUrl,
+      vars: {
+        DISPLAY_NAME: clientInfo.name,
+        CLIENT_NAME: clientInfo.name,
+        WORKER_NAME: workerName,
+        TASK_TITLE: taskTitle,
+        TASK_ID: taskId,
+        AMOUNT: agreedKes.toLocaleString(),
+        CURRENCY: 'KES',
+        SUBMISSION_DEADLINE: deadlineStr || 'As scheduled',
+        LINK: workspaceUrl,
+      },
+      sourceRecord: `assignments/${assignmentId}`,
+      idempotencyKey: `asg_client_${assignmentId}`,
+      triggeredByUid: actorUid,
+      triggeredByEmail: actorEmail,
+      idToken,
+    }).catch(() => undefined);
+  }
+
+  await logTaskActivity({
+    taskId,
+    assignmentId,
+    proposalId,
+    actorUid,
+    actorEmail,
+    actorRole,
+    action: isAdminOverride ? 'ADMIN_PROPOSAL_ALLOCATED' : 'CLIENT_PROPOSAL_ACCEPTED',
+    summary: `${actorName} accepted ${workerName}'s proposal for "${taskTitle}" (KES ${agreedKes.toLocaleString()}).`,
+    metadata: { assignmentId, workerUid, agreedAmountKes: agreedKes },
+    idToken,
+  });
+
+  return {
+    assignment: assignmentPayload,
+    taskId,
+    workerUid,
+    clientUid: taskClientId,
+    taskTitle,
+    agreedKes,
+    deadlineStr,
+    universalLink: workspaceLink,
+    rejectedCount: competingMap.size,
   };
 }
 

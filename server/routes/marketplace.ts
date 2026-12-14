@@ -25,12 +25,15 @@ import {
 } from '../middleware/auth.ts';
 import {
   ALLOWED_DOCUMENT_EXTENSIONS,
+  MarketplaceConflictError,
   OPEN_MARKETPLACE_TASK_STATUSES,
   PAYMENT_ARRANGEMENTS,
+  acceptProposalAtomically,
   computeMarketplaceMonitoring,
-  computeMarketplacePaymentTerms,
   dispatchDeadlineReminders,
   getConfiguredMaxDocSizeBytes,
+  isTaskDeadlineExpired,
+  isTaskOpenForApplications,
   isTrustedFirebaseStorageUrl,
   logTaskActivity,
   lookupUserEmailAndName,
@@ -67,6 +70,9 @@ interface VerifiedCaller {
   uid: string;
   email: string;
   role: 'client' | 'worker' | 'super_admin' | 'staff';
+  accountType: 'client' | 'worker' | 'hybrid' | 'super_admin' | 'staff';
+  isClientEligible: boolean;
+  isWorkerEligible: boolean;
   isAdmin: boolean;
   fullName: string;
   idToken: string;
@@ -109,6 +115,9 @@ async function authenticateCaller(
           uid: decoded.uid,
           email: (decoded.email || String(adminDoc.email || '')).toLowerCase(),
           role,
+          accountType: role,
+          isClientEligible: true,
+          isWorkerEligible: true,
           isAdmin: true,
           fullName: String(adminDoc.displayName || decoded.name || 'Administrator'),
           idToken,
@@ -130,13 +139,19 @@ async function authenticateCaller(
       };
     }
 
-    const role: 'client' | 'worker' = userDoc.accountType === 'client' ? 'client' : 'worker';
+    const rawAcct = String(userDoc.accountType || userDoc.role || 'worker').toLowerCase();
+    const accountType: 'client' | 'worker' | 'hybrid' =
+      rawAcct === 'hybrid' ? 'hybrid' : rawAcct === 'client' ? 'client' : 'worker';
+    const role: 'client' | 'worker' = accountType === 'client' ? 'client' : 'worker';
     return {
       ok: true,
       caller: {
         uid: decoded.uid,
         email: (decoded.email || String(userDoc.email || '')).toLowerCase(),
         role,
+        accountType,
+        isClientEligible: accountType === 'client' || accountType === 'hybrid',
+        isWorkerEligible: accountType === 'worker' || accountType === 'hybrid',
         isAdmin: false,
         fullName: String(userDoc.fullName || decoded.name || 'SWAS Member'),
         idToken,
@@ -378,11 +393,16 @@ const patchTaskSchema = z.object({
   skills: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
   budgetKes: z.number().min(100).max(50000000).optional(),
   deadline: z.string().trim().max(64).optional(),
+  expectedCompletionPeriod: z.string().trim().max(120).optional(),
+  requiredQualifications: z.union([z.string().trim().max(1000), z.array(z.string().trim().min(1).max(120)).max(20)]).optional(),
   expectedDeliveryFormat: z.string().trim().max(240).optional(),
   additionalInstructions: z.string().trim().max(3000).optional(),
+  paymentArrangement: z.enum(PAYMENT_ARRANGEMENTS).optional(),
+  applicationsPaused: z.boolean().optional(),
+  applicationsClosed: z.boolean().optional(),
   referenceAttachments: z.array(attachmentMetaSchema).max(20).optional(),
   status: z
-    .enum(['draft', 'published', 'open_for_proposals', 'cancelled'])
+    .enum(['draft', 'published', 'open_for_proposals', 'paused', 'closed_for_applications', 'cancelled'])
     .optional(),
 });
 
@@ -410,7 +430,11 @@ marketplaceRouter.patch('/marketplace/tasks/:taskId', async (req, res: Response)
       res.status(404).json({ error: 'Task not found.' });
       return;
     }
-    if (!caller.isAdmin && String(existing.clientId || '') !== caller.uid) {
+    if (
+      !caller.isAdmin &&
+      String(existing.clientId || '') !== caller.uid &&
+      String(existing.createdByUid || '') !== caller.uid
+    ) {
       res.status(403).json({ error: 'Only the task owner client or an administrator can modify this task.' });
       return;
     }
@@ -421,6 +445,7 @@ marketplaceRouter.patch('/marketplace/tasks/:taskId', async (req, res: Response)
       'in_progress',
       'submitted_for_review',
       'under_review',
+      'under_admin_review',
       'corrections_requested',
       'resubmitted',
       'approved',
@@ -448,6 +473,15 @@ marketplaceRouter.patch('/marketplace/tasks/:taskId', async (req, res: Response)
       }
     }
     if (parsed.data.deadline !== undefined) patch.deadline = parsed.data.deadline;
+    if (parsed.data.expectedCompletionPeriod !== undefined) {
+      patch.expectedCompletionPeriod = parsed.data.expectedCompletionPeriod;
+    }
+    if (parsed.data.requiredQualifications !== undefined) {
+      patch.requiredQualifications = parsed.data.requiredQualifications;
+    }
+    if (parsed.data.paymentArrangement !== undefined) {
+      patch.paymentArrangement = parsed.data.paymentArrangement;
+    }
     if (parsed.data.expectedDeliveryFormat !== undefined) {
       patch.expectedDeliveryFormat = parsed.data.expectedDeliveryFormat;
     }
@@ -456,6 +490,26 @@ marketplaceRouter.patch('/marketplace/tasks/:taskId', async (req, res: Response)
     }
     if (parsed.data.referenceAttachments !== undefined) {
       patch.referenceAttachments = sanitizeReferenceAttachmentMeta(parsed.data.referenceAttachments);
+    }
+    if (parsed.data.applicationsPaused !== undefined) {
+      patch.applicationsPaused = parsed.data.applicationsPaused;
+      if (parsed.data.status === undefined) {
+        if (parsed.data.applicationsPaused) {
+          patch.status = 'paused';
+        } else if (currentStatus === 'paused') {
+          patch.status = Number(existing.proposalCount || 0) > 0 ? 'open_for_proposals' : 'published';
+        }
+      }
+    }
+    if (parsed.data.applicationsClosed !== undefined) {
+      patch.applicationsClosed = parsed.data.applicationsClosed;
+      if (parsed.data.status === undefined) {
+        if (parsed.data.applicationsClosed) {
+          patch.status = 'closed_for_applications';
+        } else if (currentStatus === 'closed_for_applications') {
+          patch.status = Number(existing.proposalCount || 0) > 0 ? 'open_for_proposals' : 'published';
+        }
+      }
     }
 
     let newlyPublished = false;
@@ -468,21 +522,32 @@ marketplaceRouter.patch('/marketplace/tasks/:taskId', async (req, res: Response)
         if (!requireModeration) {
           patch.publishedAt = now;
           patch.publishedByUid = caller.uid;
+          patch.applicationsPaused = false;
+          patch.applicationsClosed = false;
           newlyPublished = true;
         }
       } else {
         patch.status = targetStatus;
+        if (targetStatus === 'paused') {
+          patch.applicationsPaused = true;
+        } else if (targetStatus === 'closed_for_applications') {
+          patch.applicationsClosed = true;
+        } else if (targetStatus === 'published' || targetStatus === 'open_for_proposals') {
+          patch.applicationsPaused = false;
+          patch.applicationsClosed = false;
+        }
       }
     }
 
     const updated = await firestorePatchFields('tasks', taskId, patch, caller.idToken);
 
+    const updatedStatus = String(updated.status || '');
     const link = await ensureEntityUniversalLink({
       entityType: 'task',
       entityId: taskId,
       title: String(updated.title || existing.title || 'Task'),
       accessScope:
-        String(updated.status || '') === 'draft' || String(updated.status || '') === 'cancelled'
+        updatedStatus === 'draft' || updatedStatus === 'cancelled' || updatedStatus === 'paused'
           ? 'client_owner'
           : 'public',
       createdByUid: caller.uid,
@@ -650,6 +715,7 @@ marketplaceRouter.get('/marketplace/proposals', async (req, res: Response) => {
     let proposals: Array<Record<string, unknown>> = [];
     let legacyBids: Array<Record<string, unknown>> = [];
 
+    const scopeFilter = typeof req.query.scope === 'string' ? req.query.scope.trim().toLowerCase() : '';
     if (caller.isAdmin) {
       [proposals, legacyBids] = await Promise.all([
         taskIdFilter
@@ -659,7 +725,16 @@ marketplaceRouter.get('/marketplace/proposals', async (req, res: Response) => {
           ? queryRelatedTaskDocs('bids', 'taskId', taskIdFilter, caller.idToken)
           : firestoreListCollection('bids', caller.idToken, 300),
       ]);
-    } else if (caller.role === 'client') {
+    } else if (caller.accountType === 'hybrid' && !scopeFilter) {
+      const [cProps, cBids, wProps, wBids] = await Promise.all([
+        queryRelatedTaskDocs('task_proposals', 'clientId', caller.uid, caller.idToken),
+        queryRelatedTaskDocs('bids', 'clientId', caller.uid, caller.idToken),
+        queryRelatedTaskDocs('task_proposals', 'workerUid', caller.uid, caller.idToken),
+        queryRelatedTaskDocs('bids', 'workerUid', caller.uid, caller.idToken),
+      ]);
+      proposals = [...cProps, ...wProps];
+      legacyBids = [...cBids, ...wBids];
+    } else if (scopeFilter === 'client' || (caller.role === 'client' && scopeFilter !== 'worker')) {
       [proposals, legacyBids] = await Promise.all([
         queryRelatedTaskDocs('task_proposals', 'clientId', caller.uid, caller.idToken),
         queryRelatedTaskDocs('bids', 'clientId', caller.uid, caller.idToken),
@@ -726,7 +801,7 @@ marketplaceRouter.post('/marketplace/proposals', async (req, res: Response) => {
     return;
   }
   const { caller } = authRes;
-  if (caller.role !== 'worker') {
+  if (!caller.isWorkerEligible) {
     res.status(403).json({ error: 'Only verified Worker accounts can submit task proposals.' });
     return;
   }
@@ -744,14 +819,29 @@ marketplaceRouter.post('/marketplace/proposals', async (req, res: Response) => {
       return;
     }
     const taskStatus = String(taskDoc.status || '').toLowerCase();
-    if (!OPEN_MARKETPLACE_TASK_STATUSES.has(taskStatus)) {
+    if (taskDoc.applicationsPaused === true || taskStatus === 'paused') {
+      res.status(400).json({ error: 'Applications for this job are temporarily paused.' });
+      return;
+    }
+    if (taskDoc.applicationsClosed === true || taskStatus === 'closed_for_applications') {
+      res.status(400).json({ error: 'Applications for this job have been closed by the client.' });
+      return;
+    }
+    if (isTaskDeadlineExpired(taskDoc.deadline)) {
+      res.status(400).json({ error: 'The submission deadline for this job has expired.' });
+      return;
+    }
+    if (!isTaskOpenForApplications(taskDoc)) {
       res.status(400).json({
         error: `Proposals are closed for this task (current status: ${taskStatus}).`,
       });
       return;
     }
-    if (String(taskDoc.clientId || '') === caller.uid) {
-      res.status(403).json({ error: 'You cannot submit a proposal on your own task.' });
+    if (
+      String(taskDoc.clientId || '') === caller.uid ||
+      String(taskDoc.createdByUid || '') === caller.uid
+    ) {
+      res.status(403).json({ error: 'You cannot submit a proposal on a job you created or own.' });
       return;
     }
 
@@ -947,6 +1037,7 @@ const editProposalSchema = z.object({
   estimatedDeliveryTime: z.string().trim().min(2).max(120).optional(),
   estimatedDeliveryDays: z.number().min(1).max(365).optional(),
   comments: z.string().trim().max(1500).optional(),
+  clarificationResponse: z.string().trim().max(2000).optional(),
   attachmentIds: z.array(z.string().trim().min(1).max(128)).max(10).optional(),
   withdraw: z.boolean().optional(),
 });
@@ -982,9 +1073,10 @@ marketplaceRouter.patch('/marketplace/proposals/:proposalId', async (req, res: R
       return;
     }
     const status = String(existing.status || '').toLowerCase();
-    if (status !== 'submitted' && status !== 'pending') {
+    const editableStatuses = new Set(['submitted', 'pending', 'under_review', 'clarification_requested']);
+    if (!editableStatuses.has(status)) {
       res.status(409).json({
-        error: `Proposal cannot be edited once review begins (current status: ${status}).`,
+        error: `Proposal cannot be edited from status '${status}'.`,
       });
       return;
     }
@@ -1001,6 +1093,12 @@ marketplaceRouter.patch('/marketplace/proposals/:proposalId', async (req, res: R
       if (parsed.data.estimatedDeliveryTime !== undefined) patch.estimatedDeliveryTime = parsed.data.estimatedDeliveryTime;
       if (parsed.data.estimatedDeliveryDays !== undefined) patch.estimatedDeliveryDays = Math.round(parsed.data.estimatedDeliveryDays);
       if (parsed.data.comments !== undefined) patch.comments = parsed.data.comments;
+      if (parsed.data.clarificationResponse !== undefined) {
+        patch.clarificationResponse = parsed.data.clarificationResponse;
+        if (status === 'clarification_requested') {
+          patch.status = 'under_review';
+        }
+      }
       if (parsed.data.attachmentIds !== undefined) patch.attachmentIds = parsed.data.attachmentIds;
     }
 
@@ -1011,9 +1109,29 @@ marketplaceRouter.patch('/marketplace/proposals/:proposalId', async (req, res: R
     if (existingBid) {
       const bidPatch: Record<string, unknown> = { updatedAt: now };
       if (parsed.data.withdraw) bidPatch.status = 'withdrawn';
+      else if (patch.status) bidPatch.status = patch.status;
       if (parsed.data.amountKes !== undefined) bidPatch.amountKes = Math.round(parsed.data.amountKes);
       if (parsed.data.proposedApproach !== undefined) bidPatch.proposal = parsed.data.proposedApproach.slice(0, 3000);
       await firestorePatchFields('bids', proposalId, bidPatch, caller.idToken).catch(() => undefined);
+    }
+
+    if (parsed.data.clarificationResponse && existing.taskId) {
+      const commentId = `cmt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await firestoreSetDoc(
+        'task_comments',
+        commentId,
+        {
+          commentId,
+          taskId: String(existing.taskId),
+          proposalId,
+          authorUid: caller.uid,
+          authorName: caller.fullName,
+          authorRole: 'worker',
+          body: `[Clarification Reply] ${parsed.data.clarificationResponse}`,
+          createdAt: now,
+        },
+        caller.idToken
+      ).catch(() => undefined);
     }
 
     await logTaskActivity({
@@ -1025,7 +1143,7 @@ marketplaceRouter.patch('/marketplace/proposals/:proposalId', async (req, res: R
       action: parsed.data.withdraw ? 'PROPOSAL_WITHDRAWN' : 'PROPOSAL_UPDATED',
       summary: parsed.data.withdraw
         ? `${caller.fullName} withdrew their proposal.`
-        : `${caller.fullName} revised their proposal details.`,
+        : `${caller.fullName} updated their proposal details.`,
       idToken: caller.idToken,
     });
 
@@ -1033,6 +1151,241 @@ marketplaceRouter.patch('/marketplace/proposals/:proposalId', async (req, res: R
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to update proposal.',
+    });
+  }
+});
+
+const respondProposalSchema = z.object({
+  action: z.enum(['accept', 'reject', 'shortlist', 'request_clarification']),
+  reason: z.string().trim().max(1500).optional().default(''),
+  clarificationMessage: z.string().trim().max(1500).optional().default(''),
+  agreedAmountKes: z.number().min(50).max(50000000).optional(),
+  deadline: z.string().trim().max(64).optional(),
+  paymentArrangement: z.enum(PAYMENT_ARRANGEMENTS).optional(),
+  advanceAmountKes: z.number().min(0).max(50000000).optional(),
+  paymentConditions: z.string().trim().max(1000).optional(),
+});
+
+marketplaceRouter.post('/marketplace/proposals/:proposalId/respond', async (req, res: Response) => {
+  const authRes = await authenticateCaller(req, true);
+  if (!authRes.ok || !authRes.caller) {
+    res.status(authRes.ok ? 401 : authRes.status).json({ error: authRes.ok ? 'Unauthorized' : authRes.error });
+    return;
+  }
+  const { caller } = authRes;
+  const proposalId = String(req.params.proposalId || '').trim();
+  if (!validateSafeId(proposalId)) {
+    res.status(400).json({ error: 'Invalid proposal ID.' });
+    return;
+  }
+  const parsed = respondProposalSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid proposal response payload.', details: parsed.error.flatten() });
+    return;
+  }
+
+  const { action, reason, clarificationMessage } = parsed.data;
+  if (action === 'reject' && !reason.trim()) {
+    res.status(400).json({ error: 'Please provide a clear rejection reason.' });
+    return;
+  }
+  if (action === 'request_clarification' && !clarificationMessage.trim() && !reason.trim()) {
+    res.status(400).json({ error: 'Please enter a clarification question for the worker.' });
+    return;
+  }
+
+  try {
+    const isAdminOverride =
+      caller.isAdmin &&
+      Boolean(
+        caller.adminDoc &&
+          hasJobPermission(
+            caller.adminDoc as unknown as Parameters<typeof hasJobPermission>[0],
+            'job.allocate'
+          )
+      );
+
+    if (action === 'accept') {
+      const result = await acceptProposalAtomically({
+        proposalId,
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorName: caller.fullName,
+        actorRole: caller.isAdmin ? (caller.role === 'super_admin' ? 'super_admin' : 'staff') : 'client',
+        isAdminOverride,
+        idToken: caller.idToken,
+        agreedAmountKes: parsed.data.agreedAmountKes,
+        deadline: parsed.data.deadline,
+        paymentArrangement: parsed.data.paymentArrangement,
+        advanceAmountKes: parsed.data.advanceAmountKes,
+        paymentConditions: parsed.data.paymentConditions,
+        allocationType: isAdminOverride ? 'individual' : 'client_proposals',
+      });
+      res.status(201).json({ ok: true, ...result });
+      return;
+    }
+
+    const propDoc = await firestoreGetDoc('task_proposals', proposalId, caller.idToken).catch(() => null);
+    const bidDoc = await firestoreGetDoc('bids', proposalId, caller.idToken).catch(() => null);
+    const record = propDoc || bidDoc;
+    if (!record) {
+      res.status(404).json({ error: 'Proposal not found.' });
+      return;
+    }
+    const taskId = String(record.taskId || '');
+    const taskDoc = taskId
+      ? await firestoreGetDoc('tasks', taskId, caller.idToken).catch(() => null)
+      : null;
+
+    const ownerUid = String(taskDoc?.clientId || record.clientId || '');
+    if (!isAdminOverride && ownerUid !== caller.uid && String(taskDoc?.createdByUid || '') !== caller.uid) {
+      res.status(403).json({ error: 'Only the job owner client or an authorized administrator can respond to this proposal.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const workerUid = String(record.workerUid || '');
+    const taskTitle = String(record.taskTitle || taskDoc?.title || 'Task');
+
+    if (action === 'reject') {
+      if (propDoc) {
+        await firestorePatchFields(
+          'task_proposals',
+          proposalId,
+          {
+            status: 'rejected',
+            rejectionReason: reason.trim(),
+            reviewedByUid: caller.uid,
+            reviewedByEmail: caller.email,
+            reviewedAt: now,
+            updatedAt: now,
+          },
+          caller.idToken
+        );
+      }
+      if (bidDoc) {
+        await firestorePatchFields(
+          'bids',
+          proposalId,
+          { status: 'rejected', rejectionReason: reason.trim(), updatedAt: now },
+          caller.idToken
+        ).catch(() => undefined);
+      }
+
+      if (workerUid) {
+        await pushTaskNotification({
+          recipientUid: workerUid,
+          department: 'bids_assignments',
+          taskId,
+          proposalId,
+          eventType: 'bid_rejected',
+          title: 'Proposal Declined',
+          message: `Your proposal for "${taskTitle}" was declined. Reason: ${reason.trim()}`,
+          actionUrl: buildPublicTaskUrl(taskId),
+          legacyType: 'bid_update',
+          idToken: caller.idToken,
+        });
+      }
+
+      await logTaskActivity({
+        taskId,
+        proposalId,
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorRole: caller.isAdmin ? caller.role : 'client',
+        action: 'PROPOSAL_REJECTED',
+        summary: `${caller.fullName} rejected a proposal on "${taskTitle}": ${reason.trim()}`,
+        idToken: caller.idToken,
+      });
+
+      res.json({ ok: true, status: 'rejected' });
+      return;
+    }
+
+    const nextStatus = action === 'shortlist' ? 'shortlisted' : 'clarification_requested';
+    const noteText =
+      action === 'request_clarification'
+        ? clarificationMessage.trim() || reason.trim()
+        : `Proposal shortlisted by ${caller.fullName}.${reason.trim() ? ` Note: ${reason.trim()}` : ''}`;
+
+    if (propDoc) {
+      await firestorePatchFields(
+        'task_proposals',
+        proposalId,
+        {
+          status: nextStatus,
+          ...(action === 'request_clarification' ? { clarificationNote: noteText } : {}),
+          reviewedByUid: caller.uid,
+          reviewedByEmail: caller.email,
+          reviewedAt: now,
+          updatedAt: now,
+        },
+        caller.idToken
+      );
+    }
+    if (bidDoc) {
+      await firestorePatchFields(
+        'bids',
+        proposalId,
+        {
+          status: nextStatus,
+          ...(action === 'request_clarification' ? { clarificationNote: noteText } : {}),
+          updatedAt: now,
+        },
+        caller.idToken
+      ).catch(() => undefined);
+    }
+
+    if (action === 'shortlist' && taskId) {
+      await firestorePatchFields('tasks', taskId, { status: 'shortlisted', updatedAt: now }, caller.idToken).catch(
+        () => undefined
+      );
+    }
+
+    const commentId = `cmt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    await firestoreSetDoc(
+      'task_comments',
+      commentId,
+      {
+        commentId,
+        taskId,
+        proposalId,
+        authorUid: caller.uid,
+        authorName: caller.fullName,
+        authorRole: caller.isAdmin ? caller.role : 'client',
+        body: noteText,
+        createdAt: now,
+      },
+      caller.idToken
+    ).catch(() => undefined);
+
+    if (workerUid) {
+      await pushTaskNotification({
+        recipientUid: workerUid,
+        department: 'bids_assignments',
+        taskId,
+        proposalId,
+        eventType: action === 'shortlist' ? 'proposal_shortlisted' : 'proposal_clarification',
+        title: action === 'shortlist' ? 'Proposal Shortlisted' : 'Clarification Requested on Proposal',
+        message:
+          action === 'request_clarification'
+            ? `${caller.fullName} requested clarification on "${taskTitle}": ${noteText}`
+            : `Your proposal for "${taskTitle}" was shortlisted.`,
+        actionUrl: buildProposalUrl(proposalId),
+        legacyType: 'bid_update',
+        idToken: caller.idToken,
+      });
+    }
+
+    res.json({ ok: true, status: nextStatus, commentId });
+  } catch (err) {
+    if (err instanceof MarketplaceConflictError) {
+      res.status(409).json({ error: err.message });
+      return;
+    }
+    const errStatus = typeof (err as { status?: number })?.status === 'number' ? (err as { status: number }).status : 500;
+    res.status(errStatus).json({
+      error: err instanceof Error ? err.message : 'Failed to respond to proposal.',
     });
   }
 });
@@ -1098,7 +1451,12 @@ marketplaceRouter.post(
       const clientUid = String(record.clientId || taskDoc.clientId || '');
 
       if (decision === 'under_review' || decision === 'shortlist' || decision === 'request_clarification') {
-        const nextProposalStatus = decision === 'shortlist' ? 'shortlisted' : 'under_review';
+        const nextProposalStatus =
+          decision === 'shortlist'
+            ? 'shortlisted'
+            : decision === 'request_clarification'
+            ? 'clarification_requested'
+            : 'under_review';
         if (propDoc) {
           await firestorePatchFields(
             'task_proposals',
@@ -1108,11 +1466,28 @@ marketplaceRouter.post(
               reviewedByUid: admin.uid,
               reviewedByEmail: admin.email,
               reviewedAt: now,
+              ...(decision === 'request_clarification'
+                ? { clarificationNote: parsed.data.clarificationMessage || parsed.data.reason }
+                : {}),
               ...(parsed.data.reason ? { adminNote: parsed.data.reason } : {}),
               updatedAt: now,
             },
             admin.idToken
           );
+        }
+        if (bidDoc) {
+          await firestorePatchFields(
+            'bids',
+            proposalId,
+            {
+              status: nextProposalStatus,
+              ...(decision === 'request_clarification'
+                ? { clarificationNote: parsed.data.clarificationMessage || parsed.data.reason }
+                : {}),
+              updatedAt: now,
+            },
+            admin.idToken
+          ).catch(() => undefined);
         }
 
         if (decision === 'shortlist') {
@@ -1308,331 +1683,35 @@ marketplaceRouter.post(
       }
 
       // approve_allocate -> Atomic allocation WITHOUT crediting money!
-      const currentPropStatus = String(record.status || '').toLowerCase();
-      if (currentPropStatus === 'accepted' || currentPropStatus === 'withdrawn') {
-        res.status(409).json({
-          error: `Proposal cannot be allocated from status '${currentPropStatus}'.`,
-        });
-        return;
-      }
-
-      const agreedKes = Math.round(parsed.data.agreedAmountKes ?? Number(record.amountKes || taskDoc.budgetKes || 0));
-      const arrangement = (parsed.data.paymentArrangement ||
-        (PAYMENT_ARRANGEMENTS.includes(String(taskDoc.paymentArrangement) as (typeof PAYMENT_ARRANGEMENTS)[number])
-          ? String(taskDoc.paymentArrangement)
-          : 'post_approval')) as (typeof PAYMENT_ARRANGEMENTS)[number];
-      const { advanceAmountKes, remainingBalanceKes } = computeMarketplacePaymentTerms(
-        agreedKes,
-        arrangement,
-        parsed.data.advanceAmountKes ??
-          (taskDoc.advanceAmountKes !== undefined ? Number(taskDoc.advanceAmountKes) : undefined)
-      );
-      const fundedAmountKes = Math.max(0, Number(taskDoc.fundedAmountKes || 0));
-      const assignmentId = `asg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-      const deadlineStr = parsed.data.deadline || (typeof taskDoc.deadline === 'string' ? taskDoc.deadline : '');
-
-      const assignmentPayload = {
-        assignmentId,
-        taskId,
-        taskTitle,
-        bidId: proposalId,
-        proposalId,
-        workerUid,
-        workerName,
-        clientId: clientUid || 'platform_swas',
-        ...(taskDoc.clientName ? { clientName: String(taskDoc.clientName) } : {}),
-        agreedAmountKes: agreedKes,
-        status: 'active',
-        allocationType: 'individual',
-        paymentArrangement: arrangement,
-        advanceAmountKes,
-        remainingBalanceKes,
-        advancePaidKes: 0,
-        finalPaidKes: 0,
-        ...(parsed.data.paymentConditions || taskDoc.paymentConditions
-          ? { paymentConditions: String(parsed.data.paymentConditions || taskDoc.paymentConditions) }
-          : {}),
-        approvalRequired: taskDoc.approvalRequired !== false,
-        fundedAmountKes,
-        fundingStatus:
-          fundedAmountKes >= agreedKes
-            ? 'fully_funded'
-            : advanceAmountKes > 0 && fundedAmountKes >= advanceAmountKes
-            ? 'advance_funded'
-            : 'unfunded',
-        supervisionStatus: 'pending_start',
-        allocatedByUid: admin.uid,
-        allocatedByEmail: admin.email,
-        allocatedAt: now,
-        ...(deadlineStr ? { deadline: deadlineStr } : {}),
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      const { proposalId: _ignoredPropId, ...legacyAsgPayload } = assignmentPayload;
-      void _ignoredPropId;
-      await Promise.all([
-        firestoreSetDoc('assignments', assignmentId, legacyAsgPayload, admin.idToken),
-        firestoreSetDoc('task_assignments', assignmentId, assignmentPayload, admin.idToken),
-      ]);
-
-      if (propDoc) {
-        await firestorePatchFields(
-          'task_proposals',
-          proposalId,
-          {
-            status: 'accepted',
-            assignmentId,
-            reviewedByUid: admin.uid,
-            reviewedByEmail: admin.email,
-            reviewedAt: now,
-            updatedAt: now,
-          },
-          admin.idToken
-        );
-      }
-      if (bidDoc) {
-        await firestorePatchFields(
-          'bids',
-          proposalId,
-          { status: 'accepted', updatedAt: now },
-          admin.idToken
-        ).catch(() => undefined);
-      }
-
-      await firestorePatchFields(
-        'tasks',
-        taskId,
-        {
-          status: 'assigned',
-          assignedWorkerUid: workerUid,
-          assignedWorkerName: workerName,
-          assignedAt: now,
-          updatedAt: now,
-        },
-        admin.idToken
-      ).catch(() => undefined);
-
-      // Reject competing open proposals on the same task
-      const [otherProps, otherBids] = await Promise.all([
-        queryRelatedTaskDocs('task_proposals', 'taskId', taskId, admin.idToken),
-        queryRelatedTaskDocs('bids', 'taskId', taskId, admin.idToken),
-      ]);
-
-      const rejectedWorkers = new Map<string, { id: string; workerUid: string; amountKes: number }>();
-      for (const op of [...otherProps, ...otherBids]) {
-        const oid = String(op.proposalId || op.bidId || op.id || '');
-        const st = String(op.status || '').toLowerCase();
-        if (
-          oid &&
-          oid !== proposalId &&
-          (st === 'submitted' || st === 'pending' || st === 'under_review' || st === 'shortlisted')
-        ) {
-          rejectedWorkers.set(oid, {
-            id: oid,
-            workerUid: String(op.workerUid || ''),
-            amountKes: Number(op.amountKes || 0),
-          });
-        }
-      }
-
-      for (const [oid, meta] of rejectedWorkers.entries()) {
-        await Promise.all([
-          firestorePatchFields(
-            'task_proposals',
-            oid,
-            {
-              status: 'rejected',
-              rejectionReason: 'Another qualified proposal was allocated for this task.',
-              updatedAt: now,
-            },
-            admin.idToken
-          ).catch(() => undefined),
-          firestorePatchFields('bids', oid, { status: 'rejected', updatedAt: now }, admin.idToken).catch(
-            () => undefined
-          ),
-        ]);
-        if (meta.workerUid) {
-          const loseInfo = await lookupUserEmailAndName(meta.workerUid, admin.idToken);
-          await pushTaskNotification({
-            recipientUid: meta.workerUid,
-            department: 'bids_assignments',
-            taskId,
-            proposalId: oid,
-            eventType: 'bid_rejected',
-            title: 'Task Allocated to Another Specialist',
-            message: `Another specialist was selected for "${taskTitle}". Explore more open tasks.`,
-            actionUrl: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
-            legacyType: 'bid_update',
-            idToken: admin.idToken,
-          });
-          if (loseInfo.email) {
-            void triggerAutomaticWorkflowEmail({
-              toEmail: loseInfo.email,
-              recipientName: loseInfo.name,
-              recipientUid: meta.workerUid,
-              recipientType: 'worker',
-              department: 'bids_assignments',
-              eventType: 'bid_rejected',
-              subject: `SWAS TASKS – Proposal Update: ${taskTitle}`,
-              title: 'Proposal Status Update',
-              greeting: `Hello ${loseInfo.name},`,
-              bodyText: `Another applicant was allocated to "${taskTitle}". Browse new open opportunities in your Worker Marketplace.`,
-              ctaLabel: 'Browse Open Tasks →',
-              ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
-              vars: {
-                DISPLAY_NAME: loseInfo.name,
-                TASK_TITLE: taskTitle,
-                TASK_ID: taskId,
-                AMOUNT: meta.amountKes.toLocaleString(),
-                CURRENCY: 'KES',
-                LINK: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
-              },
-              sourceRecord: `task_proposals/${oid}`,
-              idempotencyKey: `adm_prop_autoclose_${oid}`,
-              triggeredByUid: admin.uid,
-              triggeredByEmail: admin.email,
-              idToken: admin.idToken,
-            }).catch(() => undefined);
-          }
-        }
-      }
-
-      const workspaceLink = await ensureEntityUniversalLink({
-        entityType: 'assignment',
-        entityId: assignmentId,
-        title: `${taskTitle} – Delivery Workspace`,
-        accessScope: 'participants',
-        createdByUid: admin.uid,
-        idToken: admin.idToken,
-      }).catch(() => null);
-      const workspaceUrl = workspaceLink?.canonicalUrl || buildAssignmentWorkspaceUrl(assignmentId);
-
-      // Notify Winning Worker & Client
-      const [winInfo, clientInfo] = await Promise.all([
-        lookupUserEmailAndName(workerUid, admin.idToken),
-        lookupUserEmailAndName(clientUid, admin.idToken),
-      ]);
-
-      await Promise.all([
-        pushTaskNotification({
-          recipientUid: workerUid,
-          department: 'bids_assignments',
-          taskId,
-          assignmentId,
-          proposalId,
-          eventType: 'bid_accepted',
-          title: 'Proposal Accepted & Task Assigned',
-          message: `You were allocated "${taskTitle}" (KES ${agreedKes.toLocaleString()}). Open the Delivery Workspace to begin.`,
-          actionUrl: workspaceUrl,
-          legacyType: 'assignment_update',
-          idToken: admin.idToken,
-        }),
-        clientUid && clientUid !== 'platform_swas' && clientUid !== 'platform_admin'
-          ? pushTaskNotification({
-              recipientUid: clientUid,
-              department: 'bids_assignments',
-              taskId,
-              assignmentId,
-              proposalId,
-              eventType: 'new_task_assignment',
-              title: 'Worker Allocated to Your Task',
-              message: `${workerName} has been allocated to "${taskTitle}" (KES ${agreedKes.toLocaleString()}). Track progress in the Delivery Workspace.`,
-              actionUrl: workspaceUrl,
-              legacyType: 'assignment_update',
-              idToken: admin.idToken,
-            })
-          : Promise.resolve(),
-      ]);
-
-      if (winInfo.email) {
-        const emailVars = {
-          DISPLAY_NAME: winInfo.name,
-          WORKER_NAME: winInfo.name,
-          CLIENT_NAME: String(taskDoc.clientName || clientInfo.name || 'Client'),
-          TASK_TITLE: taskTitle,
-          TASK_ID: taskId,
-          AMOUNT: agreedKes.toLocaleString(),
-          CURRENCY: 'KES',
-          SUBMISSION_DEADLINE: deadlineStr || 'As scheduled',
-          LINK: workspaceUrl,
-        };
-        void triggerAutomaticWorkflowEmail({
-          toEmail: winInfo.email,
-          recipientName: winInfo.name,
-          recipientUid: workerUid,
-          recipientType: 'worker',
-          department: 'bids_assignments',
-          eventType: 'bid_accepted',
-          subject: `SWAS TASKS – Proposal Accepted: ${taskTitle}`,
-          title: 'Your Proposal Was Accepted',
-          greeting: `Hello ${winInfo.name},`,
-          bodyText: `Your proposal for "${taskTitle}" (KES ${agreedKes.toLocaleString()}) has been approved and allocated. Open your Delivery Workspace to begin working.`,
-          ctaLabel: 'Open Delivery Workspace →',
-          ctaUrl: workspaceUrl,
-          vars: emailVars,
-          sourceRecord: `task_proposals/${proposalId}`,
-          idempotencyKey: `adm_prop_acc_${proposalId}`,
-          triggeredByUid: admin.uid,
-          triggeredByEmail: admin.email,
-          idToken: admin.idToken,
-        }).catch(() => undefined);
-      }
-
-      if (clientInfo.email) {
-        void triggerAutomaticWorkflowEmail({
-          toEmail: clientInfo.email,
-          recipientName: clientInfo.name,
-          recipientUid: clientUid,
-          recipientType: 'client',
-          department: 'bids_assignments',
-          eventType: 'new_task_assignment',
-          subject: `SWAS TASKS – Worker Assigned to "${taskTitle}"`,
-          title: 'Worker Assigned to Your Task',
-          greeting: `Hello ${clientInfo.name},`,
-          bodyText: `${workerName} has been officially allocated to "${taskTitle}" at an agreed rate of KES ${agreedKes.toLocaleString()}. Use the Delivery Workspace to inspect progress and uploaded files.`,
-          ctaLabel: 'Open Delivery Workspace →',
-          ctaUrl: workspaceUrl,
-          vars: {
-            DISPLAY_NAME: clientInfo.name,
-            CLIENT_NAME: clientInfo.name,
-            WORKER_NAME: workerName,
-            TASK_TITLE: taskTitle,
-            TASK_ID: taskId,
-            AMOUNT: agreedKes.toLocaleString(),
-            CURRENCY: 'KES',
-            SUBMISSION_DEADLINE: deadlineStr || 'As scheduled',
-            LINK: workspaceUrl,
-          },
-          sourceRecord: `assignments/${assignmentId}`,
-          idempotencyKey: `adm_asg_client_${assignmentId}`,
-          triggeredByUid: admin.uid,
-          triggeredByEmail: admin.email,
-          idToken: admin.idToken,
-        }).catch(() => undefined);
-      }
-
-      await logTaskActivity({
-        taskId,
-        assignmentId,
+      const result = await acceptProposalAtomically({
         proposalId,
         actorUid: admin.uid,
         actorEmail: admin.email,
+        actorName: admin.displayName,
         actorRole: admin.role === 'SUPER_ADMIN' ? 'super_admin' : 'staff',
-        action: 'ADMIN_PROPOSAL_ALLOCATED',
-        summary: `${admin.displayName} approved proposal and allocated "${taskTitle}" to ${workerName} (KES ${agreedKes.toLocaleString()}).`,
-        metadata: { assignmentId, workerUid, agreedAmountKes: agreedKes },
+        isAdminOverride: true,
         idToken: admin.idToken,
+        agreedAmountKes: parsed.data.agreedAmountKes,
+        deadline: parsed.data.deadline,
+        paymentArrangement: parsed.data.paymentArrangement,
+        advanceAmountKes: parsed.data.advanceAmountKes,
+        paymentConditions: parsed.data.paymentConditions,
+        allocationType: 'individual',
       });
 
       res.status(201).json({
         ok: true,
-        assignment: assignmentPayload,
-        universalLink: workspaceLink,
-        rejectedCount: rejectedWorkers.size,
+        assignment: result.assignment,
+        universalLink: result.universalLink,
+        rejectedCount: result.rejectedCount,
       });
     } catch (err) {
-      res.status(500).json({
+      if (err instanceof MarketplaceConflictError) {
+        res.status(409).json({ error: err.message });
+        return;
+      }
+      const errStatus = typeof (err as { status?: number })?.status === 'number' ? (err as { status: number }).status : 500;
+      res.status(errStatus).json({
         error: err instanceof Error ? err.message : 'Failed to process proposal decision.',
       });
     }
@@ -2058,9 +2137,106 @@ marketplaceRouter.get('/marketplace/assignments/:assignmentId/workspace', async 
   }
 });
 
+marketplaceRouter.post('/marketplace/assignments/:assignmentId/start', async (req, res: Response) => {
+  const authRes = await authenticateCaller(req, true);
+  if (!authRes.ok || !authRes.caller) {
+    res.status(authRes.ok ? 401 : authRes.status).json({ error: authRes.ok ? 'Unauthorized' : authRes.error });
+    return;
+  }
+  const { caller } = authRes;
+  const assignmentId = String(req.params.assignmentId || '').trim();
+  if (!validateSafeId(assignmentId)) {
+    res.status(400).json({ error: 'Invalid assignment ID.' });
+    return;
+  }
+
+  try {
+    const access = await resolveAssignmentParticipantAccess(assignmentId, caller);
+    if (!access.assignment) {
+      res.status(404).json({ error: 'Assignment not found.' });
+      return;
+    }
+    const asg = access.assignment;
+    const isAssignedWorker =
+      String(asg.workerUid || '') === caller.uid ||
+      (Array.isArray(asg.teamMemberUids) && asg.teamMemberUids.includes(caller.uid));
+
+    if (!caller.isAdmin && !isAssignedWorker) {
+      res.status(403).json({ error: 'Only the assigned worker or an administrator can start work on this assignment.' });
+      return;
+    }
+    const currentStatus = String(asg.status || '').toLowerCase();
+    if (!['active', 'assigned', 'in_progress', 'revision_requested'].includes(currentStatus)) {
+      res.status(409).json({
+        error: `Work cannot be started while assignment status is '${currentStatus}'.`,
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const startPatch: Record<string, unknown> = {
+      status: 'in_progress',
+      supervisionStatus: 'in_progress',
+      startedBy: caller.uid,
+      startedAt: typeof asg.startedAt === 'string' && asg.startedAt ? asg.startedAt : now,
+      confirmedAt: typeof asg.confirmedAt === 'string' && asg.confirmedAt ? asg.confirmedAt : now,
+      updatedAt: now,
+    };
+
+    const [updatedAsg] = await Promise.all([
+      firestorePatchFields('assignments', assignmentId, startPatch, caller.idToken),
+      firestorePatchFields('task_assignments', assignmentId, startPatch, caller.idToken).catch(
+        () => undefined
+      ),
+      asg.taskId
+        ? firestorePatchFields(
+            'tasks',
+            String(asg.taskId),
+            { status: 'in_progress', updatedAt: now },
+            caller.idToken
+          ).catch(() => undefined)
+        : Promise.resolve(),
+    ]);
+
+    if (asg.clientId && String(asg.clientId) !== 'platform_swas' && String(asg.clientId) !== 'platform_admin') {
+      await pushTaskNotification({
+        recipientUid: String(asg.clientId),
+        department: 'bids_assignments',
+        taskId: String(asg.taskId || ''),
+        assignmentId,
+        eventType: 'work_started',
+        title: 'Worker Started Work',
+        message: `${caller.fullName} confirmed and started work on "${String(asg.taskTitle || 'Assignment')}".`,
+        actionUrl: buildAssignmentWorkspaceUrl(assignmentId),
+        legacyType: 'assignment_update',
+        idToken: caller.idToken,
+      });
+    }
+
+    await logTaskActivity({
+      taskId: String(asg.taskId || ''),
+      assignmentId,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorRole: caller.role,
+      action: 'ASSIGNMENT_WORK_STARTED',
+      summary: `${caller.fullName} started work on "${String(asg.taskTitle || assignmentId)}".`,
+      idToken: caller.idToken,
+    });
+
+    res.json({ ok: true, assignment: updatedAsg, status: 'in_progress' });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to start assignment work.',
+    });
+  }
+});
+
 const workspaceStatusSchema = z.object({
   status: z.enum(['in_progress', 'disputed', 'cancelled']),
   note: z.string().trim().max(1000).optional().default(''),
+  progressPercent: z.number().min(0).max(100).optional(),
+  progressNote: z.string().trim().max(500).optional(),
 });
 
 marketplaceRouter.patch('/marketplace/assignments/:assignmentId/status', async (req, res: Response) => {
@@ -2095,25 +2271,33 @@ marketplaceRouter.patch('/marketplace/assignments/:assignmentId/status', async (
     const asg = access.assignment;
     const now = new Date().toISOString();
     const target = parsed.data.status;
+    const isAssignedWorker =
+      String(asg.workerUid || '') === caller.uid ||
+      (Array.isArray(asg.teamMemberUids) && asg.teamMemberUids.includes(caller.uid));
 
     if (target === 'in_progress') {
-      if (caller.role !== 'worker' && !caller.isAdmin) {
-        res.status(403).json({ error: 'Only the assigned worker can mark work in progress.' });
+      if (!caller.isAdmin && !isAssignedWorker) {
+        res.status(403).json({ error: 'Only the assigned worker can update work progress or mark work in progress.' });
         return;
       }
+      const inProgressPatch: Record<string, unknown> = {
+        status: 'in_progress',
+        supervisionStatus: 'in_progress',
+        startedBy: typeof asg.startedBy === 'string' && asg.startedBy ? asg.startedBy : caller.uid,
+        startedAt: typeof asg.startedAt === 'string' && asg.startedAt ? asg.startedAt : now,
+        updatedAt: now,
+      };
+      if (parsed.data.progressPercent !== undefined) {
+        inProgressPatch.progressPercent = Math.round(parsed.data.progressPercent);
+      }
+      if (parsed.data.progressNote !== undefined || parsed.data.note) {
+        inProgressPatch.progressNote = (parsed.data.progressNote || parsed.data.note).trim();
+      }
       await Promise.all([
-        firestorePatchFields(
-          'assignments',
-          assignmentId,
-          { supervisionStatus: 'in_progress', updatedAt: now },
-          caller.idToken
+        firestorePatchFields('assignments', assignmentId, inProgressPatch, caller.idToken),
+        firestorePatchFields('task_assignments', assignmentId, inProgressPatch, caller.idToken).catch(
+          () => undefined
         ),
-        firestorePatchFields(
-          'task_assignments',
-          assignmentId,
-          { supervisionStatus: 'in_progress', updatedAt: now },
-          caller.idToken
-        ).catch(() => undefined),
         asg.taskId
           ? firestorePatchFields(
               'tasks',
@@ -2325,7 +2509,7 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
       return;
     }
     const asg = access.assignment;
-    const isClientOwner = caller.role === 'client' && String(asg.clientId || '') === caller.uid;
+    const isClientOwner = caller.isClientEligible && String(asg.clientId || '') === caller.uid;
     const isAuthorizedAdmin =
       caller.isAdmin &&
       Boolean(
@@ -2369,7 +2553,7 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
         ...(targetSubId ? { submissionId: targetSubId } : {}),
         reviewerUid: caller.uid,
         reviewerName: caller.fullName,
-        reviewerRole: caller.role,
+        reviewerRole: isAuthorizedAdmin ? caller.role : 'client',
         decision,
         notes,
         adminOverride: caller.isAdmin && String(asg.clientId || '') !== caller.uid,
@@ -2378,14 +2562,24 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
       caller.idToken
     );
 
+    const isClientApprovalOnly = !isAuthorizedAdmin && (decision === 'approve' || decision === 'mark_completed');
+    const reviewDeadlineAt =
+      typeof asg.reviewDeadlineAt === 'string' && asg.reviewDeadlineAt
+        ? asg.reviewDeadlineAt
+        : new Date(Date.now() + 90 * 60 * 1000).toISOString();
+
     const nextSubStatus =
-      decision === 'approve' || decision === 'mark_completed'
+      isClientApprovalOnly
+        ? 'under_admin_review'
+        : decision === 'approve' || decision === 'mark_completed'
         ? 'approved'
         : decision === 'corrections_requested'
         ? 'revision_requested'
         : 'rejected';
     const nextAsgStatus =
-      decision === 'mark_completed'
+      isClientApprovalOnly
+        ? 'approved'
+        : decision === 'mark_completed'
         ? 'completed'
         : decision === 'approve'
         ? 'approved'
@@ -2393,13 +2587,17 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
         ? 'revision_requested'
         : 'disputed';
     const nextSupervisionStatus =
-      decision === 'approve' || decision === 'mark_completed'
+      isClientApprovalOnly
+        ? 'client_approved'
+        : decision === 'approve' || decision === 'mark_completed'
         ? 'approved'
         : decision === 'corrections_requested'
         ? 'corrections_requested'
         : 'rejected';
     const nextTaskStatus =
-      decision === 'mark_completed'
+      isClientApprovalOnly
+        ? 'under_admin_review'
+        : decision === 'mark_completed'
         ? 'completed'
         : decision === 'approve'
         ? 'approved'
@@ -2408,30 +2606,35 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
         : 'disputed';
 
     if (targetSubId) {
+      const subPatch: Record<string, unknown> = {
+        status: nextSubStatus,
+        reviewerNote: notes,
+        ...(isClientApprovalOnly
+          ? { clientReviewStatus: 'approved', clientApprovedByUid: caller.uid, clientApprovedAt: now }
+          : {}),
+        ...(isAuthorizedAdmin && (decision === 'approve' || decision === 'mark_completed')
+          ? { adminApprovedByUid: caller.uid, adminApprovedAt: now }
+          : {}),
+        updatedAt: now,
+      };
       await Promise.all([
-        firestorePatchFields(
-          'work_submissions',
-          targetSubId,
-          { status: nextSubStatus, reviewerNote: notes, updatedAt: now },
-          caller.idToken
-        ).catch(() => undefined),
-        firestorePatchFields(
-          'task_submissions',
-          targetSubId,
-          { status: nextSubStatus, reviewerNote: notes, updatedAt: now },
-          caller.idToken
-        ).catch(() => undefined),
+        firestorePatchFields('work_submissions', targetSubId, subPatch, caller.idToken).catch(() => undefined),
+        firestorePatchFields('task_submissions', targetSubId, subPatch, caller.idToken).catch(() => undefined),
       ]);
     }
 
-    const asgPatch = {
+    const asgPatch: Record<string, unknown> = {
       status: nextAsgStatus,
       supervisionStatus: nextSupervisionStatus,
+      reviewDeadlineAt,
       ...(notes ? { correctionNotes: notes } : {}),
       ...(decision === 'reject' ? { disputeReason: notes } : {}),
       reviewedByUid: caller.uid,
       reviewedAt: now,
-      ...(decision === 'approve' || decision === 'mark_completed'
+      ...(isClientApprovalOnly
+        ? { clientApprovedByUid: caller.uid, clientApprovedAt: now }
+        : {}),
+      ...(isAuthorizedAdmin && (decision === 'approve' || decision === 'mark_completed')
         ? { approvedByUid: caller.uid, approvedAt: now }
         : {}),
       updatedAt: now,
@@ -2463,7 +2666,7 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
           assignmentId,
           authorUid: caller.uid,
           authorName: caller.fullName,
-          authorRole: caller.role,
+          authorRole: isAuthorizedAdmin ? caller.role : 'client',
           body: `[Review · ${decision.replace(/_/g, ' ')}] ${notes}`,
           createdAt: now,
         },
@@ -2471,7 +2674,7 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
       ).catch(() => undefined);
     }
 
-    if ((decision === 'approve' || decision === 'mark_completed') && clientUid && taskId) {
+    if (isAuthorizedAdmin && (decision === 'approve' || decision === 'mark_completed') && clientUid && taskId) {
       await processReferralQualificationReward({
         clientUid,
         taskId,
@@ -2482,6 +2685,20 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
 
     const workspaceUrl = buildAssignmentWorkspaceUrl(assignmentId);
 
+    if (isClientApprovalOnly) {
+      await pushTaskNotification({
+        department: 'bids_assignments',
+        taskId,
+        assignmentId,
+        eventType: 'admin_review_required',
+        title: 'Client Approved — Admin Verification Required',
+        message: `${caller.fullName} approved "${taskTitle}". Complete administrative review inside the 90-minute SLA window before Finance payout release.`,
+        actionUrl: `${OFFICIAL_PLATFORM_URL}/#/bids_assignments/submissions`,
+        legacyType: 'assignment_update',
+        idToken: caller.idToken,
+      });
+    }
+
     if (workerUid) {
       await pushTaskNotification({
         recipientUid: workerUid,
@@ -2489,20 +2706,24 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
         taskId,
         assignmentId,
         eventType:
-          decision === 'mark_completed'
+          decision === 'mark_completed' && isAuthorizedAdmin
             ? 'task_completed'
-            : decision === 'approve'
+            : decision === 'approve' || decision === 'mark_completed'
             ? 'work_approved'
             : 'correction_requested',
         title:
-          decision === 'mark_completed'
-            ? 'Task Completed & Approved'
+          isClientApprovalOnly
+            ? 'Client Approved — Pending Admin Verification'
+            : decision === 'mark_completed'
+            ? 'Task Completed & Verified'
             : decision === 'approve'
-            ? 'Deliverables Approved'
+            ? 'Deliverables Verified by Administration'
             : decision === 'corrections_requested'
             ? 'Corrections Requested on Deliverables'
             : 'Deliverable Rejected',
-        message: `"${taskTitle}" marked ${decision.replace(/_/g, ' ')} by ${caller.fullName}.${notes ? ` Notes: ${notes}` : ''}`,
+        message: isClientApprovalOnly
+          ? `Client ${caller.fullName} approved "${taskTitle}". It is now queued for administrative verification before payout eligibility.`
+          : `"${taskTitle}" marked ${decision.replace(/_/g, ' ')} by ${caller.fullName}.${notes ? ` Notes: ${notes}` : ''}`,
         actionUrl: workspaceUrl,
         legacyType: 'assignment_update',
         idToken: caller.idToken,

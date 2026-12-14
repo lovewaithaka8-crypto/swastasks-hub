@@ -9,8 +9,11 @@ import {
 } from '../config.ts';
 import { verifyFirebaseIdToken } from '../firebaseAuth.ts';
 import {
+  type AtomicWriteOperation,
+  firestoreCommitWrites,
   firestoreDeleteDoc,
   firestoreGetDoc,
+  firestoreGetDocWithMeta,
   firestoreListCollection,
   firestorePatchFields,
   firestoreQueryByField,
@@ -81,17 +84,26 @@ import {
 import { clientFinanceRouter } from './clientFinance.ts';
 import { marketplaceRouter } from './marketplace.ts';
 import {
+  MarketplaceConflictError,
   PUBLIC_LISTABLE_TASK_STATUSES,
+  acceptProposalAtomically,
+  isTaskDeadlineExpired,
+  isTaskOpenForApplications,
+  isTaskPubliclyListable,
   logTaskActivity,
   notifyTaskPublishedWorkflow,
+  pushTaskNotification,
   sanitizePublicTaskRecord as buildSanitizedPublicTask,
   sanitizeReferenceAttachmentMeta,
 } from '../services/marketplace.ts';
 import { ensureEntityUniversalLink } from '../services/universalLinks.ts';
+import { buildSanitizedSupportSettings, supportRouter } from './support.ts';
+import { normalizeInternationalPhone } from '../../src/lib/phone.ts';
 
 export const v1Router = express.Router();
 v1Router.use(clientFinanceRouter);
 v1Router.use(marketplaceRouter);
+v1Router.use(supportRouter);
 
 function extractGmailAccessToken(req: AuthenticatedRequest): string | undefined {
   const raw = req.headers['x-gmail-access-token'];
@@ -514,10 +526,11 @@ v1Router.get('/system/gateway-status', (_req, res: Response) => {
 // Public Website Configuration Endpoint
 v1Router.get('/config/public', async (_req, res: Response) => {
   try {
-    const [publicSettings, emailSettingsDoc, senderIdentity] = await Promise.all([
+    const [publicSettings, emailSettingsDoc, senderIdentity, supportDoc] = await Promise.all([
       firestoreGetDoc('platform_settings', 'public'),
       firestoreGetDoc('platform_settings', 'email_configuration').catch(() => null),
       resolveEffectiveSenderIdentity(),
+      firestoreGetDoc('systemSettings', 'support').catch(() => null),
     ]);
     const msgStatus = getMessagingStatus();
     const emailCfg =
@@ -598,6 +611,7 @@ v1Router.get('/config/public', async (_req, res: Response) => {
         allowWorkerRegistration: true,
         allowClientRegistration: true,
       },
+      support: buildSanitizedSupportSettings(supportDoc),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Failed to fetch public settings';
@@ -3511,7 +3525,13 @@ const adminCreateJobSchema = z.object({
   clientId: z.string().trim().max(128).optional().default('platform_swas'),
   clientName: z.string().trim().max(140).optional().default('SWAS TASKS Managed Operations'),
   deadline: z.string().trim().max(64).optional().default(''),
-  status: z.enum(['draft', 'pending', 'published', 'active']).default('published'),
+  expectedCompletionPeriod: z.string().trim().max(120).optional().default(''),
+  requiredQualifications: z
+    .union([z.string().trim().max(1000), z.array(z.string().trim().min(1).max(120)).max(20)])
+    .optional(),
+  expectedDeliveryFormat: z.string().trim().max(240).optional().default(''),
+  additionalInstructions: z.string().trim().max(3000).optional().default(''),
+  status: z.enum(['draft', 'pending', 'published', 'open_for_proposals', 'active']).default('published'),
   paymentArrangement: z.enum(PAYMENT_ARRANGEMENTS).default('post_approval'),
   advanceAmountKes: z.number().min(0).max(50000000).optional(),
   paymentConditions: z.string().trim().max(1000).optional().default(''),
@@ -3551,9 +3571,11 @@ v1Router.post(
     try {
       let resolvedClientName = d.clientName;
       if (safeClientId !== 'platform_swas') {
-        const clientDoc = await firestoreGetDoc('clients', safeClientId, req.admin!.idToken).catch(() => null);
+        const clientDoc =
+          (await firestoreGetDoc('clients', safeClientId, req.admin!.idToken).catch(() => null)) ||
+          (await firestoreGetDoc('users', safeClientId, req.admin!.idToken).catch(() => null));
         if (clientDoc) {
-          resolvedClientName = String(clientDoc.companyName || clientDoc.name || resolvedClientName);
+          resolvedClientName = String(clientDoc.companyName || clientDoc.name || clientDoc.fullName || resolvedClientName);
         }
       }
 
@@ -3581,6 +3603,12 @@ v1Router.post(
           budgetKes,
           status: d.status,
           ...(d.deadline ? { deadline: d.deadline } : {}),
+          ...(d.expectedCompletionPeriod ? { expectedCompletionPeriod: d.expectedCompletionPeriod } : {}),
+          ...(d.requiredQualifications ? { requiredQualifications: d.requiredQualifications } : {}),
+          ...(d.expectedDeliveryFormat ? { expectedDeliveryFormat: d.expectedDeliveryFormat } : {}),
+          ...(d.additionalInstructions ? { additionalInstructions: d.additionalInstructions } : {}),
+          applicationsPaused: false,
+          applicationsClosed: false,
           jobSource: 'admin_staff',
           fundingStatus: 'unfunded',
           fundedAmountKes: 0,
@@ -3593,7 +3621,9 @@ v1Router.post(
           ...(d.assignedTeamName ? { assignedTeamName: d.assignedTeamName } : {}),
           createdByUid: req.admin!.uid,
           createdByEmail: req.admin!.email,
-          ...(d.status === 'published' ? { publishedByUid: req.admin!.uid, publishedAt: now } : {}),
+          ...(d.status === 'published' || d.status === 'open_for_proposals'
+            ? { publishedByUid: req.admin!.uid, publishedAt: now }
+            : {}),
           createdAt: now,
           updatedAt: now,
         },
@@ -3648,8 +3678,32 @@ const adminUpdateJobSchema = z.object({
   clientId: z.string().trim().max(128).optional(),
   clientName: z.string().trim().max(140).optional(),
   deadline: z.string().trim().max(64).optional(),
+  expectedCompletionPeriod: z.string().trim().max(120).optional(),
+  requiredQualifications: z
+    .union([z.string().trim().max(1000), z.array(z.string().trim().min(1).max(120)).max(20)])
+    .optional(),
+  expectedDeliveryFormat: z.string().trim().max(240).optional(),
+  additionalInstructions: z.string().trim().max(3000).optional(),
+  applicationsPaused: z.boolean().optional(),
+  applicationsClosed: z.boolean().optional(),
   status: z
-    .enum(['draft', 'pending', 'published', 'active', 'completed', 'rejected', 'reported', 'removed'])
+    .enum([
+      'draft',
+      'pending',
+      'published',
+      'open_for_proposals',
+      'paused',
+      'closed_for_applications',
+      'assigned',
+      'in_progress',
+      'under_admin_review',
+      'active',
+      'completed',
+      'cancelled',
+      'rejected',
+      'reported',
+      'removed',
+    ])
     .optional(),
   paymentArrangement: z.enum(PAYMENT_ARRANGEMENTS).optional(),
   advanceAmountKes: z.number().min(0).max(50000000).optional(),
@@ -3740,11 +3794,33 @@ v1Router.patch(
       if (d.clientId !== undefined && validateSafeId(d.clientId)) updates.clientId = d.clientId;
       if (d.clientName !== undefined) updates.clientName = d.clientName;
       if (d.deadline !== undefined) updates.deadline = d.deadline;
+      if (d.expectedCompletionPeriod !== undefined) updates.expectedCompletionPeriod = d.expectedCompletionPeriod;
+      if (d.requiredQualifications !== undefined) updates.requiredQualifications = d.requiredQualifications;
+      if (d.expectedDeliveryFormat !== undefined) updates.expectedDeliveryFormat = d.expectedDeliveryFormat;
+      if (d.additionalInstructions !== undefined) updates.additionalInstructions = d.additionalInstructions;
+      if (d.applicationsPaused !== undefined) {
+        updates.applicationsPaused = d.applicationsPaused;
+        if (d.status === undefined) {
+          updates.status = d.applicationsPaused ? 'paused' : 'published';
+        }
+      }
+      if (d.applicationsClosed !== undefined) {
+        updates.applicationsClosed = d.applicationsClosed;
+        if (d.status === undefined) {
+          updates.status = d.applicationsClosed ? 'closed_for_applications' : 'published';
+        }
+      }
       if (d.status !== undefined) {
         updates.status = d.status;
-        if (d.status === 'published' && !existing.publishedAt) {
+        if ((d.status === 'published' || d.status === 'open_for_proposals') && !existing.publishedAt) {
           updates.publishedByUid = req.admin!.uid;
           updates.publishedAt = now;
+        }
+        if (d.status === 'paused') updates.applicationsPaused = true;
+        else if (d.status === 'closed_for_applications') updates.applicationsClosed = true;
+        else if (d.status === 'published' || d.status === 'open_for_proposals') {
+          updates.applicationsPaused = false;
+          updates.applicationsClosed = false;
         }
       }
       if (d.paymentConditions !== undefined) updates.paymentConditions = d.paymentConditions;
@@ -4335,6 +4411,20 @@ v1Router.post(
       }
 
       const updatedAssignment = await firestorePatchFields('assignments', assignmentId, updates, req.admin!.idToken);
+      await firestorePatchFields('task_assignments', assignmentId, updates, req.admin!.idToken).catch(() => undefined);
+      if (typeof asg.taskId === 'string' && asg.taskId) {
+        const nextTaskSt =
+          decision === 'approved'
+            ? asg.finalTxId
+              ? 'completed'
+              : 'approved'
+            : decision === 'corrections_requested'
+            ? 'corrections_requested'
+            : 'disputed';
+        await firestorePatchFields('tasks', asg.taskId, { status: nextTaskSt, updatedAt: now }, req.admin!.idToken).catch(
+          () => undefined
+        );
+      }
 
       // Sync latest linked work_submission if present
       const subs = await firestoreQueryByField(
@@ -4357,16 +4447,16 @@ v1Router.post(
               : decision === 'corrections_requested'
               ? 'revision_requested'
               : 'rejected';
-          await firestorePatchFields(
-            'work_submissions',
-            latestSubId,
-            {
-              status: subStatus,
-              reviewerNote: note || (decision === 'approved' ? 'Approved by supervisor.' : ''),
-              updatedAt: now,
-            },
-            req.admin!.idToken
-          ).catch(() => undefined);
+          const subPatch = {
+            status: subStatus,
+            reviewerNote: note || (decision === 'approved' ? 'Approved by supervisor.' : ''),
+            ...(decision === 'approved' ? { adminApprovedByUid: req.admin!.uid, adminApprovedAt: now } : {}),
+            updatedAt: now,
+          };
+          await Promise.all([
+            firestorePatchFields('work_submissions', latestSubId, subPatch, req.admin!.idToken).catch(() => undefined),
+            firestorePatchFields('task_submissions', latestSubId, subPatch, req.admin!.idToken).catch(() => undefined),
+          ]);
         }
       }
 
@@ -5194,6 +5284,15 @@ v1Router.post(
       res.status(400).json({ error: 'Invalid submission review payload.' });
       return;
     }
+    if (
+      (parsed.data.status === 'revision_requested' || parsed.data.status === 'rejected') &&
+      !(parsed.data.reviewerNote || '').trim()
+    ) {
+      res.status(400).json({
+        error: 'Provide clear feedback notes when requesting corrections or rejecting a submission.',
+      });
+      return;
+    }
     try {
       const existing = await firestoreGetDoc('work_submissions', submissionId, req.admin!.idToken);
       if (!existing) {
@@ -5201,16 +5300,23 @@ v1Router.post(
         return;
       }
       const now = new Date().toISOString();
-      const updated = await firestorePatchFields(
-        'work_submissions',
-        submissionId,
-        {
-          status: parsed.data.status,
-          reviewerNote: (parsed.data.reviewerNote || '').trim(),
-          updatedAt: now,
-        },
-        req.admin!.idToken
-      );
+      const reviewNote = (parsed.data.reviewerNote || '').trim();
+      const subPatch: Record<string, unknown> = {
+        status: parsed.data.status,
+        reviewerNote: reviewNote,
+        reviewedByUid: req.admin!.uid,
+        reviewedAt: now,
+        ...(parsed.data.status === 'approved'
+          ? { adminApprovedByUid: req.admin!.uid, adminApprovedAt: now }
+          : {}),
+        updatedAt: now,
+      };
+      const [updated] = await Promise.all([
+        firestorePatchFields('work_submissions', submissionId, subPatch, req.admin!.idToken),
+        firestorePatchFields('task_submissions', submissionId, subPatch, req.admin!.idToken).catch(
+          () => undefined
+        ),
+      ]);
 
       if (existing.assignmentId) {
         const assignmentStatus =
@@ -5218,24 +5324,49 @@ v1Router.post(
             ? 'completed'
             : parsed.data.status === 'revision_requested'
             ? 'revision_requested'
-            : 'cancelled';
-        await firestorePatchFields(
-          'assignments',
-          String(existing.assignmentId),
-          { status: assignmentStatus, updatedAt: now },
-          req.admin!.idToken
-        ).catch(() => undefined);
+            : 'disputed';
+        const supervisionStatus =
+          parsed.data.status === 'approved'
+            ? 'approved'
+            : parsed.data.status === 'revision_requested'
+            ? 'corrections_requested'
+            : 'rejected';
+        const asgPatch: Record<string, unknown> = {
+          status: assignmentStatus,
+          supervisionStatus,
+          reviewedByUid: req.admin!.uid,
+          reviewedAt: now,
+          ...(reviewNote ? { correctionNotes: reviewNote, adminResolutionNote: reviewNote } : {}),
+          ...(parsed.data.status === 'approved'
+            ? { approvedByUid: req.admin!.uid, approvedAt: now }
+            : {}),
+          updatedAt: now,
+        };
+        await Promise.all([
+          firestorePatchFields('assignments', String(existing.assignmentId), asgPatch, req.admin!.idToken).catch(
+            () => undefined
+          ),
+          firestorePatchFields('task_assignments', String(existing.assignmentId), asgPatch, req.admin!.idToken).catch(
+            () => undefined
+          ),
+        ]);
       }
 
-      if (parsed.data.status === 'approved' && existing.taskId) {
+      if (existing.taskId) {
+        const nextTaskSt =
+          parsed.data.status === 'approved'
+            ? 'completed'
+            : parsed.data.status === 'revision_requested'
+            ? 'corrections_requested'
+            : 'disputed';
         await firestorePatchFields(
           'tasks',
           String(existing.taskId),
-          { status: 'completed', updatedAt: now },
+          { status: nextTaskSt, updatedAt: now },
           req.admin!.idToken
         ).catch(() => undefined);
 
-        if (typeof existing.clientId === 'string' && existing.clientId) {
+        if (parsed.data.status === 'approved' && typeof existing.clientId === 'string' && existing.clientId) {
           await processReferralQualificationReward({
             clientUid: existing.clientId,
             taskId: String(existing.taskId),
@@ -7825,14 +7956,15 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
       return;
     }
 
-    // 2. Check marketplace users collection (Clients & Workers)
+    // 2. Check marketplace users collection (Clients, Workers, & Hybrid)
     const userDoc = await firestoreGetDoc('users', decoded.uid, idToken).catch(() => null);
     if (userDoc) {
-      const accountType = String(userDoc.accountType || userDoc.role || 'worker');
-      const role: 'client' | 'worker' = accountType === 'client' ? 'client' : 'worker';
+      const rawAccountType = String(userDoc.accountType || userDoc.role || 'worker').toLowerCase();
+      const isHybrid = rawAccountType === 'hybrid';
+      const role: 'client' | 'worker' = rawAccountType === 'client' ? 'client' : 'worker';
       const status = String(userDoc.status || 'active');
       const clientDoc =
-        role === 'client'
+        role === 'client' || isHybrid
           ? await firestoreGetDoc('clients', decoded.uid, idToken).catch(() => null)
           : null;
 
@@ -7892,7 +8024,7 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
 
       let finalUserDoc = userDoc;
       let finalClientDoc = clientDoc;
-      if (role === 'client') {
+      if (role === 'client' || isHybrid) {
         const ensuredRef = await ensureClientReferralProfile({
           uid: decoded.uid,
           fullName: String(clientDoc?.name || userDoc.fullName || decoded.name || 'SWAS Client'),
@@ -8018,10 +8150,12 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
 });
 
 const publicRegisterSchema = z.object({
-  accountType: z.enum(['client', 'worker']),
+  accountType: z.enum(['client', 'worker', 'hybrid']),
   firstName: z.string().trim().min(1).max(80),
   lastName: z.string().trim().min(1).max(80),
   phone: z.string().trim().min(5).max(32),
+  phoneNumber: z.string().trim().min(5).max(32).optional(),
+  countryCode: z.string().trim().min(1).max(8).optional(),
   country: z.string().trim().min(2).max(80),
   region: z.string().trim().min(1).max(100),
   town: z.string().trim().min(1).max(100),
@@ -8114,20 +8248,35 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
     const verificationStatus = decoded.email_verified ? 'verified' : 'pending';
     const accountType = parsed.data.accountType;
 
+    const normalizedPhone = normalizeInternationalPhone(
+      parsed.data.phoneNumber || parsed.data.phone,
+      parsed.data.countryCode || '+254'
+    );
+    if (!normalizedPhone.ok) {
+      res.status(400).json({
+        error: normalizedPhone.error || 'Please enter a valid international phone number.',
+      });
+      return;
+    }
+
     const userPayload: Record<string, unknown> = {
       uid: decoded.uid,
       email,
       firstName: parsed.data.firstName,
       lastName: parsed.data.lastName,
       fullName,
-      phone: parsed.data.phone,
+      phone: normalizedPhone.e164,
+      phoneNumber: normalizedPhone.e164,
+      countryCode: normalizedPhone.countryCode,
       country: parsed.data.country,
       region: parsed.data.region,
       town: parsed.data.town,
       accountType,
       role: accountType,
       status: 'active',
+      accountStatus: 'active',
       verificationStatus,
+      emailVerified: Boolean(decoded.email_verified),
       rating: 0,
       completedTasks: 0,
       reportCount: 0,
@@ -8138,6 +8287,13 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
 
     if (accountType === 'client') {
       userPayload.businessName = parsed.data.businessName;
+    } else if (accountType === 'hybrid') {
+      userPayload.businessName = parsed.data.businessName;
+      userPayload.professionalTitle = parsed.data.professionalTitle;
+      userPayload.skills = parsed.data.skills;
+      userPayload.experience = parsed.data.experience;
+      userPayload.specialization = parsed.data.specialization;
+      userPayload.portfolioUrl = parsed.data.portfolioUrl;
     } else {
       userPayload.professionalTitle = parsed.data.professionalTitle;
       userPayload.skills = parsed.data.skills;
@@ -8149,7 +8305,7 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
     let savedUser = await firestoreSetDoc('users', decoded.uid, userPayload, idToken);
 
     let savedClient: Record<string, unknown> | null = null;
-    if (accountType === 'client') {
+    if (accountType === 'client' || accountType === 'hybrid') {
       savedClient = await firestoreSetDoc(
         'clients',
         decoded.uid,
@@ -8159,7 +8315,9 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
           name: fullName,
           companyName: parsed.data.businessName || fullName,
           email,
-          phone: parsed.data.phone,
+          phone: normalizedPhone.e164,
+          phoneNumber: normalizedPhone.e164,
+          countryCode: normalizedPhone.countryCode,
           country: parsed.data.country,
           region: parsed.data.region,
           town: parsed.data.town,
@@ -8327,7 +8485,7 @@ v1Router.get('/public/tasks', async (req, res: Response) => {
         return;
       }
       const doc = await firestoreGetDoc('tasks', taskIdFilter).catch(() => null);
-      if (!doc || !PUBLIC_LISTABLE_TASK_STATUSES.has(String(doc.status || '').toLowerCase())) {
+      if (!doc || !isTaskPubliclyListable(doc)) {
         res.status(404).json({ error: 'Published task not found.' });
         return;
       }
@@ -8353,7 +8511,7 @@ v1Router.get('/public/tasks', async (req, res: Response) => {
     const deadlineBeforeMs = deadlineBeforeRaw ? Date.parse(deadlineBeforeRaw) : NaN;
 
     const sanitized = Array.from(deduped.values())
-      .filter((t) => PUBLIC_LISTABLE_TASK_STATUSES.has(String(t.status || '').toLowerCase()))
+      .filter((t) => isTaskPubliclyListable(t))
       .map((t) => buildSanitizedPublicTask(t))
       .filter((t) => {
         if (!t.taskId || !t.title) return false;
@@ -8402,7 +8560,7 @@ v1Router.get('/public/tasks/:taskId', async (req, res: Response) => {
   }
   try {
     const doc = await firestoreGetDoc('tasks', taskId).catch(() => null);
-    if (!doc || !PUBLIC_LISTABLE_TASK_STATUSES.has(String(doc.status || '').toLowerCase())) {
+    if (!doc || !isTaskPubliclyListable(doc)) {
       res.status(404).json({ error: 'Published task not found.' });
       return;
     }
@@ -8438,6 +8596,9 @@ interface VerifiedPublicPrincipal {
   uid: string;
   email: string;
   role: 'client' | 'worker';
+  accountType: 'client' | 'worker' | 'hybrid';
+  isClientEligible: boolean;
+  isWorkerEligible: boolean;
   fullName: string;
   idToken: string;
   userDoc: Record<string, unknown>;
@@ -8467,14 +8628,19 @@ async function authenticatePublicUser(req: express.Request): Promise<
         error: `Account status is '${String(userDoc.status)}'. Action not permitted.`,
       };
     }
-    const role: 'client' | 'worker' =
-      userDoc.accountType === 'client' ? 'client' : 'worker';
+    const rawAcct = String(userDoc.accountType || userDoc.role || 'worker').toLowerCase();
+    const accountType: 'client' | 'worker' | 'hybrid' =
+      rawAcct === 'hybrid' ? 'hybrid' : rawAcct === 'client' ? 'client' : 'worker';
+    const role: 'client' | 'worker' = accountType === 'client' ? 'client' : 'worker';
     return {
       ok: true,
       user: {
         uid: decoded.uid,
         email: (decoded.email || String(userDoc.email || '')).toLowerCase(),
         role,
+        accountType,
+        isClientEligible: accountType === 'client' || accountType === 'hybrid',
+        isWorkerEligible: accountType === 'worker' || accountType === 'hybrid',
         fullName: String(userDoc.fullName || decoded.name || 'User'),
         idToken,
         userDoc,
@@ -8493,6 +8659,8 @@ const updatePublicProfileSchema = z.object({
   firstName: z.string().trim().min(1).max(80).optional(),
   lastName: z.string().trim().min(1).max(80).optional(),
   phone: z.string().trim().min(5).max(32).optional(),
+  phoneNumber: z.string().trim().min(5).max(32).optional(),
+  countryCode: z.string().trim().min(1).max(8).optional(),
   country: z.string().trim().min(2).max(80).optional(),
   region: z.string().trim().min(1).max(100).optional(),
   town: z.string().trim().min(1).max(100).optional(),
@@ -8531,13 +8699,31 @@ v1Router.patch('/marketplace/profile', async (req, res: Response) => {
     if (parsed.data.firstName !== undefined || parsed.data.lastName !== undefined) {
       patch.fullName = fullName.slice(0, 140);
     }
-    if (parsed.data.phone !== undefined) patch.phone = parsed.data.phone;
+
+    const rawPhoneInput = parsed.data.phoneNumber ?? parsed.data.phone;
+    if (rawPhoneInput !== undefined) {
+      const normalized = normalizeInternationalPhone(
+        rawPhoneInput,
+        parsed.data.countryCode || String(user.userDoc.countryCode || '+254')
+      );
+      if (!normalized.ok) {
+        res.status(400).json({ error: normalized.error || 'Invalid phone number format.' });
+        return;
+      }
+      patch.phone = normalized.e164;
+      patch.phoneNumber = normalized.e164;
+      patch.countryCode = normalized.countryCode;
+    } else if (parsed.data.countryCode !== undefined) {
+      patch.countryCode = parsed.data.countryCode;
+    }
+
     if (parsed.data.country !== undefined) patch.country = parsed.data.country;
     if (parsed.data.region !== undefined) patch.region = parsed.data.region;
     if (parsed.data.town !== undefined) patch.town = parsed.data.town;
-    if (user.role === 'client') {
+    if (user.isClientEligible) {
       if (parsed.data.businessName !== undefined) patch.businessName = parsed.data.businessName;
-    } else {
+    }
+    if (user.isWorkerEligible) {
       if (parsed.data.professionalTitle !== undefined) patch.professionalTitle = parsed.data.professionalTitle;
       if (parsed.data.skills !== undefined) patch.skills = parsed.data.skills;
       if (parsed.data.experience !== undefined) patch.experience = parsed.data.experience;
@@ -8546,14 +8732,16 @@ v1Router.patch('/marketplace/profile', async (req, res: Response) => {
     }
 
     const updatedUser = await firestorePatchFields('users', user.uid, patch, user.idToken);
-    if (user.role === 'client') {
+    if (user.isClientEligible) {
       const clientPatch: Record<string, unknown> = { updatedAt: now };
       if (patch.fullName) clientPatch.name = patch.fullName;
       if (parsed.data.businessName !== undefined) clientPatch.companyName = parsed.data.businessName;
       if (parsed.data.businessDescription !== undefined) {
         clientPatch.businessDescription = parsed.data.businessDescription;
       }
-      if (parsed.data.phone !== undefined) clientPatch.phone = parsed.data.phone;
+      if (patch.phone !== undefined) clientPatch.phone = patch.phone;
+      if (patch.phoneNumber !== undefined) clientPatch.phoneNumber = patch.phoneNumber;
+      if (patch.countryCode !== undefined) clientPatch.countryCode = patch.countryCode;
       if (parsed.data.country !== undefined) clientPatch.country = parsed.data.country;
       if (parsed.data.region !== undefined) clientPatch.region = parsed.data.region;
       if (parsed.data.town !== undefined) clientPatch.town = parsed.data.town;
@@ -8591,6 +8779,11 @@ const createTaskSchema = z.object({
   skills: z.array(z.string().trim().min(1).max(60)).max(20).optional().default([]),
   budgetKes: z.number().min(100).max(50000000),
   deadline: z.string().trim().max(64).optional().default(''),
+  expectedCompletionPeriod: z.string().trim().max(120).optional().default(''),
+  requiredQualifications: z
+    .union([z.string().trim().max(1000), z.array(z.string().trim().min(1).max(120)).max(20)])
+    .optional(),
+  paymentArrangement: z.enum(PAYMENT_ARRANGEMENTS).optional().default('post_approval'),
   expectedDeliveryFormat: z.string().trim().max(240).optional().default(''),
   additionalInstructions: z.string().trim().max(3000).optional().default(''),
   saveAsDraft: z.boolean().optional().default(false),
@@ -8604,7 +8797,7 @@ v1Router.post('/marketplace/tasks', async (req, res: Response) => {
     return;
   }
   const { user } = authRes;
-  if (user.role !== 'client') {
+  if (!user.isClientEligible) {
     res.status(403).json({ error: 'Only registered Client accounts can post tasks.' });
     return;
   }
@@ -8616,10 +8809,10 @@ v1Router.post('/marketplace/tasks', async (req, res: Response) => {
 
   try {
     const [clientDoc, publicSettings] = await Promise.all([
-      firestoreGetDoc('clients', user.uid, user.idToken),
+      firestoreGetDoc('clients', user.uid, user.idToken).catch(() => null),
       firestoreGetDoc('platform_settings', 'public').catch(() => null),
     ]);
-    if (!clientDoc || clientDoc.status !== 'active') {
+    if (clientDoc && clientDoc.status !== 'active') {
       res.status(403).json({ error: 'Your client account is not currently cleared to publish tasks.' });
       return;
     }
@@ -8649,7 +8842,8 @@ v1Router.post('/marketplace/tasks', async (req, res: Response) => {
       {
         taskId,
         clientId: user.uid,
-        clientName: String(clientDoc.companyName || clientDoc.name || user.fullName),
+        createdByUid: user.uid,
+        clientName: String(clientDoc?.companyName || clientDoc?.name || user.fullName),
         title: parsed.data.title,
         description: parsed.data.description,
         category: parsed.data.category,
@@ -8657,6 +8851,12 @@ v1Router.post('/marketplace/tasks', async (req, res: Response) => {
         budgetKes: Math.round(parsed.data.budgetKes),
         status,
         ...(parsed.data.deadline ? { deadline: parsed.data.deadline } : {}),
+        ...(parsed.data.expectedCompletionPeriod
+          ? { expectedCompletionPeriod: parsed.data.expectedCompletionPeriod }
+          : {}),
+        ...(parsed.data.requiredQualifications
+          ? { requiredQualifications: parsed.data.requiredQualifications }
+          : {}),
         ...(parsed.data.expectedDeliveryFormat
           ? { expectedDeliveryFormat: parsed.data.expectedDeliveryFormat }
           : {}),
@@ -8665,15 +8865,18 @@ v1Router.post('/marketplace/tasks', async (req, res: Response) => {
           : {}),
         ...(safeAttachments.length > 0 ? { referenceAttachments: safeAttachments } : {}),
         ...(universalLink?.shortCode ? { universalLinkCode: universalLink.shortCode } : {}),
+        applicationsPaused: false,
+        applicationsClosed: false,
         proposalCount: 0,
         jobSource: 'client',
         fundingStatus: 'unfunded',
         fundedAmountKes: 0,
-        paymentArrangement: 'post_approval',
+        paymentArrangement: parsed.data.paymentArrangement,
         advanceAmountKes: 0,
         remainingBalanceKes: Math.round(parsed.data.budgetKes),
         approvalRequired: true,
         allocationMode: 'open_bidding',
+        ...(status === 'published' ? { publishedAt: now, publishedByUid: user.uid } : {}),
         createdAt: now,
         updatedAt: now,
       },
@@ -8738,7 +8941,7 @@ v1Router.post('/marketplace/bids', async (req, res: Response) => {
     return;
   }
   const { user } = authRes;
-  if (user.role !== 'worker') {
+  if (!user.isWorkerEligible) {
     res.status(403).json({ error: 'Only registered Worker accounts can submit bids.' });
     return;
   }
@@ -8754,12 +8957,46 @@ v1Router.post('/marketplace/bids', async (req, res: Response) => {
       res.status(404).json({ error: 'Task not found.' });
       return;
     }
-    if (taskDoc.status !== 'published') {
-      res.status(400).json({ error: 'Bids can only be submitted on published tasks.' });
+    if (taskDoc.applicationsPaused === true || String(taskDoc.status || '').toLowerCase() === 'paused') {
+      res.status(400).json({ error: 'Applications for this job are temporarily paused.' });
       return;
     }
-    if (String(taskDoc.clientId) === user.uid) {
-      res.status(403).json({ error: 'You cannot bid on your own task.' });
+    if (taskDoc.applicationsClosed === true || String(taskDoc.status || '').toLowerCase() === 'closed_for_applications') {
+      res.status(400).json({ error: 'Applications for this job have been closed.' });
+      return;
+    }
+    if (isTaskDeadlineExpired(taskDoc.deadline)) {
+      res.status(400).json({ error: 'The submission deadline for this job has expired.' });
+      return;
+    }
+    if (!isTaskOpenForApplications(taskDoc)) {
+      res.status(400).json({ error: 'Bids can only be submitted on open published tasks.' });
+      return;
+    }
+    if (
+      String(taskDoc.clientId || '') === user.uid ||
+      String(taskDoc.createdByUid || '') === user.uid
+    ) {
+      res.status(403).json({ error: 'You cannot bid on a job you created or own.' });
+      return;
+    }
+
+    const [existingBids, existingProps] = await Promise.all([
+      firestoreQueryByField('bids', 'taskId', 'EQUAL', parsed.data.taskId, user.idToken, 100).catch(() => []),
+      firestoreQueryByField('task_proposals', 'taskId', 'EQUAL', parsed.data.taskId, user.idToken, 100).catch(
+        () => []
+      ),
+    ]);
+    const duplicateActive = [...existingBids, ...existingProps].find(
+      (b) =>
+        String(b.workerUid || '') === user.uid &&
+        String(b.status || '').toLowerCase() !== 'withdrawn' &&
+        String(b.status || '').toLowerCase() !== 'rejected'
+    );
+    if (duplicateActive) {
+      res.status(409).json({
+        error: 'You already have an active proposal or bid for this task.',
+      });
       return;
     }
 
@@ -8783,6 +9020,32 @@ v1Router.post('/marketplace/bids', async (req, res: Response) => {
       },
       user.idToken
     );
+    await firestoreSetDoc(
+      'task_proposals',
+      bidId,
+      {
+        proposalId: bidId,
+        bidId,
+        taskId: parsed.data.taskId,
+        taskTitle: String(taskDoc.title || ''),
+        clientId: String(taskDoc.clientId || ''),
+        clientName: String(taskDoc.clientName || 'Client'),
+        workerUid: user.uid,
+        workerName: user.fullName,
+        workerEmail: user.email,
+        amountKes: Math.round(parsed.data.amountKes),
+        proposedApproach: parsed.data.proposal,
+        relevantExperience: '',
+        matchingSkills: [],
+        estimatedDeliveryTime: 'As scheduled',
+        comments: '',
+        attachmentIds: [],
+        status: 'submitted',
+        createdAt: now,
+        updatedAt: now,
+      },
+      user.idToken
+    ).catch(() => undefined);
 
     const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     await firestoreSetDoc(
@@ -8893,7 +9156,8 @@ v1Router.post('/marketplace/bids/:bidId/respond', async (req, res: Response) => 
       res.status(404).json({ error: 'Bid not found.' });
       return;
     }
-    if (bidDoc.status !== 'pending') {
+    const acceptableBidStatuses = new Set(['pending', 'submitted', 'under_review', 'shortlisted', 'clarification_requested']);
+    if (!acceptableBidStatuses.has(String(bidDoc.status || '').toLowerCase())) {
       res.status(409).json({ error: `Bid is already '${String(bidDoc.status)}'.` });
       return;
     }
@@ -8906,12 +9170,12 @@ v1Router.post('/marketplace/bids/:bidId/respond', async (req, res: Response) => 
         res.status(403).json({ error: 'Only the bidding worker can withdraw this bid.' });
         return;
       }
-      const updated = await firestorePatchFields(
-        'bids',
-        bidId,
-        { status: 'withdrawn', updatedAt: now },
-        user.idToken
-      );
+      const [updated] = await Promise.all([
+        firestorePatchFields('bids', bidId, { status: 'withdrawn', updatedAt: now }, user.idToken),
+        firestorePatchFields('task_proposals', bidId, { status: 'withdrawn', updatedAt: now }, user.idToken).catch(
+          () => undefined
+        ),
+      ]);
       res.json({ bid: updated });
       return;
     }
@@ -8921,247 +9185,65 @@ v1Router.post('/marketplace/bids/:bidId/respond', async (req, res: Response) => 
       return;
     }
 
-    const nextStatus = action === 'accept' ? 'accepted' : 'rejected';
-    const updatedBid = await firestorePatchFields(
-      'bids',
-      bidId,
-      { status: nextStatus, updatedAt: now },
-      user.idToken
-    );
-
-    let createdAssignment: Record<string, unknown> | null = null;
     if (action === 'accept') {
-      const taskId = String(bidDoc.taskId);
-      const taskDoc = await firestoreGetDoc('tasks', taskId, user.idToken);
-      const agreedKes = Number(bidDoc.amountKes || 0);
-      const taskArrangement = (
-        PAYMENT_ARRANGEMENTS.includes(String(taskDoc?.paymentArrangement) as (typeof PAYMENT_ARRANGEMENTS)[number])
-          ? String(taskDoc?.paymentArrangement)
-          : 'post_approval'
-      ) as (typeof PAYMENT_ARRANGEMENTS)[number];
-      const { advanceAmountKes, remainingBalanceKes } = computePaymentTerms(
-        agreedKes,
-        taskArrangement,
-        taskDoc?.advanceAmountKes !== undefined ? Number(taskDoc.advanceAmountKes) : undefined
-      );
-      const fundedAmountKes = Math.max(0, Number(taskDoc?.fundedAmountKes || 0));
-      const assignmentId = `asg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-      createdAssignment = await firestoreSetDoc(
-        'assignments',
-        assignmentId,
-        {
-          assignmentId,
-          taskId,
-          taskTitle: String(bidDoc.taskTitle || taskDoc?.title || 'Task Assignment'),
-          bidId,
-          workerUid: String(bidDoc.workerUid),
-          workerName: String(bidDoc.workerName || 'Assigned Worker'),
-          clientId: user.uid,
-          ...(taskDoc?.clientName ? { clientName: String(taskDoc.clientName) } : {}),
-          agreedAmountKes: agreedKes,
-          status: 'active',
-          allocationType: 'client_bid',
-          paymentArrangement: taskArrangement,
-          advanceAmountKes,
-          remainingBalanceKes,
-          advancePaidKes: 0,
-          finalPaidKes: 0,
-          ...(typeof taskDoc?.paymentConditions === 'string' && taskDoc.paymentConditions
-            ? { paymentConditions: taskDoc.paymentConditions }
-            : {}),
-          approvalRequired: taskDoc?.approvalRequired !== false,
-          fundedAmountKes,
-          fundingStatus:
-            fundedAmountKes >= agreedKes
-              ? 'fully_funded'
-              : advanceAmountKes > 0 && fundedAmountKes >= advanceAmountKes
-              ? 'advance_funded'
-              : 'unfunded',
-          supervisionStatus: 'pending_start',
-          ...(typeof taskDoc?.deadline === 'string' && taskDoc.deadline
-            ? { deadline: taskDoc.deadline }
-            : {}),
-          createdAt: now,
-          updatedAt: now,
-        },
-        user.idToken
-      );
+      const result = await acceptProposalAtomically({
+        proposalId: bidId,
+        actorUid: user.uid,
+        actorEmail: user.email,
+        actorName: user.fullName,
+        actorRole: 'client',
+        isAdminOverride: false,
+        idToken: user.idToken,
+        allocationType: 'client_proposals',
+      });
+      res.json({
+        bid: { ...bidDoc, status: 'accepted', assignmentId: result.assignment.assignmentId, updatedAt: now },
+        assignment: result.assignment,
+        universalLink: result.universalLink,
+      });
+      return;
+    }
 
-      await firestorePatchFields(
-        'tasks',
-        taskId,
-        { status: 'active', updatedAt: now },
-        user.idToken
-      ).catch(() => undefined);
+    const [updatedBid] = await Promise.all([
+      firestorePatchFields('bids', bidId, { status: 'rejected', updatedAt: now }, user.idToken),
+      firestorePatchFields('task_proposals', bidId, { status: 'rejected', updatedAt: now }, user.idToken).catch(
+        () => undefined
+      ),
+    ]);
 
-      // Reject other pending bids on the same task
-      const competingBids = await firestoreQueryByField(
-        'bids',
-        'taskId',
-        'EQUAL',
-        taskId,
-        user.idToken,
-        100
-      ).catch(() => []);
-      for (const other of competingBids) {
-        const otherId = String(other.bidId || other.id || '');
-        if (otherId && otherId !== bidId && other.status === 'pending') {
-          await firestorePatchFields(
-            'bids',
-            otherId,
-            { status: 'rejected', updatedAt: now },
-            user.idToken
-          ).catch(() => undefined);
-        }
-      }
-
-      const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-      await firestoreSetDoc(
-        'notifications',
-        notifId,
-        {
-          notificationId: notifId,
+    const adminLookupToken = getCachedAdminIdToken();
+    if (adminLookupToken && bidDoc.workerUid) {
+      const wDoc = await firestoreGetDoc('users', String(bidDoc.workerUid), adminLookupToken).catch(() => null);
+      if (wDoc && typeof wDoc.email === 'string') {
+        const wName = String(wDoc.fullName || bidDoc.workerName || 'Worker');
+        void triggerAutomaticWorkflowEmail({
+          toEmail: wDoc.email,
+          recipientName: wName,
           recipientUid: String(bidDoc.workerUid),
-          type: 'assignment_update',
-          title: 'Bid Accepted — Assignment Started',
-          message: `Your bid of KES ${Number(bidDoc.amountKes || 0).toLocaleString()} for "${String(bidDoc.taskTitle || 'Task')}" was accepted.`,
-          read: false,
-          createdAt: now,
-        },
-        user.idToken
-      ).catch(() => undefined);
-
-      const adminLookupToken = getCachedAdminIdToken();
-      if (adminLookupToken) {
-        const winWorkerDoc = await firestoreGetDoc('users', String(bidDoc.workerUid), adminLookupToken).catch(() => null);
-        if (winWorkerDoc && typeof winWorkerDoc.email === 'string') {
-          const wName = String(winWorkerDoc.fullName || bidDoc.workerName || 'Worker');
-          const taskTitleStr = String(bidDoc.taskTitle || taskDoc?.title || 'Task');
-          const vars = {
+          recipientType: 'worker',
+          department: 'bids_assignments',
+          eventType: 'bid_rejected',
+          subject: `SWAS TASKS – Bid Not Selected: ${String(bidDoc.taskTitle || bidDoc.taskId)}`,
+          title: 'Bid Not Selected',
+          greeting: `Hello ${wName},`,
+          bodyText: `Your bid of KES ${Number(bidDoc.amountKes || 0).toLocaleString()} for "${String(bidDoc.taskTitle || bidDoc.taskId)}" was not selected.`,
+          ctaLabel: 'Browse Open Tasks',
+          ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+          vars: {
             DISPLAY_NAME: wName,
             WORKER_NAME: wName,
-            CLIENT_NAME: user.fullName,
-            TASK_TITLE: taskTitleStr,
-            TASK_ID: taskId,
-            AMOUNT: agreedKes.toLocaleString(),
+            TASK_TITLE: String(bidDoc.taskTitle || bidDoc.taskId),
+            TASK_ID: String(bidDoc.taskId || ''),
+            AMOUNT: Number(bidDoc.amountKes || 0).toLocaleString(),
             CURRENCY: 'KES',
-            SUBMISSION_DEADLINE: typeof taskDoc?.deadline === 'string' && taskDoc.deadline ? taskDoc.deadline : 'As agreed',
-            LINK: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
-          };
-          void triggerAutomaticWorkflowEmail({
-            toEmail: winWorkerDoc.email,
-            recipientName: wName,
-            recipientUid: String(bidDoc.workerUid),
-            recipientType: 'worker',
-            department: 'bids_assignments',
-            eventType: 'bid_accepted',
-            subject: `SWAS TASKS – Bid Accepted: ${taskTitleStr}`,
-            title: 'Your Bid Was Accepted',
-            greeting: `Hello ${wName},`,
-            bodyText: `Congratulations! Your bid of KES ${agreedKes.toLocaleString()} for "${taskTitleStr}" has been accepted by ${user.fullName}.`,
-            ctaLabel: 'Open Worker Assignments',
-            ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
-            vars,
-            sourceRecord: `bids/${bidId}`,
-            idempotencyKey: `pub_bid_acc_${bidId}`,
-            triggeredByUid: user.uid,
-            triggeredByEmail: user.email,
-            idToken: user.idToken,
-          }).catch(() => undefined);
-          void triggerAutomaticWorkflowEmail({
-            toEmail: winWorkerDoc.email,
-            recipientName: wName,
-            recipientUid: String(bidDoc.workerUid),
-            recipientType: 'worker',
-            department: 'bids_assignments',
-            eventType: 'new_task_assignment',
-            subject: `SWAS TASKS – New Assignment Active: ${taskTitleStr}`,
-            title: 'New Task Assignment Active',
-            greeting: `Hello ${wName},`,
-            bodyText: `Your assignment for "${taskTitleStr}" (KES ${agreedKes.toLocaleString()}) is now active in your Worker Dashboard.`,
-            ctaLabel: 'Open Worker Assignments',
-            ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
-            vars,
-            sourceRecord: `assignments/${assignmentId}`,
-            idempotencyKey: `pub_asg_new_${assignmentId}`,
-            triggeredByUid: user.uid,
-            triggeredByEmail: user.email,
-            idToken: user.idToken,
-          }).catch(() => undefined);
-        }
-        for (const other of competingBids) {
-          const otherId = String(other.bidId || other.id || '');
-          if (otherId && otherId !== bidId && other.status === 'pending' && other.workerUid) {
-            const loseDoc = await firestoreGetDoc('users', String(other.workerUid), adminLookupToken).catch(() => null);
-            if (loseDoc && typeof loseDoc.email === 'string') {
-              const loseName = String(loseDoc.fullName || other.workerName || 'Worker');
-              void triggerAutomaticWorkflowEmail({
-                toEmail: loseDoc.email,
-                recipientName: loseName,
-                recipientUid: String(other.workerUid),
-                recipientType: 'worker',
-                department: 'bids_assignments',
-                eventType: 'bid_rejected',
-                subject: `SWAS TASKS – Bid Update: ${String(bidDoc.taskTitle || 'Task')}`,
-                title: 'Bid Status Update',
-                greeting: `Hello ${loseName},`,
-                bodyText: `Another applicant was selected for "${String(bidDoc.taskTitle || 'Task')}". Explore open opportunities on SWAS TASKS.`,
-                ctaLabel: 'Browse Open Tasks',
-                ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
-                vars: {
-                  DISPLAY_NAME: loseName,
-                  WORKER_NAME: loseName,
-                  TASK_TITLE: String(bidDoc.taskTitle || 'Task'),
-                  TASK_ID: taskId,
-                  AMOUNT: Number(other.amountKes || 0).toLocaleString(),
-                  CURRENCY: 'KES',
-                  LINK: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
-                },
-                sourceRecord: `bids/${otherId}`,
-                idempotencyKey: `pub_bid_rej_${otherId}`,
-                triggeredByUid: user.uid,
-                triggeredByEmail: user.email,
-                idToken: user.idToken,
-              }).catch(() => undefined);
-            }
-          }
-        }
-      }
-    } else if (action === 'reject') {
-      const adminLookupToken = getCachedAdminIdToken();
-      if (adminLookupToken && bidDoc.workerUid) {
-        const wDoc = await firestoreGetDoc('users', String(bidDoc.workerUid), adminLookupToken).catch(() => null);
-        if (wDoc && typeof wDoc.email === 'string') {
-          const wName = String(wDoc.fullName || bidDoc.workerName || 'Worker');
-          void triggerAutomaticWorkflowEmail({
-            toEmail: wDoc.email,
-            recipientName: wName,
-            recipientUid: String(bidDoc.workerUid),
-            recipientType: 'worker',
-            department: 'bids_assignments',
-            eventType: 'bid_rejected',
-            subject: `SWAS TASKS – Bid Not Selected: ${String(bidDoc.taskTitle || bidDoc.taskId)}`,
-            title: 'Bid Not Selected',
-            greeting: `Hello ${wName},`,
-            bodyText: `Your bid of KES ${Number(bidDoc.amountKes || 0).toLocaleString()} for "${String(bidDoc.taskTitle || bidDoc.taskId)}" was not selected.`,
-            ctaLabel: 'Browse Open Tasks',
-            ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
-            vars: {
-              DISPLAY_NAME: wName,
-              WORKER_NAME: wName,
-              TASK_TITLE: String(bidDoc.taskTitle || bidDoc.taskId),
-              TASK_ID: String(bidDoc.taskId || ''),
-              AMOUNT: Number(bidDoc.amountKes || 0).toLocaleString(),
-              CURRENCY: 'KES',
-              LINK: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
-            },
-            sourceRecord: `bids/${bidId}`,
-            idempotencyKey: `pub_bid_rej_${bidId}`,
-            triggeredByUid: user.uid,
-            triggeredByEmail: user.email,
-            idToken: user.idToken,
-          }).catch(() => undefined);
-        }
+            LINK: `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+          },
+          sourceRecord: `bids/${bidId}`,
+          idempotencyKey: `pub_bid_rej_${bidId}`,
+          triggeredByUid: user.uid,
+          triggeredByEmail: user.email,
+          idToken: user.idToken,
+        }).catch(() => undefined);
       }
     }
 
@@ -9178,20 +9260,26 @@ v1Router.post('/marketplace/bids/:bidId/respond', async (req, res: Response) => 
         action: 'PUBLIC_BID_RESPONDED',
         affectedRecord: `bids/${bidId}`,
         result: 'success',
-        metadata: { action, status: nextStatus },
+        metadata: { action, status: 'rejected' },
         createdAt: now,
       },
       user.idToken
     ).catch(() => undefined);
 
-    res.json({ bid: updatedBid, assignment: createdAssignment });
+    res.json({ bid: updatedBid, assignment: null });
   } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to process bid decision.' });
+    if (err instanceof MarketplaceConflictError) {
+      res.status(409).json({ error: err.message });
+      return;
+    }
+    const errStatus = typeof (err as { status?: number })?.status === 'number' ? (err as { status: number }).status : 500;
+    res.status(errStatus).json({ error: err instanceof Error ? err.message : 'Failed to process bid decision.' });
   }
 });
 
 const submitWorkSchema = z.object({
   assignmentId: z.string().trim().min(1).max(128),
+  title: z.string().trim().max(180).optional().default(''),
   summary: z.string().trim().min(5).max(4000),
   deliverableUrl: z.string().trim().max(500).optional().default(''),
   documentIds: z.array(z.string().trim().min(1).max(128)).max(20).optional().default([]),
@@ -9204,7 +9292,7 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
     return;
   }
   const { user } = authRes;
-  if (user.role !== 'worker') {
+  if (!user.isWorkerEligible) {
     res.status(403).json({ error: 'Only workers can submit deliverables.' });
     return;
   }
@@ -9215,20 +9303,22 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
   }
 
   try {
-    const asg = await firestoreGetDoc('assignments', parsed.data.assignmentId, user.idToken);
-    if (!asg) {
+    const asgMeta = await firestoreGetDocWithMeta('assignments', parsed.data.assignmentId, user.idToken);
+    if (!asgMeta) {
       res.status(404).json({ error: 'Assignment not found.' });
       return;
     }
+    const asg = asgMeta.data;
     const isTeamMember =
       Array.isArray(asg.teamMemberUids) && asg.teamMemberUids.includes(user.uid);
     if (asg.workerUid !== user.uid && !isTeamMember) {
       res.status(403).json({ error: 'You are not assigned to this task.' });
       return;
     }
-    if (asg.status !== 'active' && asg.status !== 'revision_requested') {
+    const curStatus = String(asg.status || '').toLowerCase();
+    if (curStatus !== 'active' && curStatus !== 'in_progress' && curStatus !== 'revision_requested') {
       res.status(409).json({
-        error: `Cannot submit deliverables while assignment status is '${String(asg.status)}'.`,
+        error: `Cannot submit deliverables while assignment status is '${curStatus}'.`,
       });
       return;
     }
@@ -9244,64 +9334,89 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
 
     const now = new Date().toISOString();
     const reviewDeadlineAt = new Date(Date.now() + 90 * 60 * 1000).toISOString();
-    const isResubmission = asg.status === 'revision_requested';
+    const isResubmission = curStatus === 'revision_requested';
     const nextVersion = existingSubs.length + 1;
     const submissionId = `sub_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    const submission = await firestoreSetDoc(
-      'work_submissions',
-      submissionId,
-      {
-        submissionId,
-        assignmentId: parsed.data.assignmentId,
-        taskId: String(asg.taskId),
-        taskTitle: String(asg.taskTitle || ''),
-        workerUid: user.uid,
-        workerName: user.fullName,
-        clientId: String(asg.clientId),
-        summary: parsed.data.summary,
-        deliverableUrl: parsed.data.deliverableUrl,
-        revisionCount: isResubmission ? Math.max(1, nextVersion - 1) : 0,
-        reviewDeadlineAt,
-        status: 'submitted',
-        createdAt: now,
-        updatedAt: now,
-      },
-      user.idToken
-    );
+    const submissionTitle =
+      parsed.data.title.trim() || `${String(asg.taskTitle || 'Assignment')} – Submission v${nextVersion}`;
 
-    await firestoreSetDoc(
-      'task_submissions',
+    const legacySubPayload = {
       submissionId,
-      {
-        submissionId,
-        assignmentId: parsed.data.assignmentId,
-        taskId: String(asg.taskId),
-        taskTitle: String(asg.taskTitle || ''),
-        workerUid: user.uid,
-        workerName: user.fullName,
-        clientId: String(asg.clientId),
-        version: nextVersion,
-        summary: parsed.data.summary,
-        deliverableUrl: parsed.data.deliverableUrl,
-        documentIds: parsed.data.documentIds,
-        revisionCount: isResubmission ? Math.max(1, nextVersion - 1) : 0,
-        reviewDeadlineAt,
-        status: 'submitted',
-        createdAt: now,
-        updatedAt: now,
-      },
-      user.idToken
-    ).catch(() => undefined);
+      assignmentId: parsed.data.assignmentId,
+      taskId: String(asg.taskId),
+      taskTitle: String(asg.taskTitle || ''),
+      workerUid: user.uid,
+      workerName: user.fullName,
+      clientId: String(asg.clientId),
+      title: submissionTitle,
+      version: nextVersion,
+      summary: parsed.data.summary,
+      deliverableUrl: parsed.data.deliverableUrl,
+      documentIds: parsed.data.documentIds,
+      revisionCount: isResubmission ? Math.max(1, nextVersion - 1) : 0,
+      reviewDeadlineAt,
+      status: 'submitted',
+      createdAt: now,
+      updatedAt: now,
+    };
 
     const asgPatch = {
       status: 'submitted',
       supervisionStatus: 'submitted',
       reviewDeadlineAt,
+      latestSubmissionId: submissionId,
+      latestSubmissionVersion: nextVersion,
+      progressPercent: 100,
       ...(parsed.data.deliverableUrl ? { submissionUrl: parsed.data.deliverableUrl } : {}),
       updatedAt: now,
     };
+
+    const writes: AtomicWriteOperation[] = [
+      {
+        collection: 'work_submissions',
+        docId: submissionId,
+        payload: legacySubPayload,
+        currentDocument: { exists: false },
+      },
+      {
+        collection: 'task_submissions',
+        docId: submissionId,
+        payload: legacySubPayload,
+        currentDocument: { exists: false },
+      },
+      {
+        collection: 'assignments',
+        docId: parsed.data.assignmentId,
+        payload: asgPatch,
+        updateMaskFields: [
+          'status',
+          'supervisionStatus',
+          'reviewDeadlineAt',
+          'latestSubmissionId',
+          'latestSubmissionVersion',
+          'progressPercent',
+          ...(parsed.data.deliverableUrl ? ['submissionUrl'] : []),
+          'updatedAt',
+        ],
+        ...(asgMeta.updateTime ? { currentDocument: { updateTime: asgMeta.updateTime } } : {}),
+      },
+    ];
+
+    try {
+      await firestoreCommitWrites(writes, user.idToken);
+    } catch (commitErr) {
+      const msg = commitErr instanceof Error ? commitErr.message : String(commitErr);
+      if (msg.includes('(409)') || msg.includes('FAILED_PRECONDITION') || msg.includes('ABORTED')) {
+        res.status(409).json({
+          error: 'A submission was already recorded concurrently for this assignment. Refresh to inspect the current submission.',
+        });
+        return;
+      }
+      throw commitErr;
+    }
+
+    const submission = legacySubPayload;
     await Promise.all([
-      firestorePatchFields('assignments', parsed.data.assignmentId, asgPatch, user.idToken),
       firestorePatchFields('task_assignments', parsed.data.assignmentId, asgPatch, user.idToken).catch(
         () => undefined
       ),
@@ -9459,6 +9574,15 @@ v1Router.post('/marketplace/submissions/:submissionId/review', async (req, res: 
     res.status(400).json({ error: 'Invalid review decision payload.' });
     return;
   }
+  if (
+    (parsed.data.status === 'revision_requested' || parsed.data.status === 'rejected') &&
+    !parsed.data.reviewerNote.trim()
+  ) {
+    res.status(400).json({
+      error: 'Please provide feedback notes when requesting corrections or rejecting deliverables.',
+    });
+    return;
+  }
 
   try {
     const subDoc = await firestoreGetDoc('work_submissions', submissionId, user.idToken);
@@ -9476,66 +9600,82 @@ v1Router.post('/marketplace/submissions/:submissionId/review', async (req, res: 
     }
 
     const now = new Date().toISOString();
-    const updatedSubmission = await firestorePatchFields(
-      'work_submissions',
-      submissionId,
-      {
-        status: parsed.data.status,
-        reviewerNote: parsed.data.reviewerNote,
-        updatedAt: now,
-      },
-      user.idToken
-    );
+    const isClientApproved = parsed.data.status === 'approved';
+    const nextSubStatus = isClientApproved ? 'under_admin_review' : parsed.data.status;
+    const subPatch = {
+      status: nextSubStatus,
+      reviewerNote: parsed.data.reviewerNote,
+      ...(isClientApproved
+        ? { clientReviewStatus: 'approved', clientApprovedByUid: user.uid, clientApprovedAt: now }
+        : {}),
+      updatedAt: now,
+    };
+    const [updatedSubmission] = await Promise.all([
+      firestorePatchFields('work_submissions', submissionId, subPatch, user.idToken),
+      firestorePatchFields('task_submissions', submissionId, subPatch, user.idToken).catch(
+        () => undefined
+      ),
+    ]);
 
     const assignmentId = String(subDoc.assignmentId);
-    const nextAssignmentStatus =
-      parsed.data.status === 'approved'
-        ? 'approved'
-        : parsed.data.status === 'revision_requested'
-        ? 'revision_requested'
-        : 'disputed';
-    const nextSupervisionStatus =
-      parsed.data.status === 'approved'
-        ? 'approved'
+    const nextAssignmentStatus = isClientApproved
+      ? 'approved'
+      : parsed.data.status === 'revision_requested'
+      ? 'revision_requested'
+      : 'disputed';
+    const nextSupervisionStatus = isClientApproved
+      ? 'client_approved'
+      : parsed.data.status === 'revision_requested'
+      ? 'corrections_requested'
+      : 'rejected';
+
+    const asgPatch = {
+      status: nextAssignmentStatus,
+      supervisionStatus: nextSupervisionStatus,
+      ...(parsed.data.reviewerNote ? { correctionNotes: parsed.data.reviewerNote } : {}),
+      ...(parsed.data.status === 'rejected' && parsed.data.reviewerNote
+        ? { disputeReason: parsed.data.reviewerNote }
+        : {}),
+      reviewedByUid: user.uid,
+      reviewedAt: now,
+      ...(isClientApproved
+        ? { clientApprovedByUid: user.uid, clientApprovedAt: now }
+        : {}),
+      updatedAt: now,
+    };
+
+    await Promise.all([
+      firestorePatchFields('assignments', assignmentId, asgPatch, user.idToken),
+      firestorePatchFields('task_assignments', assignmentId, asgPatch, user.idToken).catch(
+        () => undefined
+      ),
+    ]);
+
+    if (typeof subDoc.taskId === 'string' && subDoc.taskId) {
+      const nextTaskSt = isClientApproved
+        ? 'under_admin_review'
         : parsed.data.status === 'revision_requested'
         ? 'corrections_requested'
-        : 'rejected';
-
-    await firestorePatchFields(
-      'assignments',
-      assignmentId,
-      {
-        status: nextAssignmentStatus,
-        supervisionStatus: nextSupervisionStatus,
-        ...(parsed.data.reviewerNote ? { correctionNotes: parsed.data.reviewerNote } : {}),
-        ...(parsed.data.status === 'rejected' && parsed.data.reviewerNote
-          ? { disputeReason: parsed.data.reviewerNote }
-          : {}),
-        reviewedByUid: user.uid,
-        reviewedAt: now,
-        ...(parsed.data.status === 'approved'
-          ? { approvedByUid: user.uid, approvedAt: now }
-          : {}),
-        updatedAt: now,
-      },
-      user.idToken
-    );
-
-    if (parsed.data.status === 'approved' && typeof subDoc.taskId === 'string') {
+        : 'disputed';
       await firestorePatchFields(
         'tasks',
         subDoc.taskId,
-        { status: 'completed', updatedAt: now },
+        { status: nextTaskSt, updatedAt: now },
         user.idToken
       ).catch(() => undefined);
+    }
 
-      await processReferralQualificationReward({
-        clientUid: user.uid,
-        taskId: subDoc.taskId,
-        taskTitle: String(subDoc.taskTitle || subDoc.taskId),
+    if (isClientApproved) {
+      await pushTaskNotification({
+        department: 'bids_assignments',
+        taskId: String(subDoc.taskId || ''),
+        assignmentId,
+        eventType: 'admin_review_required',
+        title: 'Client Approved — Admin Verification Required',
+        message: `${user.fullName} approved "${String(subDoc.taskTitle || 'Assignment')}". Complete 90-minute administrative review before Finance payout release.`,
+        actionUrl: `${OFFICIAL_PLATFORM_URL}/#/bids_assignments/submissions`,
+        legacyType: 'assignment_update',
         idToken: user.idToken,
-      }).catch((err) => {
-        console.error('Client referral qualification skipped:', err);
       });
     }
 
@@ -9548,12 +9688,14 @@ v1Router.post('/marketplace/submissions/:submissionId/review', async (req, res: 
         recipientUid: String(subDoc.workerUid),
         type: 'assignment_update',
         title:
-          parsed.data.status === 'approved'
-            ? 'Deliverable Approved'
+          isClientApproved
+            ? 'Client Approved — Pending Admin Verification'
             : parsed.data.status === 'revision_requested'
             ? 'Revision Requested'
             : 'Deliverable Rejected',
-        message: `${user.fullName} marked "${String(subDoc.taskTitle || 'Assignment')}" as ${parsed.data.status.replace('_', ' ')}.`,
+        message: isClientApproved
+          ? `${user.fullName} approved "${String(subDoc.taskTitle || 'Assignment')}". Queued for administrative verification.`
+          : `${user.fullName} marked "${String(subDoc.taskTitle || 'Assignment')}" as ${parsed.data.status.replace('_', ' ')}.`,
         read: false,
         createdAt: now,
       },
@@ -9634,7 +9776,7 @@ v1Router.post('/marketplace/withdrawals', async (req, res: Response) => {
     return;
   }
   const { user } = authRes;
-  if (user.role !== 'worker') {
+  if (!user.isWorkerEligible) {
     res.status(403).json({ error: 'Only registered Worker accounts can request payouts.' });
     return;
   }

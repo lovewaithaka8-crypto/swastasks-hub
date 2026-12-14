@@ -46,7 +46,9 @@ import type {
   PaymentGatewayRecord,
   PaymentTransactionRecord,
   PayoutInstitutionRecord,
+  SupportAvailabilityStatus,
   SupportTicket,
+  SystemSupportSettings,
   TaskActivityLogRecord,
   TaskAttachmentMeta,
   TaskCategory,
@@ -1336,6 +1338,8 @@ export interface PublicRegisterPayload {
   firstName: string;
   lastName: string;
   phone: string;
+  phoneNumber?: string;
+  countryCode?: string;
   country: string;
   region: string;
   town: string;
@@ -2618,6 +2622,42 @@ export async function triggerDeadlineRemindersApi(): Promise<{
 export async function fetchAdminMarketplaceMonitoring(): Promise<MarketplaceMonitoringSnapshot> {
   return apiFetch('/api/v1/admin/marketplace/monitoring');
 }
+
+export async function fetchPublicSupportConfig(): Promise<SystemSupportSettings> {
+  const data = await apiFetch<{ support: SystemSupportSettings }>('/api/v1/public/support-config');
+  return data.support;
+}
+
+export async function updateAdminSupportConfig(payload: {
+  whatsappEnabled: boolean;
+  whatsappNumber: string;
+  countryCode: string;
+  welcomeMessage: string;
+  prefilledMessage: string;
+  supportHours: string;
+  availabilityStatus: SupportAvailabilityStatus;
+}): Promise<SystemSupportSettings> {
+  const data = await apiFetch<{ support: SystemSupportSettings }>('/api/v1/admin/support-config', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+  return data.support;
+}
+
+export async function updateAdminSupportAgent(
+  uid: string,
+  payload: {
+    supportAgentActive: boolean;
+    supportResponsibilities?: string;
+    supportSchedule?: string;
+  }
+): Promise<{ staff: AdminUser; support: SystemSupportSettings }> {
+  return apiFetch(`/api/v1/admin/support-agents/${encodeURIComponent(uid)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
 
 
 

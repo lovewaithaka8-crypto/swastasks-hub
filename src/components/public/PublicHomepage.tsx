@@ -12,6 +12,8 @@ import {
 import { buildPublicTaskUrl } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
 import { fetchJsonWithRetry } from '../../lib/network';
+import { buildLoginWithNextUrl } from '../../lib/universalLinks';
+import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { PublicFooter } from './PublicFooter';
 import { PublicHeader, type PublicRouteKey } from './PublicHeader';
 
@@ -30,6 +32,10 @@ export interface PublicTaskItem {
   budgetKes: number;
   status: string;
   deadline?: string;
+  expectedDeliveryFormat?: string;
+  referenceAttachments?: Array<{ fileName?: string; name?: string }>;
+  proposalCount?: number;
+  universalLinkCode?: string;
   clientName: string;
   createdAt: string;
   updatedAt: string;
@@ -180,7 +186,11 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
   const [publicConfig, setPublicConfig] = useState<PublicConfigData | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortBy, setSortBy] = useState<'newest' | 'highest' | 'lowest'>('newest');
+  const [minBudget, setMinBudget] = useState('');
+  const [maxBudget, setMaxBudget] = useState('');
+  const [skillsFilter, setSkillsFilter] = useState('');
+  const [deadlineBefore, setDeadlineBefore] = useState('');
+  const [sortBy, setSortBy] = useState<'newest' | 'budget_desc' | 'budget_asc' | 'deadline_asc'>('newest');
   const [selectedTask, setSelectedTask] = useState<PublicTaskItem | null>(null);
   const [copiedTaskLink, setCopiedTaskLink] = useState(false);
 
@@ -292,6 +302,13 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
 
   const filteredTasks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const minB = minBudget.trim() ? Number(minBudget) : null;
+    const maxB = maxBudget.trim() ? Number(maxBudget) : null;
+    const skillTerms = skillsFilter
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+
     const matched = tasks.filter((task) => {
       const catMatch =
         selectedCategory === 'All' ||
@@ -302,17 +319,37 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
         task.description.toLowerCase().includes(q) ||
         task.clientName.toLowerCase().includes(q) ||
         task.skills.some((s) => s.toLowerCase().includes(q));
-      return catMatch && searchMatch;
+      const minMatch = minB === null || !Number.isFinite(minB) || task.budgetKes >= minB;
+      const maxMatch = maxB === null || !Number.isFinite(maxB) || task.budgetKes <= maxB;
+      const skillMatch =
+        skillTerms.length === 0 ||
+        skillTerms.some((term) =>
+          task.skills.some((s) => s.toLowerCase().includes(term)) ||
+          task.title.toLowerCase().includes(term) ||
+          task.description.toLowerCase().includes(term)
+        );
+      const deadlineMatch =
+        !deadlineBefore ||
+        (Boolean(task.deadline) && String(task.deadline).slice(0, 10) <= deadlineBefore);
+      return catMatch && searchMatch && minMatch && maxMatch && skillMatch && deadlineMatch;
     });
 
-    if (sortBy === 'highest') {
+    if (sortBy === 'budget_desc') {
       return [...matched].sort((a, b) => b.budgetKes - a.budgetKes);
     }
-    if (sortBy === 'lowest') {
+    if (sortBy === 'budget_asc') {
       return [...matched].sort((a, b) => a.budgetKes - b.budgetKes);
     }
+    if (sortBy === 'deadline_asc') {
+      return [...matched].sort((a, b) => {
+        if (!a.deadline && !b.deadline) return 0;
+        if (!a.deadline) return 1;
+        if (!b.deadline) return -1;
+        return String(a.deadline).localeCompare(String(b.deadline));
+      });
+    }
     return matched;
-  }, [tasks, selectedCategory, searchQuery, sortBy]);
+  }, [tasks, selectedCategory, searchQuery, minBudget, maxBudget, skillsFilter, deadlineBefore, sortBy]);
 
   const handleLinkClick = (
     e: React.MouseEvent<HTMLAnchorElement>,
@@ -886,14 +923,72 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                   aria-label="Sort tasks"
                   value={sortBy}
                   onChange={(e) =>
-                    setSortBy(e.target.value as 'newest' | 'highest' | 'lowest')
+                    setSortBy(
+                      e.target.value as 'newest' | 'budget_desc' | 'budget_asc' | 'deadline_asc'
+                    )
                   }
                   className="px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:border-[#1265c8]"
                 >
                   <option value="newest">Sort: Newest First</option>
-                  <option value="highest">Sort: Highest Budget</option>
-                  <option value="lowest">Sort: Lowest Budget</option>
+                  <option value="budget_desc">Sort: Highest Budget</option>
+                  <option value="budget_asc">Sort: Lowest Budget</option>
+                  <option value="deadline_asc">Sort: Earliest Deadline</option>
                 </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <input
+                  type="number"
+                  min={0}
+                  aria-label="Minimum budget KES"
+                  value={minBudget}
+                  onChange={(e) => setMinBudget(e.target.value)}
+                  placeholder="Min budget (KES)"
+                  className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] text-[13px] focus:outline-none focus:border-[#1265c8]"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  aria-label="Maximum budget KES"
+                  value={maxBudget}
+                  onChange={(e) => setMaxBudget(e.target.value)}
+                  placeholder="Max budget (KES)"
+                  className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] text-[13px] focus:outline-none focus:border-[#1265c8]"
+                />
+                <input
+                  type="text"
+                  aria-label="Filter by skills"
+                  value={skillsFilter}
+                  onChange={(e) => setSkillsFilter(e.target.value)}
+                  placeholder="Skills (e.g. Excel, React)"
+                  className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] text-[13px] focus:outline-none focus:border-[#1265c8]"
+                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="date"
+                    aria-label="Deadline on or before"
+                    value={deadlineBefore}
+                    onChange={(e) => setDeadlineBefore(e.target.value)}
+                    className="flex-1 min-w-0 px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] text-[13px] focus:outline-none focus:border-[#1265c8]"
+                  />
+                  {(searchQuery || minBudget || maxBudget || skillsFilter || deadlineBefore || selectedCategory !== 'All') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory('All');
+                        setSearchQuery('');
+                        setMinBudget('');
+                        setMaxBudget('');
+                        setSkillsFilter('');
+                        setDeadlineBefore('');
+                        setSortBy('newest');
+                      }}
+                      className="px-3 py-2 rounded-[9px] border border-[#d7e2ef] bg-white text-[12px] font-medium text-[#42556f] hover:bg-[#f3f6fa] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
@@ -996,38 +1091,46 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
         ) : null}
 
         {route === 'contact' ? (
-          <div className="max-w-xl mx-auto px-4 sm:px-5 pt-8 sm:pt-10">
-            <div className="swas-card rounded-[13px] p-6 sm:p-8 space-y-4">
-              <h1 className="swas-heading-page">Contact {siteName} Support</h1>
-              <p className="swas-body">
-                All support inquiries are linked directly to your verified workspace account so our
-                operations team can trace task IDs, bids, and KES ledger references accurately.
-              </p>
-              <div className="p-4 rounded-[10px] bg-[#f7faff] border border-[#dce5f0] space-y-1">
-                <span className="block swas-desc">Official {siteName} Email</span>
-                <a
-                  href={`mailto:${officialEmail}`}
-                  className="text-[15px] font-bold text-[#1265c8] hover:underline break-all"
-                >
-                  {officialEmail}
-                </a>
-                <p className="swas-meta">
-                  Sender Display Name: {senderDisplayName} &middot; Reply-To: {replyToEmail}
+          <div className="max-w-2xl mx-auto px-4 sm:px-5 pt-8 sm:pt-10 space-y-5">
+            <div className="swas-card rounded-[13px] p-6 sm:p-8 space-y-5">
+              <div>
+                <h1 className="swas-heading-page">{siteName} Customer Support</h1>
+                <p className="mt-1.5 swas-body">
+                  WhatsApp is our primary customer support channel for task queries, payouts,
+                  onboarding assistance, and dispute guidance. Account verification, password resets,
+                  and security notices are sent by email.
                 </p>
               </div>
-              <a
-                href={
-                  isSignedIn
-                    ? resolvedRole === 'client'
-                      ? '/client/support'
-                      : resolvedRole === 'worker'
-                      ? '/worker/support'
-                      : workspacePath
-                    : '/login'
-                }
-                onClick={(e) =>
-                  handleLinkClick(
-                    e,
+
+              <WhatsAppSupportWidget
+                variant="inline"
+                category="Public Support Desk"
+                title="Chat with Support on WhatsApp"
+                description="Reach our support specialists directly on WhatsApp for real-time help."
+                showAgentRoster
+                fallbackPath="/contact"
+                onNavigate={onNavigate}
+              />
+
+              <div className="p-4 rounded-[10px] bg-[#f7faff] border border-[#dce5f0] space-y-1">
+                <span className="block swas-desc font-semibold text-[#172b46]">
+                  Account Verification &amp; Security Email
+                </span>
+                <p className="text-[13px] text-[#42556f]">
+                  Registration verification links, password recovery, and security alerts come from{' '}
+                  <span className="font-mono font-semibold text-[#1265c8] break-all">
+                    {officialEmail}
+                  </span>
+                  .
+                </p>
+                <p className="swas-meta">
+                  Sender Display Name: {senderDisplayName} &middot; Security Reply-To: {replyToEmail}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <a
+                  href={
                     isSignedIn
                       ? resolvedRole === 'client'
                         ? '/client/support'
@@ -1035,12 +1138,24 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                         ? '/worker/support'
                         : workspacePath
                       : '/login'
-                  )
-                }
-                className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
-              >
-                {isSignedIn ? 'Open Workspace Support Desk' : 'Sign In to Open Support Ticket'}
-              </a>
+                  }
+                  onClick={(e) =>
+                    handleLinkClick(
+                      e,
+                      isSignedIn
+                        ? resolvedRole === 'client'
+                          ? '/client/support'
+                          : resolvedRole === 'worker'
+                          ? '/worker/support'
+                          : workspacePath
+                        : '/login'
+                    )
+                  }
+                  className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+                >
+                  {isSignedIn ? 'Open Workspace Support Desk' : 'Sign In to Open Support Ticket'}
+                </a>
+              </div>
             </div>
           </div>
         ) : null}
@@ -1107,6 +1222,37 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 <p className="swas-body whitespace-pre-wrap">{selectedTask.description}</p>
               </div>
 
+              {(selectedTask.expectedDeliveryFormat ||
+                typeof selectedTask.proposalCount === 'number' ||
+                (selectedTask.referenceAttachments?.length ?? 0) > 0) && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-3 rounded-[10px] bg-[#f8fbff] border border-[#dce5f0] text-[12px]">
+                  {selectedTask.expectedDeliveryFormat && (
+                    <div>
+                      <span className="block swas-meta">Expected Format</span>
+                      <span className="font-semibold text-[#172b46]">
+                        {selectedTask.expectedDeliveryFormat}
+                      </span>
+                    </div>
+                  )}
+                  {typeof selectedTask.proposalCount === 'number' && (
+                    <div>
+                      <span className="block swas-meta">Submitted Proposals</span>
+                      <span className="font-semibold text-[#172b46] tabular-nums">
+                        {selectedTask.proposalCount}
+                      </span>
+                    </div>
+                  )}
+                  {(selectedTask.referenceAttachments?.length ?? 0) > 0 && (
+                    <div>
+                      <span className="block swas-meta">Reference Files</span>
+                      <span className="font-semibold text-[#172b46] tabular-nums">
+                        {selectedTask.referenceAttachments?.length} attached
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {selectedTask.skills.length > 0 ? (
                 <div>
                   <h3 className="text-[13px] font-semibold text-[#102b50] mb-1.5">
@@ -1155,13 +1301,14 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  const taskId = selectedTask.taskId;
                   setSelectedTask(null);
                   if (isSignedIn && resolvedRole === 'worker') {
                     onNavigate('/worker/tasks');
                   } else if (isSignedIn) {
                     onNavigate(workspacePath);
                   } else {
-                    onNavigate('/login');
+                    onNavigate(buildLoginWithNextUrl(`/tasks/${encodeURIComponent(taskId)}`));
                   }
                 }}
                 className="min-h-[40px] px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
@@ -1176,6 +1323,13 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
           </div>
         </div>
       ) : null}
+
+      <WhatsAppSupportWidget
+        variant="floating"
+        category="Public Marketplace"
+        fallbackPath="/contact"
+        onNavigate={onNavigate}
+      />
     </div>
   );
 };

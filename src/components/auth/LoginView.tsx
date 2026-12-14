@@ -25,6 +25,7 @@ import {
   extractNextPathFromSearch,
   sanitizeNextPath,
 } from '../../lib/universalLinks';
+import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { PublicFooter } from '../public/PublicFooter';
 import { PublicHeader } from '../public/PublicHeader';
 
@@ -327,6 +328,17 @@ export function LoginView({
                       <span>Sign Out</span>
                     </button>
                   </div>
+
+                  <div className="mt-4">
+                    <WhatsAppSupportWidget
+                      variant="inline"
+                      category="Email Verification Help"
+                      title="Need Help Verifying Your Email?"
+                      description={`Verification links are emailed from ${OFFICIAL_PLATFORM_EMAIL}. Contact support on WhatsApp if your link fails or expired.`}
+                      fallbackPath="/contact"
+                      onNavigate={navigate}
+                    />
+                  </div>
                 </div>
               ) : accountStatusInfo?.status === 'pending_verification' ||
                 accountStatusInfo?.status === 'pending' ? (
@@ -403,20 +415,20 @@ export function LoginView({
                       <p>{accountStatusInfo.rejectionReason}</p>
                     </div>
                   ) : null}
-                  <p className="mt-3 swas-meta">
-                    Contact SWAS TASKS support at{' '}
-                    <a
-                      href={`mailto:${OFFICIAL_PLATFORM_EMAIL}`}
-                      className="font-mono text-[#1265c8] hover:underline"
-                    >
-                      {OFFICIAL_PLATFORM_EMAIL}
-                    </a>{' '}
-                    for assistance.
-                  </p>
+                  <div className="mt-4">
+                    <WhatsAppSupportWidget
+                      variant="inline"
+                      category="Restricted Account Support"
+                      title="Account Access Support"
+                      description="Contact SWAS TASKS Customer Support on WhatsApp to review your account restriction or verification status."
+                      fallbackPath="/contact"
+                      onNavigate={navigate}
+                    />
+                  </div>
                   <button
                     type="button"
                     onClick={() => void logout()}
-                    className="mt-5 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] cursor-pointer"
+                    className="mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
                     <span>Sign Out and Switch Account</span>
@@ -650,6 +662,13 @@ export function LoginView({
       </main>
 
       <PublicFooter onNavigate={navigate} />
+
+      <WhatsAppSupportWidget
+        variant="floating"
+        category="Sign In & Account Access"
+        fallbackPath="/contact"
+        onNavigate={navigate}
+      />
     </div>
   );
 }

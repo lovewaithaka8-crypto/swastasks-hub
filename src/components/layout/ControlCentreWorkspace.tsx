@@ -49,6 +49,7 @@ import type {
   WorkSubmission,
 } from '../../types/admin';
 import type { WorkplaceTab } from '../departments/DepartmentWorkplacePanels';
+import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { AdminShell } from './AdminShell';
 import { GlobalSearchModal } from './GlobalSearchModal';
 
@@ -836,6 +837,7 @@ export function ControlCentreWorkspace({ pathname }: { pathname: string }) {
                 settingsDocs={settingsDocs}
                 activityLogs={activityLogs}
                 emailLogs={emailLogs}
+                adminUsers={adminUsers}
                 onOpenEmailCentre={() => navigate('email_centre', 'dashboard')}
               />
             )
@@ -844,7 +846,11 @@ export function ControlCentreWorkspace({ pathname }: { pathname: string }) {
         {activeDept === 'system_health' && isSuperAdmin ? <SystemHealthView /> : null}
 
         {activeDept === 'support_announcements' && isSuperAdmin ? (
-          <SupportAnnouncementsView announcements={announcements} tickets={tickets} />
+          <SupportAnnouncementsView
+            announcements={announcements}
+            tickets={tickets}
+            adminUsers={adminUsers}
+          />
         ) : null}
       </Suspense>
 
@@ -856,6 +862,12 @@ export function ControlCentreWorkspace({ pathname }: { pathname: string }) {
         clients={clients}
         tasks={tasks}
         assignments={assignments}
+      />
+
+      <WhatsAppSupportWidget
+        variant="floating"
+        category="Control Centre"
+        showAgentRoster
       />
     </AdminShell>
   );

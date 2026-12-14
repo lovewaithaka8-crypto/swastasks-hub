@@ -226,7 +226,9 @@ export async function ensureEntityUniversalLink(params: {
   };
 
   // Note: universal_links stores zero PII so safe records remain publicly resolvable before sign-in
-  await firestoreSetDoc('universal_links', linkId, record as unknown as Record<string, unknown>, authToken);
+  if (authToken) {
+    await firestoreSetDoc('universal_links', linkId, record as unknown as Record<string, unknown>, authToken);
+  }
   return record;
 }
 

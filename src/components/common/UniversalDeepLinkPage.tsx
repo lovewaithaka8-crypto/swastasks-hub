@@ -40,7 +40,7 @@ export function UniversalDeepLinkPage({
   identifier,
   onNavigate,
 }: UniversalDeepLinkPageProps) {
-  const { firebaseUser, resolvedRole, loading: authLoading } = useAuth();
+  const { firebaseUser, resolvedRole, loading: authLoading, logout } = useAuth();
   const [resolving, setResolving] = useState(true);
   const [linkResult, setLinkResult] = useState<UniversalLinkResolveResponse | null>(null);
   const [resolvedEntity, setResolvedEntity] = useState<{
@@ -191,7 +191,11 @@ export function UniversalDeepLinkPage({
   if (authLoading || resolving) {
     return (
       <div className="min-h-screen bg-[#f3f6fa] flex flex-col">
-        <PublicHeader activeRoute="tasks" onNavigate={onNavigate} />
+        <PublicHeader
+          currentRoute="tasks"
+          isAuthenticated={Boolean(firebaseUser)}
+          onNavigate={onNavigate}
+        />
         <main className="flex-1 flex items-center justify-center p-6">
           <div className="text-center space-y-2.5">
             <div className="w-8 h-8 border-2 border-[#1265c8] border-t-transparent rounded-full animate-spin mx-auto" />
@@ -217,9 +221,10 @@ export function UniversalDeepLinkPage({
         : 'not_found';
     return (
       <UniversalLinkErrorView
-        reason={reason}
+        code={reason}
         message={linkResult.error}
         nextPath={currentFullPath}
+        isAuthenticated={Boolean(firebaseUser)}
         onNavigate={onNavigate}
       />
     );
@@ -228,9 +233,10 @@ export function UniversalDeepLinkPage({
   if (linkResult?.requiresSignIn && !firebaseUser) {
     return (
       <UniversalLinkErrorView
-        reason="sign_in_required"
+        code="sign_in_required"
         message="Please sign in to your SWAS TASKS account to open this protected link. Your destination will load automatically."
         nextPath={linkResult.link?.targetPath || currentFullPath}
+        isAuthenticated={false}
         onNavigate={onNavigate}
       />
     );
@@ -239,9 +245,15 @@ export function UniversalDeepLinkPage({
   if (entityError) {
     return (
       <UniversalLinkErrorView
-        reason={entityError.status}
+        code={entityError.status}
         message={entityError.message}
         nextPath={currentFullPath}
+        isAuthenticated={Boolean(firebaseUser)}
+        onSignOutAndSwitch={() => {
+          void logout().then(() => {
+            onNavigate(`/login?next=${encodeURIComponent(currentFullPath)}`);
+          });
+        }}
         onNavigate={onNavigate}
       />
     );
@@ -252,7 +264,11 @@ export function UniversalDeepLinkPage({
 
   return (
     <div className="min-h-screen bg-[#f3f6fa] flex flex-col">
-      <PublicHeader activeRoute="tasks" onNavigate={onNavigate} />
+      <PublicHeader
+        currentRoute="tasks"
+        isAuthenticated={Boolean(firebaseUser)}
+        onNavigate={onNavigate}
+      />
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

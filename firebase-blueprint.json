@@ -48,6 +48,9 @@
         "lockedUntil": { "type": "string", "maxLength": 64 },
         "photoUrl": { "type": "string", "maxLength": 500 },
         "notificationPrefs": { "type": "object" },
+        "supportAgentActive": { "type": "boolean" },
+        "supportResponsibilities": { "type": "string", "maxLength": 240 },
+        "supportSchedule": { "type": "string", "maxLength": 120 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" },
         "createdBy": { "type": "string", "maxLength": 128 }
@@ -202,6 +205,8 @@
         "lastName": { "type": "string", "maxLength": 80 },
         "fullName": { "type": "string", "minLength": 1, "maxLength": 140 },
         "phone": { "type": "string", "maxLength": 32 },
+        "phoneNumber": { "type": "string", "maxLength": 32 },
+        "countryCode": { "type": "string", "maxLength": 16 },
         "country": { "type": "string", "maxLength": 80 },
         "region": { "type": "string", "maxLength": 100 },
         "town": { "type": "string", "maxLength": 100 },
@@ -212,7 +217,9 @@
         "portfolioUrl": { "type": "string", "maxLength": 500 },
         "accountType": { "type": "string", "enum": ["worker", "client", "hybrid"] },
         "status": { "type": "string", "enum": ["pending", "active", "suspended", "banned", "recovery_requested"] },
+        "accountStatus": { "type": "string", "enum": ["pending", "active", "suspended", "banned", "recovery_requested"] },
         "verificationStatus": { "type": "string", "enum": ["unverified", "pending", "verified", "rejected"] },
+        "emailVerified": { "type": "boolean" },
         "role": { "type": "string", "enum": ["worker", "client", "hybrid"] },
         "skills": { "type": "array" },
         "reportCount": { "type": "number" },
@@ -239,6 +246,8 @@
         "companyName": { "type": "string", "maxLength": 160 },
         "email": { "type": "string", "format": "email", "maxLength": 254 },
         "phone": { "type": "string", "maxLength": 32 },
+        "phoneNumber": { "type": "string", "maxLength": 32 },
+        "countryCode": { "type": "string", "maxLength": 16 },
         "country": { "type": "string", "maxLength": 80 },
         "region": { "type": "string", "maxLength": 100 },
         "town": { "type": "string", "maxLength": 100 },
@@ -270,8 +279,24 @@
         "category": { "type": "string", "minLength": 1, "maxLength": 80 },
         "skills": { "type": "array" },
         "budgetKes": { "type": "number" },
-        "status": { "type": "string", "enum": ["draft", "pending", "published", "active", "completed", "rejected", "reported", "removed"] },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft", "pending", "published", "open_for_proposals", "under_proposal_review",
+            "shortlisted", "assigned", "active", "in_progress", "submitted_for_review",
+            "under_review", "corrections_requested", "resubmitted", "approved",
+            "completed", "cancelled", "disputed", "rejected", "reported", "removed"
+          ]
+        },
         "deadline": { "type": "string", "maxLength": 64 },
+        "expectedDeliveryFormat": { "type": "string", "maxLength": 240 },
+        "additionalInstructions": { "type": "string", "maxLength": 3000 },
+        "referenceAttachments": { "type": "array" },
+        "proposalCount": { "type": "number" },
+        "universalLinkCode": { "type": "string", "maxLength": 64 },
+        "assignedWorkerUid": { "type": "string", "maxLength": 128 },
+        "assignedWorkerName": { "type": "string", "maxLength": 140 },
+        "assignedAt": { "type": "string", "maxLength": 64 },
         "reportReason": { "type": "string", "maxLength": 500 },
         "moderationNotes": { "type": "string", "maxLength": 1000 },
         "jobSource": { "type": "string", "enum": ["client", "admin_staff"] },
@@ -1110,6 +1135,148 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["transactionId", "referralId", "referrerUid", "referredClientUid", "referralCode", "taskId", "amountUsd", "amountKes", "currency", "status", "createdAt", "updatedAt"]
+    },
+    "SystemSupportSettings": {
+      "title": "SystemSupportSettings",
+      "description": "Global WhatsApp Customer Support Desk configuration and active support agent roster.",
+      "type": "object",
+      "properties": {
+        "settingId": { "type": "string", "maxLength": 64 },
+        "whatsappEnabled": { "type": "boolean" },
+        "whatsappNumber": { "type": "string", "maxLength": 40 },
+        "countryCode": { "type": "string", "maxLength": 16 },
+        "whatsappLink": { "type": "string", "maxLength": 160 },
+        "welcomeMessage": { "type": "string", "maxLength": 500 },
+        "prefilledMessage": { "type": "string", "maxLength": 500 },
+        "supportHours": { "type": "string", "maxLength": 160 },
+        "availabilityStatus": { "type": "string", "enum": ["online", "away", "offline"] },
+        "activeAgents": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["settingId", "whatsappEnabled", "whatsappNumber", "countryCode", "whatsappLink", "welcomeMessage", "prefilledMessage", "supportHours", "availabilityStatus", "activeAgents", "updatedAt"]
+    },
+    "UniversalLink": {
+      "title": "UniversalLink",
+      "description": "Cross-browser and cross-device canonical production link record (zero PII).",
+      "type": "object",
+      "properties": {
+        "linkId": { "type": "string", "maxLength": 128 },
+        "shortCode": { "type": "string", "maxLength": 32 },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "targetPath": { "type": "string", "maxLength": 320 },
+        "canonicalUrl": { "type": "string", "maxLength": 500 },
+        "shortUrl": { "type": "string", "maxLength": 500 },
+        "accessScope": { "type": "string" },
+        "singleUse": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "expired", "revoked", "consumed"] },
+        "openedCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["linkId", "shortCode", "entityType", "entityId", "targetPath", "canonicalUrl", "shortUrl", "accessScope", "singleUse", "status", "openedCount", "createdAt", "updatedAt"]
+    },
+    "TaskProposal": {
+      "title": "TaskProposal",
+      "description": "Structured worker proposal with execution approach, delivery estimate, skills, and attachments.",
+      "type": "object",
+      "properties": {
+        "proposalId": { "type": "string", "maxLength": 128 },
+        "taskId": { "type": "string", "maxLength": 128 },
+        "workerUid": { "type": "string", "maxLength": 128 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "amountKes": { "type": "number" },
+        "proposedApproach": { "type": "string", "maxLength": 4000 },
+        "estimatedDeliveryTime": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["submitted", "pending", "under_review", "shortlisted", "accepted", "rejected", "withdrawn"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["proposalId", "taskId", "workerUid", "clientId", "amountKes", "proposedApproach", "estimatedDeliveryTime", "status", "createdAt", "updatedAt"]
+    },
+    "TaskDocument": {
+      "title": "TaskDocument",
+      "description": "Versioned task reference, proposal attachment, deliverable submission, or dispute evidence document metadata.",
+      "type": "object",
+      "properties": {
+        "docId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["task_reference", "proposal_attachment", "deliverable_submission", "dispute_evidence"] },
+        "taskId": { "type": "string", "maxLength": 128 },
+        "version": { "type": "number" },
+        "fileName": { "type": "string", "maxLength": 220 },
+        "extension": { "type": "string", "maxLength": 24 },
+        "mimeType": { "type": "string", "maxLength": 160 },
+        "sizeBytes": { "type": "number" },
+        "storagePath": { "type": "string", "maxLength": 400 },
+        "storageUrl": { "type": "string", "maxLength": 1000 },
+        "uploadedByUid": { "type": "string", "maxLength": 128 },
+        "uploadedByRole": { "type": "string", "enum": ["client", "worker", "super_admin", "staff"] },
+        "accessScope": { "type": "string", "enum": ["authenticated", "participants"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["docId", "category", "taskId", "version", "fileName", "extension", "mimeType", "sizeBytes", "storagePath", "storageUrl", "uploadedByUid", "uploadedByRole", "accessScope", "createdAt", "updatedAt"]
+    },
+    "TaskReview": {
+      "title": "TaskReview",
+      "description": "Immutable client or administrator deliverable review decision.",
+      "type": "object",
+      "properties": {
+        "reviewId": { "type": "string", "maxLength": 128 },
+        "assignmentId": { "type": "string", "maxLength": 128 },
+        "taskId": { "type": "string", "maxLength": 128 },
+        "reviewerUid": { "type": "string", "maxLength": 128 },
+        "reviewerRole": { "type": "string", "enum": ["client", "worker", "super_admin", "staff"] },
+        "decision": { "type": "string", "enum": ["approve", "corrections_requested", "reject", "mark_completed"] },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reviewId", "assignmentId", "taskId", "reviewerUid", "reviewerRole", "decision", "createdAt"]
+    },
+    "TaskComment": {
+      "title": "TaskComment",
+      "description": "Workspace comment thread entry between client, assigned worker, and staff.",
+      "type": "object",
+      "properties": {
+        "commentId": { "type": "string", "maxLength": 128 },
+        "taskId": { "type": "string", "maxLength": 128 },
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorRole": { "type": "string", "enum": ["client", "worker", "super_admin", "staff"] },
+        "body": { "type": "string", "maxLength": 3000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["commentId", "taskId", "authorUid", "authorRole", "body", "createdAt"]
+    },
+    "TaskNotification": {
+      "title": "TaskNotification",
+      "description": "Structured task, proposal, deadline, and workspace event notification.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "maxLength": 128 },
+        "taskId": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 600 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "taskId", "eventType", "title", "message", "read", "createdAt"]
+    },
+    "TaskActivityLog": {
+      "title": "TaskActivityLog",
+      "description": "Immutable task lifecycle and workspace audit event.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "maxLength": 128 },
+        "taskId": { "type": "string", "maxLength": 128 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorRole": { "type": "string", "enum": ["client", "worker", "super_admin", "staff", "system"] },
+        "action": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "taskId", "actorUid", "actorRole", "action", "summary", "createdAt"]
     }
   },
   "firestore": {
@@ -1308,6 +1475,46 @@
     "/referral_transactions/{transactionId}": {
       "schema": { "$ref": "#/entities/ReferralTransaction" },
       "description": "Deterministic idempotent referral reward ledger records."
+    },
+    "/systemSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSupportSettings" },
+      "description": "Platform-wide support configuration including WhatsApp Customer Support Desk and agent roster."
+    },
+    "/universal_links/{linkId}": {
+      "schema": { "$ref": "#/entities/UniversalLink" },
+      "description": "Canonical cross-browser/cross-device links and open analytics (zero PII)."
+    },
+    "/task_proposals/{proposalId}": {
+      "schema": { "$ref": "#/entities/TaskProposal" },
+      "description": "Structured worker proposals on published tasks."
+    },
+    "/task_documents/{docId}": {
+      "schema": { "$ref": "#/entities/TaskDocument" },
+      "description": "Versioned task, proposal, deliverable, and dispute document metadata."
+    },
+    "/task_assignments/{assignmentId}": {
+      "schema": { "$ref": "#/entities/AssignmentRecord" },
+      "description": "Structured mirrored assignment lifecycle records."
+    },
+    "/task_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/WorkSubmission" },
+      "description": "Structured versioned deliverable submission records."
+    },
+    "/task_reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/TaskReview" },
+      "description": "Immutable deliverable review decisions."
+    },
+    "/task_comments/{commentId}": {
+      "schema": { "$ref": "#/entities/TaskComment" },
+      "description": "Workspace comments between client, worker, and staff."
+    },
+    "/task_notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/TaskNotification" },
+      "description": "Structured task, proposal, and deadline notifications."
+    },
+    "/task_activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/TaskActivityLog" },
+      "description": "Immutable task lifecycle and workspace audit trail."
     }
   }
 }

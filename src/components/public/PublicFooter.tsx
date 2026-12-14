@@ -166,14 +166,12 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
               onClick={(e) => handleLinkClick(e, '/contact')}
               className="py-1.5 hover:text-white transition-colors cursor-pointer"
             >
-              Contact Support
+              WhatsApp Support Desk
             </a>
-            <a
-              href={`mailto:${cleanEmail}`}
-              className="py-1.5 text-[13px] text-[#a9bcd3] hover:text-white transition-colors break-all"
-            >
-              {cleanEmail}
-            </a>
+            <span className="pt-1 text-[11px] uppercase tracking-[0.06em] text-[#8faac9]">
+              Verification &amp; Security Email
+            </span>
+            <span className="text-[12px] text-[#a9bcd3] break-all">{cleanEmail}</span>
           </div>
         </div>
       </div>
@@ -183,7 +181,7 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
           &copy; {year} {cleanName}. All marketplace records secured via verified accounts.
         </span>
         <span>
-          Official Platform Email:{' '}
+          Account Verification &amp; Security Email:{' '}
           <a href={`mailto:${cleanEmail}`} className="text-white hover:underline break-all">
             {cleanEmail}
           </a>

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
 import { buildLoginWithNextUrl, buildRegisterWithNextUrl } from '../../lib/universalLinks';
+import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { PublicFooter } from '../public/PublicFooter';
 import { PublicHeader } from '../public/PublicHeader';
 
@@ -190,8 +191,17 @@ export function UniversalLinkErrorView({
             )}
           </div>
 
-          <div className="pt-4 border-t border-[#e8eef5] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#6d7e95]">
-            <span>Support: {OFFICIAL_PLATFORM_EMAIL}</span>
+          <WhatsAppSupportWidget
+            variant="inline"
+            category="Universal Link Support"
+            title="Need Help Opening This Link?"
+            description="Chat with SWAS TASKS Customer Support on WhatsApp if your invitation or workspace link expired or cannot resolve."
+            fallbackPath="/contact"
+            onNavigate={onNavigate}
+          />
+
+          <div className="pt-3 border-t border-[#e8eef5] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#6d7e95]">
+            <span>Account security &amp; verification email: {OFFICIAL_PLATFORM_EMAIL}</span>
             <span>Cross-Browser Universal Access</span>
           </div>
         </div>

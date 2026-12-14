@@ -25,6 +25,11 @@ import {
   getVerificationCooldownSeconds,
 } from '../../lib/firebase';
 import {
+  COUNTRY_DIAL_OPTIONS,
+  normalizeInternationalPhone,
+  sanitizeDialCode,
+} from '../../lib/phone';
+import {
   fetchRegistrationStatus,
   registerPublicAccount,
   validateReferralCodePublic,
@@ -32,6 +37,7 @@ import {
 } from '../../services/firestoreService';
 import { extractNextPathFromSearch } from '../../lib/universalLinks';
 import type { PlatformSetting } from '../../types/admin';
+import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
 import { PublicFooter } from '../public/PublicFooter';
 import { PublicHeader } from '../public/PublicHeader';
@@ -41,19 +47,6 @@ interface PublicRegisterViewProps {
   onNavigate: (path: string) => void;
   onRegistered: (redirectTo: string) => void;
 }
-
-const COUNTRY_OPTIONS = [
-  { code: 'KE', label: 'Kenya (+254)', name: 'Kenya' },
-  { code: 'UG', label: 'Uganda (+256)', name: 'Uganda' },
-  { code: 'TZ', label: 'Tanzania (+255)', name: 'Tanzania' },
-  { code: 'RW', label: 'Rwanda (+250)', name: 'Rwanda' },
-  { code: 'NG', label: 'Nigeria (+234)', name: 'Nigeria' },
-  { code: 'GH', label: 'Ghana (+233)', name: 'Ghana' },
-  { code: 'ZA', label: 'South Africa (+27)', name: 'South Africa' },
-  { code: 'GB', label: 'United Kingdom (+44)', name: 'United Kingdom' },
-  { code: 'US', label: 'United States (+1)', name: 'United States' },
-  { code: 'OTHER', label: 'Other International (+)', name: 'International' },
-];
 
 function splitFullName(raw: string): { firstName: string; lastName: string } {
   const cleaned = raw.trim().replace(/\s+/g, ' ');
@@ -88,7 +81,8 @@ export function PublicRegisterView({
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [countryCode, setCountryCode] = useState('KE');
+  const [countryIso, setCountryIso] = useState('KE');
+  const [dialCode, setDialCode] = useState('+254');
   const [region, setRegion] = useState('');
   const [town, setTown] = useState('');
 
@@ -269,9 +263,12 @@ export function PublicRegisterView({
     };
   }, [referralCode, accountType]);
 
+  const normalizedPhoneResult = normalizeInternationalPhone(phone, dialCode);
+
   const buildPayload = () => {
     const { firstName, lastName } = splitFullName(fullName);
-    const countryObj = COUNTRY_OPTIONS.find((c) => c.code === countryCode);
+    const countryObj = COUNTRY_DIAL_OPTIONS.find((c) => c.iso === countryIso);
+    const phoneCheck = normalizeInternationalPhone(phone, dialCode);
     const skills = skillsInput
       .split(',')
       .map((s) => s.trim())
@@ -282,7 +279,9 @@ export function PublicRegisterView({
       accountType,
       firstName,
       lastName,
-      phone: phone.trim(),
+      phone: phoneCheck.ok ? phoneCheck.e164 : phone.trim(),
+      phoneNumber: phoneCheck.ok ? phoneCheck.e164 : phone.trim(),
+      countryCode: phoneCheck.ok ? phoneCheck.countryCode : sanitizeDialCode(dialCode) || '+254',
       country: countryObj?.name || 'Kenya',
       region: region.trim(),
       town: town.trim(),
@@ -329,8 +328,9 @@ export function PublicRegisterView({
     if (!firstName || !lastName) {
       return 'Please enter your full name.';
     }
-    if (phone.trim().length < 5) {
-      return 'Please enter a valid phone number including country code.';
+    const phoneCheck = normalizeInternationalPhone(phone, dialCode);
+    if (!phoneCheck.ok) {
+      return phoneCheck.error || 'Please enter a valid international phone number.';
     }
     if (!region.trim() || !town.trim()) {
       return 'Please enter both your county/region and town/city.';
@@ -630,16 +630,20 @@ export function PublicRegisterView({
                   <p>1. Check your Spam, Junk, or Promotions folder.</p>
                   <p>2. Make sure {verificationPending.email} is spelled correctly.</p>
                   <p>
-                    3. Need support? Contact{' '}
-                    <a
-                      href={`mailto:${OFFICIAL_PLATFORM_EMAIL}`}
-                      className="font-mono text-[#1265c8] hover:underline"
-                    >
-                      {OFFICIAL_PLATFORM_EMAIL}
-                    </a>
-                    .
+                    3. Email verification links originate from{' '}
+                    <span className="font-mono text-[#172b46]">{OFFICIAL_PLATFORM_EMAIL}</span>. For
+                    live customer support, chat with our team on WhatsApp below.
                   </p>
                 </div>
+
+                <WhatsAppSupportWidget
+                  variant="inline"
+                  category="Email Verification Help"
+                  title="Need Help Verifying Your Account?"
+                  description="Having trouble receiving your verification email? Chat with SWAS TASKS Support on WhatsApp."
+                  fallbackPath="/contact"
+                  onNavigate={onNavigate}
+                />
 
                 <div className="space-y-2.5">
                   <button
@@ -868,37 +872,78 @@ export function PublicRegisterView({
                   </div>
 
                   <div>
-                    <label htmlFor="reg-phone" className="block swas-label mb-1.5">
-                      Phone Number *
+                    <label htmlFor="reg-country" className="block swas-label mb-1.5">
+                      Country &amp; Dial Code *
                     </label>
-                    <input
-                      id="reg-phone"
-                      type="tel"
-                      required
-                      autoComplete="tel"
-                      value={phone}
-                      onChange={(e) => setPhone(e.target.value)}
-                      placeholder="+254712345678"
-                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
-                    />
+                    <div className="flex gap-2">
+                      <select
+                        id="reg-country"
+                        value={countryIso}
+                        onChange={(e) => {
+                          const nextIso = e.target.value;
+                          setCountryIso(nextIso);
+                          const opt = COUNTRY_DIAL_OPTIONS.find((c) => c.iso === nextIso);
+                          if (opt && opt.iso !== 'OTHER') {
+                            setDialCode(opt.dialCode);
+                          }
+                        }}
+                        className="flex-1 min-w-0 px-3 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      >
+                        {COUNTRY_DIAL_OPTIONS.map((c) => (
+                          <option key={c.iso} value={c.iso}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        aria-label="Country dial code"
+                        value={dialCode}
+                        onChange={(e) => setDialCode(sanitizeDialCode(e.target.value) || '+')}
+                        disabled={countryIso !== 'OTHER'}
+                        placeholder="+254"
+                        className="w-20 px-2.5 py-2.5 swas-input font-mono text-center bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] disabled:opacity-80 focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
                   </div>
 
-                  <div>
-                    <label htmlFor="reg-country" className="block swas-label mb-1.5">
-                      Country *
+                  <div className="sm:col-span-2">
+                    <label htmlFor="reg-phone" className="block swas-label mb-1.5">
+                      Phone Number (International E.164) *
                     </label>
-                    <select
-                      id="reg-country"
-                      value={countryCode}
-                      onChange={(e) => setCountryCode(e.target.value)}
-                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
-                    >
-                      {COUNTRY_OPTIONS.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex items-stretch">
+                      <span className="inline-flex items-center px-3 rounded-l-[9px] border border-r-0 border-[#d7e2ef] bg-[#eef3fa] text-[13px] font-mono text-[#172b46] shrink-0">
+                        {dialCode || '+'}
+                      </span>
+                      <input
+                        id="reg-phone"
+                        type="tel"
+                        required
+                        autoComplete="tel"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        placeholder={
+                          COUNTRY_DIAL_OPTIONS.find((c) => c.iso === countryIso)?.example ||
+                          '712345678'
+                        }
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-r-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                    {phone.trim() ? (
+                      normalizedPhoneResult.ok ? (
+                        <p className="mt-1 text-[11px] text-[#15966b] font-mono">
+                          Normalized E.164: {normalizedPhoneResult.e164}
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-[11px] text-[#d34552]">
+                          {normalizedPhoneResult.error}
+                        </p>
+                      )
+                    ) : (
+                      <p className="mt-1 text-[11px] text-[#5b6d85]">
+                        Required for account notifications and client/worker onboarding.
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1287,6 +1332,13 @@ export function PublicRegisterView({
           setPolicyModalDoc(null);
           onNavigate(`/policies/${slug}`);
         }}
+      />
+
+      <WhatsAppSupportWidget
+        variant="floating"
+        category="Account Registration"
+        fallbackPath="/contact"
+        onNavigate={onNavigate}
       />
     </div>
   );

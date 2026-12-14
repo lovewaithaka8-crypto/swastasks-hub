@@ -13,7 +13,9 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Copy,
   CreditCard,
+  Edit3,
   ExternalLink,
   FileCheck2,
   FilePlus2,
@@ -31,9 +33,11 @@ import {
   Megaphone,
   Menu,
   MessageSquare,
+  Paperclip,
   Printer,
   Receipt,
   RotateCcw,
+  Save,
   Search,
   Send,
   Settings,
@@ -43,9 +47,15 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
+import { buildPublicTaskUrl, OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
 import type { PolicyDocument } from '../../data/policies';
+import {
+  COUNTRY_DIAL_OPTIONS,
+  normalizeInternationalPhone,
+  sanitizeDialCode,
+} from '../../lib/phone';
+import { copyUniversalLinkToClipboard } from '../../lib/universalLinks';
 
 const CLIENT_POLICY_TITLES: Record<string, string> = {
   'terms-and-conditions': 'Terms & Conditions',
@@ -55,6 +65,8 @@ const CLIENT_POLICY_TITLES: Record<string, string> = {
 };
 import {
   createClientTask,
+  fetchMarketplaceDocuments,
+  fetchMarketplaceProposals,
   markNotificationRead,
   openMarketplaceDispute,
   respondToBid,
@@ -62,6 +74,7 @@ import {
   sendMarketplaceMessage,
   submitMarketplaceTicket,
   subscribeFilteredCollection,
+  updateClientTask,
   updatePublicProfile,
 } from '../../services/firestoreService';
 import type {
@@ -74,14 +87,19 @@ import type {
   PaymentArrangement,
   SupportTicket,
   TaskCategory,
+  TaskDocumentRecord,
+  TaskProposal,
   TaskRecord,
   TransactionRecord,
   WalletRecord,
   WorkSubmission,
 } from '../../types/admin';
 import { ClientReferralsView } from '../client/ClientReferralsView';
+import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { ClientPayoutHub } from '../finance/ClientPayoutHub';
 import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
+import { DocumentManagerPanel } from './DocumentManagerPanel';
+import { TaskWorkspaceView } from './TaskWorkspaceView';
 
 export type ClientTab =
   | 'overview'
@@ -352,16 +370,28 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
   // Jobs & Openings sub-tab
   const [jobsSubTab, setJobsSubTab] = useState<'find_jobs' | 'applications' | 'assigned' | 'completed'>('find_jobs');
 
-  // Post a task form
+  // Post / Edit task form
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [taskTitle, setTaskTitle] = useState('');
   const [taskCategory, setTaskCategory] = useState('');
   const [taskBudget, setTaskBudget] = useState('');
   const [taskDeadline, setTaskDeadline] = useState('');
   const [taskSkills, setTaskSkills] = useState('');
   const [taskDesc, setTaskDesc] = useState('');
+  const [taskExpectedFormat, setTaskExpectedFormat] = useState('');
+  const [taskAdditionalInstructions, setTaskAdditionalInstructions] = useState('');
+  const [taskRefDocs, setTaskRefDocs] = useState<TaskDocumentRecord[]>([]);
+  const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
+
+  // Structured proposals & delivery workspace
+  const [structuredProposals, setStructuredProposals] = useState<TaskProposal[]>([]);
+  const [proposalDocsMap, setProposalDocsMap] = useState<Record<string, TaskDocumentRecord[]>>({});
+  const [activeWorkspaceAssignmentId, setActiveWorkspaceAssignmentId] = useState<string | null>(null);
 
   // Filters
-  const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | 'published' | 'pending' | 'active' | 'completed'>('all');
+  const [taskStatusFilter, setTaskStatusFilter] = useState<
+    'all' | 'draft' | 'published' | 'open_for_proposals' | 'pending' | 'active' | 'completed' | 'cancelled'
+  >('all');
 
   // Review / Dispute modals
   const [reviewTarget, setReviewTarget] = useState<{
@@ -387,8 +417,11 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
   const [ticketDesc, setTicketDesc] = useState('');
 
   // Profile & security form
-  const [profPhone, setProfPhone] = useState(userProfile?.phone || '');
-  const [profCountry, setProfCountry] = useState(userProfile?.country || '');
+  const [profDialCode, setProfDialCode] = useState(
+    sanitizeDialCode(userProfile?.countryCode || '+254') || '+254'
+  );
+  const [profPhone, setProfPhone] = useState(userProfile?.phoneNumber || userProfile?.phone || '');
+  const [profCountry, setProfCountry] = useState(userProfile?.country || 'Kenya');
   const [profRegion, setProfRegion] = useState(userProfile?.region || '');
   const [profTown, setProfTown] = useState(userProfile?.town || '');
   const [profBusinessName, setProfBusinessName] = useState(
@@ -423,8 +456,9 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
   }, [mobileMenuOpen, profileMenuOpen, reviewTarget, disputeAssignment, receiptTx]);
 
   useEffect(() => {
-    setProfPhone(userProfile?.phone || '');
-    setProfCountry(userProfile?.country || '');
+    setProfDialCode(sanitizeDialCode(userProfile?.countryCode || '+254') || '+254');
+    setProfPhone(userProfile?.phoneNumber || userProfile?.phone || '');
+    setProfCountry(userProfile?.country || 'Kenya');
     setProfRegion(userProfile?.region || '');
     setProfTown(userProfile?.town || '');
     setProfBusinessName(clientProfile?.companyName || userProfile?.businessName || '');
@@ -471,6 +505,22 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
       for (const u of unsubs) u();
     };
   }, [uid]);
+
+  useEffect(() => {
+    if (!uid) return;
+    fetchMarketplaceProposals()
+      .then((list) => setStructuredProposals(list))
+      .catch(() => undefined);
+  }, [uid, bids.length]);
+
+  const proposalMetaMap = useMemo(() => {
+    const map = new Map<string, TaskProposal>();
+    for (const p of structuredProposals) {
+      const key = p.bidId || p.proposalId;
+      if (key) map.set(key, p);
+    }
+    return map;
+  }, [structuredProposals]);
 
   const availableCategories = useMemo(() => {
     const dynamic = categories.map((c) => c.name).filter(Boolean);
@@ -647,11 +697,44 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
 
   const switchTab = (tab: ClientTab) => {
     setActiveTab(tab);
+    setActiveWorkspaceAssignmentId(null);
     setMobileMenuOpen(false);
     setProfileMenuOpen(false);
     const navMatch = CLIENT_SIDEBAR_GROUPS.flatMap((g) => g.items).find((i) => i.id === tab);
     if (navMatch) {
       window.history.pushState({}, '', navMatch.path);
+    }
+  };
+
+  const resetTaskComposer = () => {
+    setEditingTaskId(null);
+    setTaskTitle('');
+    setTaskBudget('');
+    setTaskDeadline('');
+    setTaskSkills('');
+    setTaskDesc('');
+    setTaskExpectedFormat('');
+    setTaskAdditionalInstructions('');
+    setTaskRefDocs([]);
+  };
+
+  const openTaskForEditing = async (task: TaskRecord) => {
+    setEditingTaskId(task.taskId);
+    setTaskTitle(task.title);
+    setTaskCategory(task.category || availableCategories[0] || 'Data & Research');
+    setTaskBudget(String(task.budgetKes || ''));
+    setTaskDeadline(task.deadline ? task.deadline.slice(0, 10) : '');
+    setTaskSkills((task.skills || []).join(', '));
+    setTaskDesc(task.description || '');
+    setTaskExpectedFormat(task.expectedDeliveryFormat || '');
+    setTaskAdditionalInstructions(task.additionalInstructions || '');
+    setTaskRefDocs([]);
+    switchTab('post_task');
+    try {
+      const docs = await fetchMarketplaceDocuments({ taskId: task.taskId });
+      setTaskRefDocs(docs.filter((d) => d.category === 'task_reference'));
+    } catch {
+      // ignore initial doc fetch error
     }
   };
 
@@ -674,13 +757,12 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     onNavigate('/');
   };
 
-  const handlePostTask = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitTaskBrief = async (saveAsDraft: boolean) => {
     if (busyAction) return;
     setFeedback(null);
     const budgetKes = Number(taskBudget);
-    if (!taskTitle.trim() || !taskDesc.trim() || !Number.isFinite(budgetKes) || budgetKes < 50) {
-      setFeedback({ type: 'err', text: 'Enter a valid title, description, and minimum budget of KES 50.' });
+    if (!taskTitle.trim() || !taskDesc.trim() || !Number.isFinite(budgetKes) || budgetKes < 100) {
+      setFeedback({ type: 'err', text: 'Enter a valid title, description, and minimum budget of KES 100.' });
       return;
     }
     setBusyAction(true);
@@ -689,25 +771,110 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
-      await createClientTask({
-        title: taskTitle.trim(),
-        description: taskDesc.trim(),
-        category: taskCategory || availableCategories[0] || 'Data & Research',
-        skills,
-        budgetKes,
-        deadline: taskDeadline || undefined,
-      });
-      setTaskTitle('');
-      setTaskBudget('');
-      setTaskDeadline('');
-      setTaskSkills('');
-      setTaskDesc('');
-      setFeedback({ type: 'ok', text: 'Task brief submitted successfully to SWAS TASKS moderation.' });
-      switchTab('my_tasks');
+      const attachmentMeta = taskRefDocs
+        .filter((d) => d.isSuperseded !== true)
+        .map((d) => ({
+          docId: d.docId,
+          fileName: d.fileName,
+          extension: d.extension || d.fileName.split('.').pop() || 'file',
+          sizeBytes: d.sizeBytes,
+          mimeType: d.mimeType,
+          category: d.category,
+        }));
+
+      if (editingTaskId) {
+        const res = await updateClientTask(editingTaskId, {
+          title: taskTitle.trim(),
+          description: taskDesc.trim(),
+          category: taskCategory || availableCategories[0] || 'Data & Research',
+          skills,
+          budgetKes,
+          deadline: taskDeadline || undefined,
+          expectedDeliveryFormat: taskExpectedFormat.trim() || undefined,
+          additionalInstructions: taskAdditionalInstructions.trim() || undefined,
+          referenceAttachments: attachmentMeta.length > 0 ? attachmentMeta : undefined,
+          status: saveAsDraft ? 'draft' : 'published',
+        });
+        if (saveAsDraft) {
+          setFeedback({
+            type: 'ok',
+            text: `Draft "${res.task.title}" saved. Upload reference files below or click Publish when ready.`,
+          });
+        } else {
+          resetTaskComposer();
+          setFeedback({ type: 'ok', text: 'Task brief updated and published successfully.' });
+          switchTab('my_tasks');
+        }
+      } else {
+        const res = await createClientTask({
+          title: taskTitle.trim(),
+          description: taskDesc.trim(),
+          category: taskCategory || availableCategories[0] || 'Data & Research',
+          skills,
+          budgetKes,
+          deadline: taskDeadline || undefined,
+          expectedDeliveryFormat: taskExpectedFormat.trim() || undefined,
+          additionalInstructions: taskAdditionalInstructions.trim() || undefined,
+          saveAsDraft,
+        });
+        if (saveAsDraft) {
+          setEditingTaskId(res.task.taskId);
+          setFeedback({
+            type: 'ok',
+            text: 'Draft saved! You can now attach reference files below and publish when ready.',
+          });
+        } else {
+          resetTaskComposer();
+          setFeedback({ type: 'ok', text: 'Task brief submitted successfully to SWAS TASKS.' });
+          switchTab('my_tasks');
+        }
+      }
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to post task.' });
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to save task.' });
     } finally {
       setBusyAction(false);
+    }
+  };
+
+  const handlePostTask = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitTaskBrief(false);
+  };
+
+  const handleCancelClientTask = async (task: TaskRecord) => {
+    if (busyAction) return;
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await updateClientTask(task.taskId, { status: 'cancelled' });
+      setFeedback({ type: 'ok', text: `Task "${task.title}" cancelled.` });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to cancel task.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handlePublishDraftTask = async (task: TaskRecord) => {
+    if (busyAction) return;
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await updateClientTask(task.taskId, { status: 'published' });
+      setFeedback({ type: 'ok', text: `Draft "${task.title}" published.` });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to publish draft.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleLoadProposalDocs = async (proposalId: string) => {
+    try {
+      const docs = await fetchMarketplaceDocuments({ proposalId });
+      setProposalDocsMap((prev) => ({ ...prev, [proposalId]: docs }));
+    } catch {
+      // ignore load failure
     }
   };
 
@@ -819,8 +986,16 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     setBusyAction(true);
     setFeedback(null);
     try {
+      const normalized = normalizeInternationalPhone(profPhone, profDialCode || '+254');
+      if (!normalized.ok) {
+        setFeedback({ type: 'err', text: normalized.error || 'Enter a valid international phone number.' });
+        setBusyAction(false);
+        return;
+      }
       await updatePublicProfile({
-        phone: profPhone.trim(),
+        phone: normalized.e164,
+        phoneNumber: normalized.e164,
+        countryCode: normalized.countryCode,
         country: profCountry.trim(),
         region: profRegion.trim(),
         town: profTown.trim(),
@@ -1229,6 +1404,16 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
             </div>
           ) : null}
 
+          {/* 0. DELIVERY WORKSPACE OVERLAY */}
+          {activeWorkspaceAssignmentId ? (
+            <TaskWorkspaceView
+              assignmentId={activeWorkspaceAssignmentId}
+              viewerRoleOverride="client"
+              onBack={() => setActiveWorkspaceAssignmentId(null)}
+              onNavigate={onNavigate}
+            />
+          ) : (
+            <>
           {/* 1. OVERVIEW */}
           {activeTab === 'overview' ? (
             <div className="space-y-6">
@@ -1501,11 +1686,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                     </p>
                   ) : (
                     <p>
-                      Automated M-Pesa STK Push activation is currently disabled until Daraja API credentials are provisioned on the backend server. Your client workspace and task publishing remain governed by Compliance &amp; Client Management verification. Contact{' '}
-                      <a href={`mailto:${OFFICIAL_PLATFORM_EMAIL}`} className="text-[#1265c8] font-medium hover:underline">
-                        {OFFICIAL_PLATFORM_EMAIL}
-                      </a>{' '}
-                      or open a support ticket if your organization requires expedited verification.
+                      Automated M-Pesa STK Push activation is currently disabled until Daraja API credentials are provisioned on the backend server. Your client workspace and task publishing remain governed by Compliance &amp; Client Management verification. Contact our customer support team via WhatsApp below for live onboarding assistance ({OFFICIAL_PLATFORM_EMAIL} handles account verification &amp; security notices).
                     </p>
                   )}
                 </div>
@@ -1516,7 +1697,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                     onClick={() => switchTab('support')}
                     className="px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
                   >
-                    Request Verification Review
+                    Open Support &amp; WhatsApp Desk
                   </button>
                   <button
                     type="button"
@@ -1530,129 +1711,211 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
             </div>
           ) : null}
 
-          {/* 3. POST A TASK */}
+          {/* 3. POST / EDIT TASK */}
           {activeTab === 'post_task' ? (
-            <div className="max-w-3xl swas-card rounded-[14px] p-6 md:p-8">
-              <h2 className="swas-heading-section">Publish a New Task Brief</h2>
-              <p className="swas-desc mt-1">
-                Submitted briefs undergo moderation before appearing publicly to verified SWAS TASKS workers.
-              </p>
-
-              <form onSubmit={handlePostTask} className="mt-6 space-y-5">
-                <div>
-                  <label htmlFor="task-title" className="block swas-label mb-1.5">
-                    Task Title *
-                  </label>
-                  <input
-                    id="task-title"
-                    type="text"
-                    required
-                    value={taskTitle}
-                    onChange={(e) => setTaskTitle(e.target.value)}
-                    placeholder="e.g. Clean and enrich 500 Nairobi B2B leads in Google Sheets"
-                    className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
-                  />
-                </div>
-
-                <div className="grid sm:grid-cols-3 gap-4">
+            <div className="max-w-3xl space-y-5">
+              <div className="swas-card rounded-[14px] p-6 md:p-8">
+                <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
-                    <label htmlFor="task-category" className="block swas-label mb-1.5">
-                      Category *
-                    </label>
-                    <select
-                      id="task-category"
-                      value={taskCategory}
-                      onChange={(e) => setTaskCategory(e.target.value)}
-                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
-                    >
-                      {availableCategories.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
+                    <h2 className="swas-heading-section">
+                      {editingTaskId ? 'Edit Task Brief & Attachments' : 'Publish a New Task Brief'}
+                    </h2>
+                    <p className="swas-desc mt-1">
+                      Define clear acceptance criteria, delivery format, and attach reference files for qualified workers.
+                    </p>
                   </div>
-
-                  <div>
-                    <label htmlFor="task-budget" className="block swas-label mb-1.5">
-                      Budget (KES) *
-                    </label>
-                    <input
-                      id="task-budget"
-                      type="number"
-                      min={50}
-                      required
-                      value={taskBudget}
-                      onChange={(e) => setTaskBudget(e.target.value)}
-                      placeholder="3500"
-                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
-                    />
-                  </div>
-
-                  <div>
-                    <label htmlFor="task-deadline" className="block swas-label mb-1.5">
-                      Target Deadline
-                    </label>
-                    <input
-                      id="task-deadline"
-                      type="date"
-                      value={taskDeadline}
-                      onChange={(e) => setTaskDeadline(e.target.value)}
-                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="task-skills" className="block swas-label mb-1.5">
-                    Required Skills (comma-separated)
-                  </label>
-                  <input
-                    id="task-skills"
-                    type="text"
-                    value={taskSkills}
-                    onChange={(e) => setTaskSkills(e.target.value)}
-                    placeholder="Spreadsheets, Data Verification, Research"
-                    className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="task-desc" className="block swas-label mb-1.5">
-                    Detailed Scope & Deliverable Expectations *
-                  </label>
-                  <textarea
-                    id="task-desc"
-                    required
-                    rows={5}
-                    value={taskDesc}
-                    onChange={(e) => setTaskDesc(e.target.value)}
-                    placeholder="Specify clear acceptance criteria, file format, milestones, and timelines..."
-                    className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
-                  />
-                </div>
-
-                <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-[12px] text-[#5b6d85]">
-                    Governed by{' '}
+                  {editingTaskId ? (
                     <button
                       type="button"
-                      onClick={() => openPolicySlug('task-posting')}
-                      className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                      onClick={resetTaskComposer}
+                      className="px-3 py-1.5 rounded-[8px] border border-[#dce5f0] text-[12px] font-semibold text-[#42556f] hover:bg-[#f3f6fa] cursor-pointer"
                     >
-                      Task Posting Rules
+                      New Brief Instead
                     </button>
-                  </span>
-                  <button
-                    type="submit"
-                    disabled={busyAction}
-                    className="px-6 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-2 disabled:opacity-60 cursor-pointer"
-                  >
-                    <FilePlus2 className="w-4 h-4" />
-                    <span>{busyAction ? 'Submitting...' : 'Submit Task Brief'}</span>
-                  </button>
+                  ) : null}
                 </div>
-              </form>
+
+                <form onSubmit={handlePostTask} className="mt-6 space-y-5">
+                  <div>
+                    <label htmlFor="task-title" className="block swas-label mb-1.5">
+                      Task Title *
+                    </label>
+                    <input
+                      id="task-title"
+                      type="text"
+                      required
+                      value={taskTitle}
+                      onChange={(e) => setTaskTitle(e.target.value)}
+                      placeholder="e.g. Clean and enrich 500 Nairobi B2B leads in Google Sheets"
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    />
+                  </div>
+
+                  <div className="grid sm:grid-cols-3 gap-4">
+                    <div>
+                      <label htmlFor="task-category" className="block swas-label mb-1.5">
+                        Category *
+                      </label>
+                      <select
+                        id="task-category"
+                        value={taskCategory}
+                        onChange={(e) => setTaskCategory(e.target.value)}
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      >
+                        {availableCategories.map((c) => (
+                          <option key={c} value={c}>
+                            {c}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label htmlFor="task-budget" className="block swas-label mb-1.5">
+                        Budget (KES) *
+                      </label>
+                      <input
+                        id="task-budget"
+                        type="number"
+                        min={100}
+                        required
+                        value={taskBudget}
+                        onChange={(e) => setTaskBudget(e.target.value)}
+                        placeholder="3500"
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="task-deadline" className="block swas-label mb-1.5">
+                        Target Deadline
+                      </label>
+                      <input
+                        id="task-deadline"
+                        type="date"
+                        value={taskDeadline}
+                        onChange={(e) => setTaskDeadline(e.target.value)}
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div>
+                      <label htmlFor="task-skills" className="block swas-label mb-1.5">
+                        Required Skills (comma-separated)
+                      </label>
+                      <input
+                        id="task-skills"
+                        type="text"
+                        value={taskSkills}
+                        onChange={(e) => setTaskSkills(e.target.value)}
+                        placeholder="Spreadsheets, Data Verification, Research"
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="task-format" className="block swas-label mb-1.5">
+                        Expected Delivery Format
+                      </label>
+                      <input
+                        id="task-format"
+                        type="text"
+                        value={taskExpectedFormat}
+                        onChange={(e) => setTaskExpectedFormat(e.target.value)}
+                        placeholder="e.g. Verified Excel workbook + PDF executive summary"
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="task-desc" className="block swas-label mb-1.5">
+                      Detailed Scope &amp; Deliverable Expectations *
+                    </label>
+                    <textarea
+                      id="task-desc"
+                      required
+                      rows={5}
+                      value={taskDesc}
+                      onChange={(e) => setTaskDesc(e.target.value)}
+                      placeholder="Specify clear acceptance criteria, file format, milestones, and timelines..."
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="task-notes" className="block swas-label mb-1.5">
+                      Additional Worker Instructions (Optional)
+                    </label>
+                    <textarea
+                      id="task-notes"
+                      rows={3}
+                      value={taskAdditionalInstructions}
+                      onChange={(e) => setTaskAdditionalInstructions(e.target.value)}
+                      placeholder="Share naming conventions, QA checklists, or source guidelines..."
+                      className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                    />
+                  </div>
+
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+                    <span className="text-[12px] text-[#5b6d85]">
+                      Governed by{' '}
+                      <button
+                        type="button"
+                        onClick={() => openPolicySlug('task-posting')}
+                        className="text-[#1265c8] hover:underline font-medium cursor-pointer"
+                      >
+                        Task Posting Rules
+                      </button>
+                    </span>
+                    <div className="flex flex-wrap gap-2.5">
+                      <button
+                        type="button"
+                        disabled={busyAction}
+                        onClick={() => void submitTaskBrief(true)}
+                        className="px-4 py-2.5 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#f3f6fa] inline-flex items-center gap-2 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                      >
+                        <Save className="w-4 h-4" />
+                        <span>{editingTaskId ? 'Save Draft & Attach Files' : 'Save Draft'}</span>
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={busyAction}
+                        className="px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-2 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                      >
+                        <FilePlus2 className="w-4 h-4" />
+                        <span>
+                          {busyAction
+                            ? 'Saving...'
+                            : editingTaskId
+                            ? 'Save & Publish Brief'
+                            : 'Submit Task Brief'}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+
+              {editingTaskId ? (
+                <DocumentManagerPanel
+                  taskId={editingTaskId}
+                  category="task_reference"
+                  documents={taskRefDocs}
+                  canUpload
+                  canReplace
+                  title="Task Reference Attachments"
+                  subtitle="Attach brief PDFs, spreadsheets, templates, or images directly to this task"
+                  emptyLabel="No reference attachments uploaded yet. Add optional guidelines or source datasets."
+                  onDocumentsChange={setTaskRefDocs}
+                />
+              ) : (
+                <div className="rounded-[12px] bg-[#f7faff] border border-[#dce5f0] p-4 text-[12px] text-[#42556f]">
+                  Click <strong>Save Draft</strong> if you want to upload PDF, Excel, Word, or image reference files to your task brief before publishing.
+                </div>
+              )}
             </div>
           ) : null}
 
@@ -1661,25 +1924,39 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
             <div className="space-y-4">
               <div className="swas-card rounded-[13px] p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-2">
-                  {(['all', 'published', 'pending', 'active', 'completed'] as const).map((st) => (
+                  {(
+                    [
+                      'all',
+                      'draft',
+                      'published',
+                      'open_for_proposals',
+                      'pending',
+                      'active',
+                      'completed',
+                      'cancelled',
+                    ] as const
+                  ).map((st) => (
                     <button
                       key={st}
                       type="button"
                       onClick={() => setTaskStatusFilter(st)}
-                      className={`px-3 py-1.5 rounded-[8px] text-[12px] font-semibold capitalize cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-[8px] text-[12px] font-semibold capitalize whitespace-nowrap cursor-pointer ${
                         taskStatusFilter === st
                           ? 'bg-[#1265c8] text-white'
                           : 'bg-[#f3f6fa] text-[#42556f] hover:bg-[#e9f2ff]'
                       }`}
                     >
-                      {st}
+                      {st.replace(/_/g, ' ')}
                     </button>
                   ))}
                 </div>
                 <button
                   type="button"
-                  onClick={() => switchTab('post_task')}
-                  className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => {
+                    resetTaskComposer();
+                    switchTab('post_task');
+                  }}
+                  className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   <FilePlus2 className="w-4 h-4" />
                   <span>New Task</span>
@@ -1694,8 +1971,14 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
               ) : (
                 <div className="grid gap-4">
                   {filteredTasks.map((t) => {
-                    const taskBidCount = bids.filter((b) => b.taskId === t.taskId).length;
+                    const taskBidCount = Math.max(
+                      bids.filter((b) => b.taskId === t.taskId).length,
+                      Number(t.proposalCount || 0)
+                    );
                     const fundingBadge = t.fundingStatus || 'unfunded';
+                    const isEditable = ['draft', 'pending', 'published', 'open_for_proposals'].includes(
+                      (t.status || '').toLowerCase()
+                    );
                     return (
                       <div key={t.taskId} className="swas-card rounded-[13px] p-5">
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1707,7 +1990,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                                   t.status
                                 )}`}
                               >
-                                {t.status}
+                                {t.status.replace(/_/g, ' ')}
                               </span>
                               <span
                                 className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
@@ -1721,10 +2004,15 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                           </div>
                           <div className="text-right">
                             <p className="font-mono text-[16px] font-bold text-[#102b50]">{formatKes(t.budgetKes)}</p>
-                            <p className="swas-meta">{taskBidCount} bids received</p>
+                            <p className="swas-meta">{taskBidCount} proposals received</p>
                           </div>
                         </div>
                         <p className="mt-2.5 swas-body line-clamp-2">{t.description}</p>
+                        {t.expectedDeliveryFormat ? (
+                          <p className="mt-1.5 text-[12px] text-[#42556f]">
+                            <strong className="text-[#172b46]">Delivery Format:</strong> {t.expectedDeliveryFormat}
+                          </p>
+                        ) : null}
                         <div className="mt-3 rounded-[9px] bg-[#f9fbfe] border border-[#dce5f0] p-3 grid sm:grid-cols-3 gap-2 text-[12px]">
                           <div>
                             <span className="text-[#5b6d85]">Payment Terms:</span>{' '}
@@ -1756,15 +2044,64 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                           <span>
                             Posted {formatDate(t.createdAt)}
                             {t.deadline ? ` · Due ${formatDate(t.deadline)}` : ''}
-                            {t.approvalRequired === false ? ' · Approval optional' : ' · Approval gate active'}
+                            {t.referenceAttachments && t.referenceAttachments.length > 0
+                              ? ` · ${t.referenceAttachments.length} attachment(s)`
+                              : ''}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => switchTab('bids')}
-                            className="text-[#1265c8] font-semibold hover:underline cursor-pointer"
-                          >
-                            View Proposals &rarr;
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void copyUniversalLinkToClipboard(buildPublicTaskUrl(t.taskId)).then((ok) => {
+                                  if (ok) {
+                                    setCopiedTaskId(t.taskId);
+                                    window.setTimeout(() => setCopiedTaskId(null), 2000);
+                                  }
+                                });
+                              }}
+                              className="px-2.5 py-1 rounded-[7px] border border-[#dce5f0] text-[#42556f] font-semibold hover:bg-[#f3f6fa] inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Copy className="w-3 h-3" />
+                              <span>{copiedTaskId === t.taskId ? 'Link Copied' : 'Universal Link'}</span>
+                            </button>
+                            {isEditable ? (
+                              <button
+                                type="button"
+                                onClick={() => void openTaskForEditing(t)}
+                                className="px-2.5 py-1 rounded-[7px] bg-[#e9f2ff] text-[#1265c8] font-semibold hover:bg-[#dcebff] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Edit / Files</span>
+                              </button>
+                            ) : null}
+                            {t.status === 'draft' ? (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => void handlePublishDraftTask(t)}
+                                className="px-2.5 py-1 rounded-[7px] bg-[#15966b] text-white font-semibold hover:bg-[#117a57] cursor-pointer"
+                              >
+                                Publish Draft
+                              </button>
+                            ) : null}
+                            {isEditable ? (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => void handleCancelClientTask(t)}
+                                className="px-2.5 py-1 rounded-[7px] border border-[#f1c7c7] text-[#d34552] font-semibold hover:bg-[#fff0f0] cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => switchTab('bids')}
+                              className="text-[#1265c8] font-semibold hover:underline cursor-pointer"
+                            >
+                              View Proposals &rarr;
+                            </button>
+                          </div>
                         </div>
                       </div>
                     );
@@ -1967,58 +2304,107 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                   <p className="swas-desc mt-1">Once your tasks are published, worker bids will appear here.</p>
                 </div>
               ) : (
-                sortedBids.map((bid) => (
-                  <div key={bid.bidId} className="swas-card rounded-[13px] p-5 space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="swas-heading-section">{bid.taskTitle}</h3>
-                          <span
-                            className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
-                              bid.status
-                            )}`}
-                          >
-                            {bid.status}
-                          </span>
+                sortedBids.map((bid) => {
+                  const meta = proposalMetaMap.get(bid.bidId);
+                  const loadedDocs = proposalDocsMap[bid.bidId];
+                  return (
+                    <div key={bid.bidId} className="swas-card rounded-[13px] p-5 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="swas-heading-section">{bid.taskTitle}</h3>
+                            <span
+                              className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                meta?.status || bid.status
+                              )}`}
+                            >
+                              {(meta?.status || bid.status).replace(/_/g, ' ')}
+                            </span>
+                          </div>
+                          <p className="swas-meta mt-1">
+                            Submitted by <strong className="text-[#172b46]">{bid.workerName}</strong>
+                            {meta?.workerTitle ? ` (${meta.workerTitle})` : ''} on {formatDate(bid.createdAt)}
+                          </p>
                         </div>
-                        <p className="swas-meta mt-1">
-                          Submitted by <strong className="text-[#172b46]">{bid.workerName}</strong> on{' '}
-                          {formatDate(bid.createdAt)}
-                        </p>
+                        <div className="text-right">
+                          <p className="font-mono text-[17px] font-bold text-[#1265c8]">{formatKes(bid.amountKes)}</p>
+                          {meta?.estimatedDeliveryTime ? (
+                            <p className="swas-meta">Est. Delivery: {meta.estimatedDeliveryTime}</p>
+                          ) : null}
+                        </div>
                       </div>
-                      <div className="text-right">
-                        <p className="font-mono text-[17px] font-bold text-[#1265c8]">{formatKes(bid.amountKes)}</p>
-                      </div>
+
+                      <p className="text-[14px] text-[#42556f] bg-[#f9fbfe] border border-[#e1e8f2] rounded-[9px] p-3.5 whitespace-pre-line">
+                        {meta?.proposedApproach || bid.proposal}
+                      </p>
+
+                      {meta ? (
+                        <div className="rounded-[9px] bg-[#f7faff] border border-[#dce5f0] p-3 space-y-1.5 text-[12px] text-[#42556f]">
+                          {meta.relevantExperience ? (
+                            <p>
+                              <strong className="text-[#172b46]">Relevant Experience:</strong> {meta.relevantExperience}
+                            </p>
+                          ) : null}
+                          {meta.matchingSkills && meta.matchingSkills.length > 0 ? (
+                            <p>
+                              <strong className="text-[#172b46]">Matching Skills:</strong> {meta.matchingSkills.join(' · ')}
+                            </p>
+                          ) : null}
+                          {meta.comments ? (
+                            <p>
+                              <strong className="text-[#172b46]">Notes:</strong> {meta.comments}
+                            </p>
+                          ) : null}
+                          {meta.attachmentIds && meta.attachmentIds.length > 0 && !loadedDocs ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleLoadProposalDocs(bid.bidId)}
+                              className="inline-flex items-center gap-1.5 text-[#1265c8] font-semibold hover:underline cursor-pointer"
+                            >
+                              <Paperclip className="w-3.5 h-3.5" />
+                              <span>Inspect {meta.attachmentIds.length} Proposal Attachment(s)</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {loadedDocs ? (
+                        <DocumentManagerPanel
+                          taskId={bid.taskId}
+                          proposalId={bid.bidId}
+                          category="proposal_attachment"
+                          documents={loadedDocs}
+                          canUpload={false}
+                          title="Proposal Attachments"
+                          emptyLabel="No files attached to this proposal."
+                        />
+                      ) : null}
+
+                      {bid.status === 'pending' ? (
+                        <div className="flex flex-wrap gap-2.5 pt-1">
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleBidDecision(bid.bidId, 'accept')}
+                            className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-4 h-4" />
+                            <span>Accept Bid &amp; Assign</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleBidDecision(bid.bidId, 'reject')}
+                            className="px-4 py-2 bg-white border border-[#f1c7c7] text-[#d34552] swas-btn-text rounded-[9px] hover:bg-[#fff0f0] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                          >
+                            <XCircle className="w-4 h-4" />
+                            <span>Decline</span>
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
-
-                    <p className="text-[14px] text-[#42556f] bg-[#f9fbfe] border border-[#e1e8f2] rounded-[9px] p-3.5 whitespace-pre-line">
-                      {bid.proposal}
-                    </p>
-
-                    {bid.status === 'pending' ? (
-                      <div className="flex flex-wrap gap-2.5 pt-1">
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => void handleBidDecision(bid.bidId, 'accept')}
-                          className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-                        >
-                          <CheckCircle2 className="w-4 h-4" />
-                          <span>Accept Bid &amp; Assign</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busyAction}
-                          onClick={() => void handleBidDecision(bid.bidId, 'reject')}
-                          className="px-4 py-2 bg-white border border-[#f1c7c7] text-[#d34552] swas-btn-text rounded-[9px] hover:bg-[#fff0f0] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-                        >
-                          <XCircle className="w-4 h-4" />
-                          <span>Decline</span>
-                        </button>
-                      </div>
-                    ) : null}
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           ) : null}
@@ -2094,11 +2480,19 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                         <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
+                            onClick={() => setActiveWorkspaceAssignmentId(asg.assignmentId)}
+                            className="px-3.5 py-1.5 rounded-[8px] swas-btn-primary text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <ClipboardCheck className="w-3.5 h-3.5" />
+                            <span>Open Delivery Workspace</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => {
                               setSelectedAssignmentId(asg.assignmentId);
                               switchTab('messages');
                             }}
-                            className="px-3.5 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold hover:bg-[#dcebff] inline-flex items-center gap-1.5 cursor-pointer"
+                            className="px-3.5 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold hover:bg-[#dcebff] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                           >
                             <MessageSquare className="w-3.5 h-3.5" />
                             <span>Message Worker</span>
@@ -2566,12 +2960,22 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
 
           {/* 15. HELP & SUPPORT */}
           {activeTab === 'support' ? (
-            <div className="grid lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-5 swas-card rounded-[13px] p-6">
-                <h2 className="swas-heading-section">Open a Support Ticket</h2>
-                <p className="swas-desc mt-1">
-                  Tickets are routed directly to Client Management &amp; Support specialists ({OFFICIAL_PLATFORM_EMAIL}).
-                </p>
+            <div className="space-y-6">
+              <WhatsAppSupportWidget
+                variant="inline"
+                category="Client Workspace Support"
+                title="Primary Support Desk — Chat on WhatsApp"
+                description={`WhatsApp is our primary customer support channel for task posting, escrow funding, withdrawals, and delivery reviews. Account verification and security notices continue via ${OFFICIAL_PLATFORM_EMAIL}.`}
+                showAgentRoster
+                onNavigate={onNavigate}
+              />
+
+              <div className="grid lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-5 swas-card rounded-[13px] p-6">
+                  <h2 className="swas-heading-section">Open a Support Ticket</h2>
+                  <p className="swas-desc mt-1">
+                    Log an auditable case ticket inside Client Management for formal task or escrow reviews.
+                  </p>
                 <form onSubmit={handleSubmitTicket} className="mt-5 space-y-4">
                   <div>
                     <label className="block swas-label mb-1">Subject *</label>
@@ -2645,6 +3049,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                   </div>
                 )}
               </div>
+              </div>
             </div>
           ) : null}
 
@@ -2663,14 +3068,38 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                       className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
                     />
                   </div>
-                  <div>
-                    <label className="block swas-label mb-1">Phone Number</label>
-                    <input
-                      type="tel"
-                      value={profPhone}
-                      onChange={(e) => setProfPhone(e.target.value)}
-                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
-                    />
+                  <div className="sm:col-span-2">
+                    <label className="block swas-label mb-1">Phone Number (International E.164)</label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <select
+                        value={profDialCode}
+                        onChange={(e) => setProfDialCode(e.target.value)}
+                        className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                      >
+                        {COUNTRY_DIAL_OPTIONS.map((opt) => (
+                          <option key={opt.iso} value={opt.dialCode}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="tel"
+                        value={profPhone}
+                        onChange={(e) => setProfPhone(e.target.value)}
+                        placeholder="0712345678 or +254712345678"
+                        className="sm:col-span-2 px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                      />
+                    </div>
+                    {profPhone.trim() ? (
+                      <p className="mt-1 text-[11px] text-[#5b6d85]">
+                        {(() => {
+                          const res = normalizeInternationalPhone(profPhone, profDialCode || '+254');
+                          return res.ok
+                            ? `Normalized WhatsApp / SMS number: ${res.e164}`
+                            : res.error;
+                        })()}
+                      </p>
+                    ) : null}
                   </div>
                   <div>
                     <label className="block swas-label mb-1">Country</label>
@@ -2807,6 +3236,8 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
               </div>
             </div>
           ) : null}
+            </>
+          )}
         </main>
       </div>
 
@@ -3012,6 +3443,13 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
           setPolicyModalDoc(null);
           onNavigate(`/policies/${slug}`);
         }}
+      />
+
+      <WhatsAppSupportWidget
+        variant="floating"
+        category="Client Workspace"
+        fallbackPath="/client/support"
+        onNavigate={onNavigate}
       />
     </div>
   );

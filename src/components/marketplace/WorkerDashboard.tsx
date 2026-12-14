@@ -11,9 +11,12 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Copy,
   CreditCard,
+  Edit3,
   ExternalLink,
   FileCheck2,
+  FileText,
   Gavel,
   HelpCircle,
   Home,
@@ -23,6 +26,7 @@ import {
   Megaphone,
   Menu,
   MessageSquare,
+  Paperclip,
   Search,
   Send,
   Settings,
@@ -31,9 +35,15 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
+import { buildPublicTaskUrl, OFFICIAL_PLATFORM_EMAIL } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
 import type { PolicyDocument } from '../../data/policies';
+import {
+  COUNTRY_DIAL_OPTIONS,
+  normalizeInternationalPhone,
+  sanitizeDialCode,
+} from '../../lib/phone';
+import { copyUniversalLinkToClipboard } from '../../lib/universalLinks';
 
 const WORKER_POLICY_TITLES: Record<string, string> = {
   'workplace-operating-rules': 'Workplace Operating Rules',
@@ -42,6 +52,8 @@ const WORKER_POLICY_TITLES: Record<string, string> = {
   'user-conduct': 'User Conduct Policy',
 };
 import {
+  fetchMarketplaceDocuments,
+  fetchMarketplaceProposals,
   markNotificationRead,
   openMarketplaceDispute,
   requestWorkerWithdrawal,
@@ -49,9 +61,10 @@ import {
   sendMarketplaceMessage,
   submitAssignmentWork,
   submitMarketplaceTicket,
-  submitWorkerBid,
+  submitStructuredProposal,
   subscribeFilteredCollection,
   updatePublicProfile,
+  updateStructuredProposal,
 } from '../../services/firestoreService';
 import type {
   AdminNotification,
@@ -63,13 +76,18 @@ import type {
   PaymentArrangement,
   SupportTicket,
   TaskCategory,
+  TaskDocumentRecord,
+  TaskProposal,
   TaskRecord,
   TransactionRecord,
   WalletRecord,
   WithdrawalRequest,
   WorkSubmission,
 } from '../../types/admin';
+import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
+import { DocumentManagerPanel } from './DocumentManagerPanel';
+import { TaskWorkspaceView } from './TaskWorkspaceView';
 
 export type WorkerTab =
   | 'overview'
@@ -297,12 +315,30 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   // Browse filters
   const [taskSearch, setTaskSearch] = useState('');
   const [taskCategoryFilter, setTaskCategoryFilter] = useState('');
+  const [minBudgetFilter, setMinBudgetFilter] = useState('');
+  const [maxBudgetFilter, setMaxBudgetFilter] = useState('');
+  const [skillFilter, setSkillFilter] = useState('');
+  const [deadlineBeforeFilter, setDeadlineBeforeFilter] = useState('');
+  const [taskSort, setTaskSort] = useState<'newest' | 'budget_desc' | 'budget_asc' | 'deadline_asc'>('newest');
   const [recommendedOnly, setRecommendedOnly] = useState(false);
 
-  // Bid modal
+  // Task detail + reference files modal & workspace view
+  const [detailTask, setDetailTask] = useState<TaskRecord | null>(null);
+  const [detailTaskDocs, setDetailTaskDocs] = useState<TaskDocumentRecord[]>([]);
+  const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
+  const [activeWorkspaceAssignmentId, setActiveWorkspaceAssignmentId] = useState<string | null>(null);
+
+  // Structured proposals
+  const [structuredProposals, setStructuredProposals] = useState<TaskProposal[]>([]);
+  const [proposalDocsMap, setProposalDocsMap] = useState<Record<string, TaskDocumentRecord[]>>({});
   const [bidTask, setBidTask] = useState<TaskRecord | null>(null);
+  const [editingProposal, setEditingProposal] = useState<TaskProposal | null>(null);
   const [bidAmount, setBidAmount] = useState('');
   const [bidProposal, setBidProposal] = useState('');
+  const [bidExperience, setBidExperience] = useState('');
+  const [bidSkillsText, setBidSkillsText] = useState('');
+  const [bidDeliveryTime, setBidDeliveryTime] = useState('3 days');
+  const [bidComments, setBidComments] = useState('');
 
   // Deliverable submit modal
   const [submitAssignment, setSubmitAssignment] = useState<AssignmentRecord | null>(null);
@@ -334,7 +370,10 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   const [profExp, setProfExp] = useState(userProfile?.experience || '');
   const [profSkills, setProfSkills] = useState((userProfile?.skills || []).join(', '));
   const [profPortfolio, setProfPortfolio] = useState(userProfile?.portfolioUrl || '');
-  const [profPhone, setProfPhone] = useState(userProfile?.phone || '');
+  const [profDialCode, setProfDialCode] = useState(
+    sanitizeDialCode(userProfile?.countryCode || '+254') || '+254'
+  );
+  const [profPhone, setProfPhone] = useState(userProfile?.phoneNumber || userProfile?.phone || '');
   const [profTown, setProfTown] = useState(userProfile?.town || '');
   const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
   const [newEmailInput, setNewEmailInput] = useState('');
@@ -347,7 +386,15 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   }, [initialTab]);
 
   useEffect(() => {
-    if (!mobileMenuOpen && !profileMenuOpen && !bidTask && !submitAssignment && !disputeAssignment) {
+    if (
+      !mobileMenuOpen &&
+      !profileMenuOpen &&
+      !bidTask &&
+      !editingProposal &&
+      !detailTask &&
+      !submitAssignment &&
+      !disputeAssignment
+    ) {
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -355,13 +402,15 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
         setMobileMenuOpen(false);
         setProfileMenuOpen(false);
         setBidTask(null);
+        setEditingProposal(null);
+        setDetailTask(null);
         setSubmitAssignment(null);
         setDisputeAssignment(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileMenuOpen, profileMenuOpen, bidTask, submitAssignment, disputeAssignment]);
+  }, [mobileMenuOpen, profileMenuOpen, bidTask, editingProposal, detailTask, submitAssignment, disputeAssignment]);
 
   useEffect(() => {
     if (!uid) return;
@@ -382,7 +431,8 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
     setProfExp(userProfile?.experience || '');
     setProfSkills((userProfile?.skills || []).join(', '));
     setProfPortfolio(userProfile?.portfolioUrl || '');
-    setProfPhone(userProfile?.phone || '');
+    setProfDialCode(sanitizeDialCode(userProfile?.countryCode || '+254') || '+254');
+    setProfPhone(userProfile?.phoneNumber || userProfile?.phone || '');
     setProfTown(userProfile?.town || '');
   }, [userProfile]);
 
@@ -427,6 +477,26 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
       for (const u of unsubs) u();
     };
   }, [uid]);
+
+  const reloadProposals = () => {
+    if (!uid) return;
+    fetchMarketplaceProposals()
+      .then((list) => setStructuredProposals(list))
+      .catch(() => undefined);
+  };
+
+  useEffect(() => {
+    reloadProposals();
+  }, [uid, bids.length]);
+
+  const proposalMetaMap = useMemo(() => {
+    const map = new Map<string, TaskProposal>();
+    for (const p of structuredProposals) {
+      const key = p.bidId || p.proposalId;
+      if (key) map.set(key, p);
+    }
+    return map;
+  }, [structuredProposals]);
 
   const assignments = useMemo(() => {
     const map = new Map<string, AssignmentRecord>();
@@ -493,10 +563,28 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
 
   const filteredTasks = useMemo(() => {
     const q = taskSearch.trim().toLowerCase();
+    const skillQ = skillFilter.trim().toLowerCase();
+    const minB = minBudgetFilter ? Number(minBudgetFilter) : null;
+    const maxB = maxBudgetFilter ? Number(maxBudgetFilter) : null;
     return [...publishedTasks]
       .filter((t) => {
         if (taskCategoryFilter && t.category.toLowerCase() !== taskCategoryFilter.toLowerCase()) {
           return false;
+        }
+        if (minB !== null && Number.isFinite(minB) && Number(t.budgetKes || 0) < minB) {
+          return false;
+        }
+        if (maxB !== null && Number.isFinite(maxB) && Number(t.budgetKes || 0) > maxB) {
+          return false;
+        }
+        if (deadlineBeforeFilter && t.deadline && t.deadline.slice(0, 10) > deadlineBeforeFilter) {
+          return false;
+        }
+        if (skillQ) {
+          const hasMatchingSkill = (t.skills || []).some((s) => s.toLowerCase().includes(skillQ));
+          if (!hasMatchingSkill && !(t.description || '').toLowerCase().includes(skillQ)) {
+            return false;
+          }
         }
         if (recommendedOnly && workerSkillsLower.length > 0) {
           const matchesSkill = (t.skills || []).some((s) =>
@@ -513,8 +601,24 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
           (t.skills || []).some((s) => s.toLowerCase().includes(q))
         );
       })
-      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  }, [publishedTasks, taskSearch, taskCategoryFilter, recommendedOnly, workerSkillsLower]);
+      .sort((a, b) => {
+        if (taskSort === 'budget_desc') return Number(b.budgetKes || 0) - Number(a.budgetKes || 0);
+        if (taskSort === 'budget_asc') return Number(a.budgetKes || 0) - Number(b.budgetKes || 0);
+        if (taskSort === 'deadline_asc') return (a.deadline || '9999').localeCompare(b.deadline || '9999');
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+  }, [
+    publishedTasks,
+    taskSearch,
+    taskCategoryFilter,
+    minBudgetFilter,
+    maxBudgetFilter,
+    skillFilter,
+    deadlineBeforeFilter,
+    taskSort,
+    recommendedOnly,
+    workerSkillsLower,
+  ]);
 
   const savedTasksList = useMemo(
     () => publishedTasks.filter((t) => savedTaskIds.includes(t.taskId)),
@@ -572,11 +676,32 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
 
   const switchTab = (tab: WorkerTab) => {
     setActiveTab(tab);
+    setActiveWorkspaceAssignmentId(null);
     setMobileMenuOpen(false);
     setProfileMenuOpen(false);
     const navMatch = WORKER_SIDEBAR_GROUPS.flatMap((g) => g.items).find((i) => i.id === tab);
     if (navMatch) {
       window.history.pushState({}, '', navMatch.path);
+    }
+  };
+
+  const openTaskDetailsModal = async (task: TaskRecord) => {
+    setDetailTask(task);
+    setDetailTaskDocs([]);
+    try {
+      const docs = await fetchMarketplaceDocuments({ taskId: task.taskId });
+      setDetailTaskDocs(docs.filter((d) => d.category === 'task_reference'));
+    } catch {
+      // ignore initial doc load error
+    }
+  };
+
+  const loadProposalDocs = async (proposalId: string) => {
+    try {
+      const docs = await fetchMarketplaceDocuments({ proposalId });
+      setProposalDocsMap((prev) => ({ ...prev, [proposalId]: docs }));
+    } catch {
+      // ignore
     }
   };
 
@@ -601,27 +726,70 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
 
   const handleSubmitBid = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busyAction || !bidTask) return;
+    if (busyAction || (!bidTask && !editingProposal)) return;
     const amountKes = Number(bidAmount);
-    if (!Number.isFinite(amountKes) || amountKes < 50 || bidProposal.trim().length < 10) {
-      setFeedback({ type: 'err', text: 'Enter a valid KES amount (min 50) and detailed proposal.' });
+    if (!Number.isFinite(amountKes) || amountKes < 50 || bidProposal.trim().length < 15) {
+      setFeedback({
+        type: 'err',
+        text: 'Enter a valid KES amount (min 50) and proposed approach (at least 15 characters).',
+      });
+      return;
+    }
+    if (!bidDeliveryTime.trim()) {
+      setFeedback({ type: 'err', text: 'Specify your estimated delivery timeline.' });
       return;
     }
     setBusyAction(true);
     setFeedback(null);
     try {
-      await submitWorkerBid({
-        taskId: bidTask.taskId,
-        amountKes,
-        proposal: bidProposal.trim(),
-      });
-      setBidTask(null);
+      const matchingSkills = bidSkillsText
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const parsedDays = parseInt(bidDeliveryTime, 10);
+      const estimatedDeliveryDays =
+        Number.isFinite(parsedDays) && parsedDays >= 1 && parsedDays <= 365 ? parsedDays : undefined;
+
+      if (editingProposal) {
+        await updateStructuredProposal(editingProposal.proposalId, {
+          amountKes,
+          proposedApproach: bidProposal.trim(),
+          relevantExperience: bidExperience.trim(),
+          matchingSkills,
+          estimatedDeliveryTime: bidDeliveryTime.trim(),
+          estimatedDeliveryDays,
+          comments: bidComments.trim(),
+        });
+        setEditingProposal(null);
+        setFeedback({ type: 'ok', text: 'Structured proposal updated successfully.' });
+      } else if (bidTask) {
+        const res = await submitStructuredProposal({
+          taskId: bidTask.taskId,
+          amountKes,
+          proposedApproach: bidProposal.trim(),
+          relevantExperience: bidExperience.trim() || undefined,
+          matchingSkills,
+          estimatedDeliveryTime: bidDeliveryTime.trim(),
+          estimatedDeliveryDays,
+          comments: bidComments.trim() || undefined,
+        });
+        setBidTask(null);
+        setFeedback({
+          type: 'ok',
+          text: 'Structured proposal submitted! You can attach supporting files from My Bids.',
+        });
+        void loadProposalDocs(res.proposal.proposalId);
+      }
       setBidAmount('');
       setBidProposal('');
-      setFeedback({ type: 'ok', text: 'Proposal submitted to client successfully.' });
+      setBidExperience('');
+      setBidSkillsText('');
+      setBidDeliveryTime('3 days');
+      setBidComments('');
+      reloadProposals();
       switchTab('my_bids');
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to submit bid.' });
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to save proposal.' });
     } finally {
       setBusyAction(false);
     }
@@ -631,7 +799,12 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
     setBusyAction(true);
     setFeedback(null);
     try {
-      await respondToBid(bidId, 'withdraw');
+      if (proposalMetaMap.has(bidId)) {
+        await updateStructuredProposal(bidId, { withdraw: true });
+      } else {
+        await respondToBid(bidId, 'withdraw');
+      }
+      reloadProposals();
       setFeedback({ type: 'ok', text: 'Proposal withdrawn.' });
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to withdraw bid.' });
@@ -767,6 +940,12 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
     setBusyAction(true);
     setFeedback(null);
     try {
+      const normalized = normalizeInternationalPhone(profPhone, profDialCode || '+254');
+      if (!normalized.ok) {
+        setFeedback({ type: 'err', text: normalized.error || 'Enter a valid international phone number.' });
+        setBusyAction(false);
+        return;
+      }
       const skills = profSkills
         .split(',')
         .map((s) => s.trim())
@@ -777,7 +956,9 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
         experience: profExp.trim(),
         skills,
         portfolioUrl: profPortfolio.trim(),
-        phone: profPhone.trim(),
+        phone: normalized.e164,
+        phoneNumber: normalized.e164,
+        countryCode: normalized.countryCode,
         town: profTown.trim(),
       });
       await refreshProfile();
@@ -1174,6 +1355,16 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
             </div>
           ) : null}
 
+          {/* 0. TASK DELIVERY WORKSPACE */}
+          {activeWorkspaceAssignmentId ? (
+            <TaskWorkspaceView
+              assignmentId={activeWorkspaceAssignmentId}
+              viewerRoleOverride="worker"
+              onBack={() => setActiveWorkspaceAssignmentId(null)}
+              onNavigate={onNavigate}
+            />
+          ) : (
+            <>
           {/* 1. OVERVIEW */}
           {activeTab === 'overview' ? (
             <div className="space-y-6">
@@ -1314,38 +1505,86 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
           {activeTab === 'find_tasks' || activeTab === 'saved_tasks' ? (
             <div className="space-y-5">
               {activeTab === 'find_tasks' ? (
-                <div className="swas-card rounded-[13px] p-4 grid sm:grid-cols-4 gap-3 items-center">
-                  <div className="sm:col-span-2 relative">
-                    <Search className="w-4 h-4 text-[#75869d] absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="search"
-                      value={taskSearch}
-                      onChange={(e) => setTaskSearch(e.target.value)}
-                      placeholder="Filter by title, skills, or brief keywords..."
-                      className="w-full pl-9 pr-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
-                    />
+                <div className="swas-card rounded-[13px] p-4 space-y-3">
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 items-center">
+                    <div className="sm:col-span-2 relative">
+                      <Search className="w-4 h-4 text-[#75869d] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="search"
+                        value={taskSearch}
+                        onChange={(e) => setTaskSearch(e.target.value)}
+                        placeholder="Filter by title, skills, or brief keywords..."
+                        className="w-full pl-9 pr-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                      />
+                    </div>
+                    <select
+                      value={taskCategoryFilter}
+                      onChange={(e) => setTaskCategoryFilter(e.target.value)}
+                      className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                    >
+                      <option value="">All Categories</option>
+                      {availableCategories.map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={taskSort}
+                      onChange={(e) =>
+                        setTaskSort(
+                          e.target.value as 'newest' | 'budget_desc' | 'budget_asc' | 'deadline_asc'
+                        )
+                      }
+                      className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                    >
+                      <option value="newest">Sort: Newest</option>
+                      <option value="budget_desc">Budget: High to Low</option>
+                      <option value="budget_asc">Budget: Low to High</option>
+                      <option value="deadline_asc">Deadline: Soonest</option>
+                    </select>
                   </div>
-                  <select
-                    value={taskCategoryFilter}
-                    onChange={(e) => setTaskCategoryFilter(e.target.value)}
-                    className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
-                  >
-                    <option value="">All Categories</option>
-                    {availableCategories.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                  <label className="inline-flex items-center gap-2 text-[13px] font-medium text-[#42556f] cursor-pointer">
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 items-center">
                     <input
-                      type="checkbox"
-                      checked={recommendedOnly}
-                      onChange={(e) => setRecommendedOnly(e.target.checked)}
-                      className="rounded border-[#d7e2ef] text-[#1265c8]"
+                      type="number"
+                      min={0}
+                      value={minBudgetFilter}
+                      onChange={(e) => setMinBudgetFilter(e.target.value)}
+                      placeholder="Min KES"
+                      className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
                     />
-                    <span>Match My Skills</span>
-                  </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={maxBudgetFilter}
+                      onChange={(e) => setMaxBudgetFilter(e.target.value)}
+                      placeholder="Max KES"
+                      className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                    />
+                    <input
+                      type="text"
+                      value={skillFilter}
+                      onChange={(e) => setSkillFilter(e.target.value)}
+                      placeholder="Filter by skill..."
+                      className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                    />
+                    <input
+                      type="date"
+                      value={deadlineBeforeFilter}
+                      onChange={(e) => setDeadlineBeforeFilter(e.target.value)}
+                      title="Deadline on or before"
+                      className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                    />
+                    <label className="inline-flex items-center gap-2 text-[13px] font-medium text-[#42556f] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={recommendedOnly}
+                        onChange={(e) => setRecommendedOnly(e.target.checked)}
+                        className="rounded border-[#d7e2ef] text-[#1265c8]"
+                      />
+                      <span>Match My Skills</span>
+                    </label>
+                  </div>
                 </div>
               ) : null}
 
@@ -1378,8 +1617,13 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                         </div>
                         <h3 className="swas-heading-card mt-1.5">{task.title}</h3>
                         <p className="swas-desc mt-2 line-clamp-3">{task.description}</p>
+                        {task.expectedDeliveryFormat ? (
+                          <p className="mt-2 text-[12px] text-[#42556f]">
+                            <strong className="text-[#172b46]">Format:</strong> {task.expectedDeliveryFormat}
+                          </p>
+                        ) : null}
                         {task.skills && task.skills.length > 0 ? (
-                          <p className="mt-2.5 text-[12px] text-[#5b6d85]">
+                          <p className="mt-2 text-[12px] text-[#5b6d85]">
                             Skills: <span className="text-[#172b46]">{task.skills.join(' · ')}</span>
                           </p>
                         ) : null}
@@ -1405,26 +1649,59 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                         </div>
                       </div>
 
-                      <div className="mt-4 pt-3 border-t border-[#e1e8f2] flex items-center justify-between gap-2">
+                      <div className="mt-4 pt-3 border-t border-[#e1e8f2] flex flex-wrap items-center justify-between gap-2">
                         <span className="swas-meta">
                           {task.clientName || 'Verified Client'} &middot; {formatDate(task.createdAt)}
                         </span>
-                        {alreadyBid ? (
-                          <span className="px-3 py-1.5 rounded-[8px] bg-[#eaf8f2] text-[#15966b] text-[12px] font-semibold">
-                            Bid Submitted
-                          </span>
-                        ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void openTaskDetailsModal(task)}
+                            className="px-2.5 py-1.5 rounded-[8px] border border-[#dce5f0] text-[#42556f] text-[12px] font-semibold hover:bg-[#f3f6fa] cursor-pointer"
+                          >
+                            Details &amp; Files
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
-                              setBidTask(task);
-                              setBidAmount(String(task.budgetKes));
+                              void copyUniversalLinkToClipboard(buildPublicTaskUrl(task.taskId)).then((ok) => {
+                                if (ok) {
+                                  setCopiedTaskId(task.taskId);
+                                  window.setTimeout(() => setCopiedTaskId(null), 2000);
+                                }
+                              });
                             }}
-                            className="px-3.5 py-1.5 swas-btn-primary swas-btn-text rounded-[8px] cursor-pointer"
+                            title="Copy Universal Task Link"
+                            className="p-1.5 rounded-[8px] border border-[#dce5f0] text-[#5b6d85] hover:text-[#1265c8] cursor-pointer"
                           >
-                            Submit Bid
+                            <Copy className="w-3.5 h-3.5" />
                           </button>
-                        )}
+                          {copiedTaskId === task.taskId ? (
+                            <span className="text-[11px] text-[#15966b] font-semibold">Copied</span>
+                          ) : null}
+                          {alreadyBid ? (
+                            <span className="px-3 py-1.5 rounded-[8px] bg-[#eaf8f2] text-[#15966b] text-[12px] font-semibold">
+                              Proposal Sent
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingProposal(null);
+                                setBidTask(task);
+                                setBidAmount(String(task.budgetKes));
+                                setBidProposal('');
+                                setBidExperience('');
+                                setBidSkillsText((task.skills || []).join(', '));
+                                setBidDeliveryTime('3 days');
+                                setBidComments('');
+                              }}
+                              className="px-3.5 py-1.5 swas-btn-primary swas-btn-text rounded-[8px] cursor-pointer"
+                            >
+                              Submit Proposal
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -1440,7 +1717,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
             </div>
           ) : null}
 
-          {/* 3. MY BIDS */}
+          {/* 3. MY BIDS & STRUCTURED PROPOSALS */}
           {activeTab === 'my_bids' ? (
             <div className="space-y-4">
               {sortedBids.length === 0 ? (
@@ -1448,39 +1725,109 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                   You have not submitted any bids yet.
                 </div>
               ) : (
-                sortedBids.map((b) => (
-                  <div key={b.bidId} className="swas-card rounded-[13px] p-5 space-y-3">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="swas-heading-section">{b.taskTitle}</h3>
-                          <span
-                            className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
-                              b.status
-                            )}`}
-                          >
-                            {b.status}
-                          </span>
+                sortedBids.map((b) => {
+                  const meta = proposalMetaMap.get(b.bidId);
+                  const proposalStatus = meta?.status || b.status;
+                  const canEditProposal = proposalStatus === 'pending' || proposalStatus === 'submitted';
+                  const loadedDocs = proposalDocsMap[b.bidId];
+                  return (
+                    <div key={b.bidId} className="swas-card rounded-[13px] p-5 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="swas-heading-section">{b.taskTitle}</h3>
+                            <span
+                              className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                proposalStatus
+                              )}`}
+                            >
+                              {proposalStatus.replace(/_/g, ' ')}
+                            </span>
+                          </div>
+                          <p className="swas-meta mt-1">
+                            Submitted {formatDate(b.createdAt)}
+                            {meta?.estimatedDeliveryTime ? ` · Est. Delivery: ${meta.estimatedDeliveryTime}` : ''}
+                          </p>
                         </div>
-                        <p className="swas-meta mt-1">Submitted {formatDate(b.createdAt)}</p>
+                        <p className="font-mono text-[16px] font-bold text-[#1265c8]">{formatKes(b.amountKes)}</p>
                       </div>
-                      <p className="font-mono text-[16px] font-bold text-[#1265c8]">{formatKes(b.amountKes)}</p>
+                      <p className="text-[14px] text-[#42556f] bg-[#f9fbfe] border border-[#e1e8f2] rounded-[9px] p-3.5 whitespace-pre-line">
+                        {meta?.proposedApproach || b.proposal}
+                      </p>
+                      {meta?.adminNote ? (
+                        <p className="text-[12px] text-[#9a6700] bg-[#fff8e6] border border-[#f0d590] rounded-[8px] p-2.5">
+                          <strong>Reviewer Note:</strong> {meta.adminNote}
+                        </p>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void loadProposalDocs(b.bidId)}
+                          className="px-3 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <Paperclip className="w-3.5 h-3.5" />
+                          <span>
+                            {loadedDocs
+                              ? `Attachments (${loadedDocs.length})`
+                              : `Manage Attachments${meta?.attachmentIds?.length ? ` (${meta.attachmentIds.length})` : ''}`}
+                          </span>
+                        </button>
+                        {canEditProposal && meta ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBidTask(null);
+                              setEditingProposal(meta);
+                              setBidAmount(String(meta.amountKes));
+                              setBidProposal(meta.proposedApproach || '');
+                              setBidExperience(meta.relevantExperience || '');
+                              setBidSkillsText((meta.matchingSkills || []).join(', '));
+                              setBidDeliveryTime(meta.estimatedDeliveryTime || '3 days');
+                              setBidComments(meta.comments || '');
+                            }}
+                            className="px-3 py-1.5 rounded-[8px] border border-[#dce5f0] text-[#172b46] text-[12px] font-semibold inline-flex items-center gap-1.5 hover:bg-[#f3f6fa] cursor-pointer"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            <span>Edit Proposal</span>
+                          </button>
+                        ) : null}
+                        {canEditProposal ? (
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleWithdrawBid(b.bidId)}
+                            className="px-3.5 py-1.5 bg-white border border-[#f1c7c7] text-[#d34552] rounded-[8px] text-[12px] font-semibold hover:bg-[#fff0f0] cursor-pointer"
+                          >
+                            Withdraw Proposal
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {loadedDocs ? (
+                        <DocumentManagerPanel
+                          taskId={b.taskId}
+                          proposalId={b.bidId}
+                          category="proposal_attachment"
+                          documents={loadedDocs}
+                          canUpload={canEditProposal}
+                          canReplace={canEditProposal}
+                          title="Proposal Supporting Files"
+                          subtitle="Attach portfolio samples, workplan docs, or certifications"
+                          emptyLabel="No files attached to this proposal yet."
+                          onDocumentsChange={(nextDocs) => {
+                            setProposalDocsMap((prev) => ({ ...prev, [b.bidId]: nextDocs }));
+                            if (canEditProposal && meta) {
+                              void updateStructuredProposal(b.bidId, {
+                                attachmentIds: nextDocs.filter((d) => !d.isSuperseded).map((d) => d.docId),
+                              }).catch(() => undefined);
+                            }
+                          }}
+                        />
+                      ) : null}
                     </div>
-                    <p className="text-[14px] text-[#42556f] bg-[#f9fbfe] border border-[#e1e8f2] rounded-[9px] p-3.5">
-                      {b.proposal}
-                    </p>
-                    {b.status === 'pending' ? (
-                      <button
-                        type="button"
-                        disabled={busyAction}
-                        onClick={() => void handleWithdrawBid(b.bidId)}
-                        className="px-3.5 py-1.5 bg-white border border-[#f1c7c7] text-[#d34552] rounded-[8px] text-[12px] font-semibold hover:bg-[#fff0f0] cursor-pointer"
-                      >
-                        Withdraw Proposal
-                      </button>
-                    ) : null}
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           ) : null}
@@ -1552,11 +1899,19 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                         <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
+                            onClick={() => setActiveWorkspaceAssignmentId(a.assignmentId)}
+                            className="px-3.5 py-1.5 rounded-[8px] swas-btn-primary text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                          >
+                            <ClipboardList className="w-3.5 h-3.5" />
+                            <span>Open Task Workspace</span>
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => {
                               setSelectedAssignmentId(a.assignmentId);
                               switchTab('messages');
                             }}
-                            className="px-3.5 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            className="px-3.5 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                           >
                             <MessageSquare className="w-3.5 h-3.5" />
                             <span>Message Client</span>
@@ -1930,70 +2285,83 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
 
           {/* 9. HELP & SUPPORT */}
           {activeTab === 'support' ? (
-            <div className="grid lg:grid-cols-12 gap-6">
-              <div className="lg:col-span-5 swas-card rounded-[13px] p-6">
-                <h2 className="swas-heading-section">Open a Support Ticket</h2>
-                <p className="swas-desc mt-1">Official support desk: {OFFICIAL_PLATFORM_EMAIL}</p>
-                <form onSubmit={handleSubmitTicket} className="mt-5 space-y-4">
-                  <div>
-                    <label className="block swas-label mb-1">Subject *</label>
-                    <input
-                      type="text"
-                      required
-                      value={ticketSubject}
-                      onChange={(e) => setTicketSubject(e.target.value)}
-                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block swas-label mb-1">Priority</label>
-                    <select
-                      value={ticketPriority}
-                      onChange={(e) =>
-                        setTicketPriority(e.target.value as 'low' | 'medium' | 'high' | 'urgent')
-                      }
-                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
-                    >
-                      <option value="low">Low</option>
-                      <option value="medium">Medium</option>
-                      <option value="high">High</option>
-                      <option value="urgent">Urgent</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block swas-label mb-1">Description *</label>
-                    <textarea
-                      rows={4}
-                      required
-                      value={ticketDesc}
-                      onChange={(e) => setTicketDesc(e.target.value)}
-                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
-                    />
-                  </div>
-                  <button type="submit" disabled={busyAction} className="w-full py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer">
-                    Submit Ticket
-                  </button>
-                </form>
-              </div>
-              <div className="lg:col-span-7 swas-card rounded-[13px] p-6">
-                <h3 className="swas-heading-section mb-4">Your Support Tickets ({tickets.length})</h3>
-                {tickets.length === 0 ? (
-                  <p className="swas-desc py-8 text-center">No support tickets submitted.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {tickets.map((t) => (
-                      <div key={t.ticketId} className="p-4 rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0]">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-[14px] font-semibold text-[#172b46]">{t.subject}</p>
-                          <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(t.status)}`}>
-                            {t.status.replace(/_/g, ' ')}
-                          </span>
+            <div className="space-y-6">
+              <WhatsAppSupportWidget
+                variant="inline"
+                category="Worker Workspace Support"
+                title="Primary Support Desk — Chat on WhatsApp"
+                description={`Need quick assistance with assignments, submissions, or payouts? Chat directly with SWAS TASKS Customer Support on WhatsApp. Account verification and security notices continue via ${OFFICIAL_PLATFORM_EMAIL}.`}
+                showAgentRoster
+                onNavigate={onNavigate}
+              />
+
+              <div className="grid lg:grid-cols-12 gap-6">
+                <div className="lg:col-span-5 swas-card rounded-[13px] p-6">
+                  <h2 className="swas-heading-section">Open a Support Ticket</h2>
+                  <p className="swas-desc mt-1">
+                    Submit a structured case ticket for assignment, verification, or payout inquiries.
+                  </p>
+                  <form onSubmit={handleSubmitTicket} className="mt-5 space-y-4">
+                    <div>
+                      <label className="block swas-label mb-1">Subject *</label>
+                      <input
+                        type="text"
+                        required
+                        value={ticketSubject}
+                        onChange={(e) => setTicketSubject(e.target.value)}
+                        className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block swas-label mb-1">Priority</label>
+                      <select
+                        value={ticketPriority}
+                        onChange={(e) =>
+                          setTicketPriority(e.target.value as 'low' | 'medium' | 'high' | 'urgent')
+                        }
+                        className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                      >
+                        <option value="low">Low</option>
+                        <option value="medium">Medium</option>
+                        <option value="high">High</option>
+                        <option value="urgent">Urgent</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block swas-label mb-1">Description *</label>
+                      <textarea
+                        rows={4}
+                        required
+                        value={ticketDesc}
+                        onChange={(e) => setTicketDesc(e.target.value)}
+                        className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                      />
+                    </div>
+                    <button type="submit" disabled={busyAction} className="w-full py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer">
+                      Submit Ticket
+                    </button>
+                  </form>
+                </div>
+                <div className="lg:col-span-7 swas-card rounded-[13px] p-6">
+                  <h3 className="swas-heading-section mb-4">Your Support Tickets ({tickets.length})</h3>
+                  {tickets.length === 0 ? (
+                    <p className="swas-desc py-8 text-center">No support tickets submitted.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      {tickets.map((t) => (
+                        <div key={t.ticketId} className="p-4 rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0]">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-[14px] font-semibold text-[#172b46]">{t.subject}</p>
+                            <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(t.status)}`}>
+                              {t.status.replace(/_/g, ' ')}
+                            </span>
+                          </div>
+                          <p className="swas-desc mt-1">{t.description}</p>
                         </div>
-                        <p className="swas-desc mt-1">{t.description}</p>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           ) : null}
@@ -2040,14 +2408,38 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                       className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
                     />
                   </div>
-                  <div>
-                    <label className="block swas-label mb-1">Phone</label>
-                    <input
-                      type="tel"
-                      value={profPhone}
-                      onChange={(e) => setProfPhone(e.target.value)}
-                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
-                    />
+                  <div className="sm:col-span-2">
+                    <label className="block swas-label mb-1">Phone Number (International E.164)</label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <select
+                        value={profDialCode}
+                        onChange={(e) => setProfDialCode(e.target.value)}
+                        className="px-3 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                      >
+                        {COUNTRY_DIAL_OPTIONS.map((opt) => (
+                          <option key={opt.iso} value={opt.dialCode}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="tel"
+                        value={profPhone}
+                        onChange={(e) => setProfPhone(e.target.value)}
+                        placeholder="0712345678 or +254712345678"
+                        className="sm:col-span-2 px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                      />
+                    </div>
+                    {profPhone.trim() ? (
+                      <p className="mt-1 text-[11px] text-[#5b6d85]">
+                        {(() => {
+                          const res = normalizeInternationalPhone(profPhone, profDialCode || '+254');
+                          return res.ok
+                            ? `Normalized WhatsApp / SMS number: ${res.e164}`
+                            : res.error;
+                        })()}
+                      </p>
+                    ) : null}
                   </div>
                   <div>
                     <label className="block swas-label mb-1">Town / City</label>
@@ -2161,6 +2553,8 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
               </div>
             </div>
           ) : null}
+            </>
+          )}
         </main>
       </div>
 
@@ -2188,50 +2582,111 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
         })}
       </nav>
 
-      {/* Bid Modal */}
-      {bidTask ? (
-        <div className="fixed inset-0 z-50 bg-[#0b203d]/60 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-white border border-[#dce5f0] rounded-[14px] p-6 shadow-2xl space-y-4">
+      {/* Structured Proposal Modal (Create / Edit) */}
+      {bidTask || editingProposal ? (
+        <div className="fixed inset-0 z-50 bg-[#0b203d]/60 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-xl bg-white border border-[#dce5f0] rounded-[14px] p-6 shadow-2xl space-y-4 my-8">
             <div className="flex items-center justify-between">
-              <h3 className="swas-heading-section">Submit Proposal</h3>
-              <button type="button" onClick={() => setBidTask(null)} className="p-1.5 text-[#5b6d85] cursor-pointer">
+              <h3 className="swas-heading-section">
+                {editingProposal ? 'Edit Structured Proposal' : 'Submit Structured Proposal'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setBidTask(null);
+                  setEditingProposal(null);
+                }}
+                className="p-1.5 text-[#5b6d85] cursor-pointer"
+              >
                 <X className="w-4 h-4" />
               </button>
             </div>
             <p className="swas-desc">
-              Task: <strong>{bidTask.title}</strong> (Client budget {formatKes(bidTask.budgetKes)}) &middot; Payment:{' '}
-              <strong>{formatPaymentArrangement(bidTask.paymentArrangement)}</strong>
-              {(bidTask.advanceAmountKes ?? 0) > 0
-                ? ` (Advance ${formatKes(bidTask.advanceAmountKes)})`
-                : ''}
+              Task: <strong>{bidTask?.title || editingProposal?.taskTitle || 'Task'}</strong>
+              {bidTask ? (
+                <>
+                  {' '}
+                  (Budget {formatKes(bidTask.budgetKes)}) &middot; Payment:{' '}
+                  <strong>{formatPaymentArrangement(bidTask.paymentArrangement)}</strong>
+                </>
+              ) : null}
             </p>
             <form onSubmit={handleSubmitBid} className="space-y-4">
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block swas-label mb-1">Proposed Rate (KES) *</label>
+                  <input
+                    type="number"
+                    min={50}
+                    required
+                    value={bidAmount}
+                    onChange={(e) => setBidAmount(e.target.value)}
+                    className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                  />
+                </div>
+                <div>
+                  <label className="block swas-label mb-1">Estimated Delivery Timeline *</label>
+                  <input
+                    type="text"
+                    required
+                    value={bidDeliveryTime}
+                    onChange={(e) => setBidDeliveryTime(e.target.value)}
+                    placeholder="e.g. 3 days / 48 hours"
+                    className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                  />
+                </div>
+              </div>
               <div>
-                <label className="block swas-label mb-1">Proposed Rate (KES) *</label>
-                <input
-                  type="number"
-                  min={50}
+                <label className="block swas-label mb-1">Proposed Approach &amp; Execution Plan *</label>
+                <textarea
+                  rows={4}
                   required
-                  value={bidAmount}
-                  onChange={(e) => setBidAmount(e.target.value)}
+                  minLength={15}
+                  value={bidProposal}
+                  onChange={(e) => setBidProposal(e.target.value)}
+                  placeholder="Describe your step-by-step methodology, tools, and quality assurance..."
                   className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
                 />
               </div>
               <div>
-                <label className="block swas-label mb-1">Cover Proposal &amp; Timeline *</label>
+                <label className="block swas-label mb-1">Relevant Experience</label>
                 <textarea
-                  rows={4}
-                  required
-                  value={bidProposal}
-                  onChange={(e) => setBidProposal(e.target.value)}
-                  placeholder="Describe your relevant experience and expected turnaround..."
+                  rows={2}
+                  value={bidExperience}
+                  onChange={(e) => setBidExperience(e.target.value)}
+                  placeholder="Highlight similar delivered briefs..."
                   className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
                 />
+              </div>
+              <div className="grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block swas-label mb-1">Matching Skills (comma-separated)</label>
+                  <input
+                    type="text"
+                    value={bidSkillsText}
+                    onChange={(e) => setBidSkillsText(e.target.value)}
+                    placeholder="Excel, Verification, Research"
+                    className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                  />
+                </div>
+                <div>
+                  <label className="block swas-label mb-1">Additional Notes</label>
+                  <input
+                    type="text"
+                    value={bidComments}
+                    onChange={(e) => setBidComments(e.target.value)}
+                    placeholder="Optional questions or clarifications"
+                    className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                  />
+                </div>
               </div>
               <div className="flex justify-end gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setBidTask(null)}
+                  onClick={() => {
+                    setBidTask(null);
+                    setEditingProposal(null);
+                  }}
                   className="px-4 py-2 bg-white border border-[#dce5f0] text-[#42556f] rounded-[9px] text-[13px] font-semibold cursor-pointer"
                 >
                   Cancel
@@ -2241,10 +2696,55 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                   disabled={busyAction}
                   className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
                 >
-                  Send Proposal
+                  {busyAction ? 'Saving...' : editingProposal ? 'Update Proposal' : 'Submit Proposal'}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Task Details & Reference Documents Modal */}
+      {detailTask ? (
+        <div className="fixed inset-0 z-50 bg-[#0b203d]/60 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl bg-white border border-[#dce5f0] rounded-[14px] p-6 shadow-2xl space-y-4 my-8">
+            <div className="flex items-start justify-between gap-3 border-b border-[#e1e8f2] pb-3">
+              <div>
+                <span className="text-[12px] font-semibold text-[#1265c8]">{detailTask.category}</span>
+                <h3 className="swas-heading-section mt-0.5">{detailTask.title}</h3>
+              </div>
+              <button type="button" onClick={() => setDetailTask(null)} className="p-1.5 text-[#5b6d85] cursor-pointer">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid sm:grid-cols-3 gap-3 text-[12px] bg-[#f9fbfe] border border-[#dce5f0] rounded-[10px] p-3">
+              <div>
+                <p className="text-[#5b6d85]">Budget</p>
+                <p className="font-mono font-bold text-[#102b50]">{formatKes(detailTask.budgetKes)}</p>
+              </div>
+              <div>
+                <p className="text-[#5b6d85]">Deadline</p>
+                <p className="font-semibold text-[#172b46]">{formatDate(detailTask.deadline)}</p>
+              </div>
+              <div>
+                <p className="text-[#5b6d85]">Expected Format</p>
+                <p className="font-semibold text-[#172b46]">{detailTask.expectedDeliveryFormat || 'As specified'}</p>
+              </div>
+            </div>
+            <p className="text-[14px] text-[#42556f] whitespace-pre-line">{detailTask.description}</p>
+            {detailTask.additionalInstructions ? (
+              <div className="rounded-[9px] bg-[#f7faff] border border-[#dce5f0] p-3 text-[12px] text-[#42556f]">
+                <strong className="text-[#172b46]">Additional Instructions:</strong> {detailTask.additionalInstructions}
+              </div>
+            ) : null}
+            <DocumentManagerPanel
+              taskId={detailTask.taskId}
+              category="task_reference"
+              documents={detailTaskDocs}
+              canUpload={false}
+              title="Task Reference Attachments"
+              emptyLabel="No reference files attached to this brief."
+            />
           </div>
         </div>
       ) : null}
@@ -2361,6 +2861,13 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
           setPolicyModalDoc(null);
           onNavigate(`/policies/${slug}`);
         }}
+      />
+
+      <WhatsAppSupportWidget
+        variant="floating"
+        category="Worker Workspace"
+        fallbackPath="/worker/support"
+        onNavigate={onNavigate}
       />
     </div>
   );
