@@ -4,6 +4,7 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowDownToLine,
+  ArrowLeftRight,
   ArrowRight,
   Award,
   Bell,
@@ -13,10 +14,12 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Clock,
   Copy,
   CreditCard,
   Edit3,
   ExternalLink,
+  Eye,
   FileCheck2,
   FilePlus2,
   FileText,
@@ -34,6 +37,8 @@ import {
   Menu,
   MessageSquare,
   Paperclip,
+  PauseCircle,
+  PlayCircle,
   Printer,
   Receipt,
   RotateCcw,
@@ -70,9 +75,10 @@ import {
   markNotificationRead,
   openMarketplaceDispute,
   respondToBid,
-  reviewClientSubmission,
+  respondToProposal,
   sendMarketplaceMessage,
   submitMarketplaceTicket,
+  submitWorkspaceReview,
   subscribeFilteredCollection,
   updateClientTask,
   updatePublicProfile,
@@ -95,6 +101,7 @@ import type {
   WorkSubmission,
 } from '../../types/admin';
 import { ClientReferralsView } from '../client/ClientReferralsView';
+import { NotificationPreferencesCard } from '../common/NotificationPreferencesCard';
 import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { ClientPayoutHub } from '../finance/ClientPayoutHub';
 import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
@@ -109,9 +116,10 @@ export type ClientTab =
   | 'my_tasks'
   | 'bids'
   | 'assignments'
+  | 'deliverables'
+  | 'revision_requests'
   | 'completed'
   | 'task_center'
-  | 'deliverables'
   | 'finance_overview'
   | 'wallet'
   | 'payout_methods'
@@ -170,77 +178,79 @@ const CLIENT_SIDEBAR_GROUPS: Array<{
   {
     heading: 'DASHBOARD',
     items: [
-      { id: 'overview', label: 'Overview', path: '/client/dashboard', icon: LayoutDashboard },
+      { id: 'overview', label: 'Dashboard', path: '/client/dashboard', icon: LayoutDashboard },
       { id: 'activate', label: 'Activate Account', path: '/client/activate', icon: ShieldCheck },
     ],
   },
   {
-    heading: 'WORKSPACE',
+    heading: 'MARKETPLACE & JOBS',
     items: [
-      { id: 'post_task', label: 'Post a Task', path: '/client/post-task', icon: FilePlus2 },
-      { id: 'my_tasks', label: 'Manage Tasks', path: '/client/tasks', icon: FolderKanban },
-      { id: 'jobs', label: 'Jobs & Openings', path: '/client/jobs', icon: Briefcase },
+      { id: 'jobs', label: 'Marketplace', path: '/client/marketplace', icon: Briefcase },
+      { id: 'post_task', label: 'Post a Job', path: '/client/post-job', icon: FilePlus2 },
+      { id: 'my_tasks', label: 'My Posted Jobs', path: '/client/posted-jobs', icon: FolderKanban },
+      { id: 'bids', label: 'Received Proposals', path: '/client/received-proposals', icon: UserCheck },
+      { id: 'assignments', label: 'Assigned Workers', path: '/client/assigned-workers', icon: ClipboardCheck },
+      { id: 'deliverables', label: 'Work Under Review', path: '/client/work-under-review', icon: FileText },
+      { id: 'revision_requests', label: 'Revision Requests', path: '/client/revision-requests', icon: RotateCcw },
+      { id: 'completed', label: 'Completed Jobs', path: '/client/completed-jobs', icon: FileCheck2 },
       { id: 'task_center', label: 'Task Center', path: '/client/task-center', icon: Award },
-      { id: 'bids', label: 'Received Bids', path: '/client/bids', icon: UserCheck },
-      { id: 'assignments', label: 'Active Projects', path: '/client/assignments', icon: ClipboardCheck },
-      { id: 'deliverables', label: 'Deliverables & Docs', path: '/client/deliverables', icon: FileText },
-      { id: 'completed', label: 'Completed Projects', path: '/client/completed', icon: FileCheck2 },
     ],
   },
   {
-    heading: 'FINANCE & PAYOUTS',
+    heading: 'FINANCE & PAYMENTS',
     items: [
-      { id: 'finance_overview', label: 'Finance Overview', path: '/client/finance', icon: LayoutDashboard },
-      { id: 'wallet', label: 'Wallet & Balances', path: '/client/wallet', icon: Wallet },
+      { id: 'finance_overview', label: 'Payments', path: '/client/finance', icon: CreditCard },
+      { id: 'wallet', label: 'My Wallet', path: '/client/wallet', icon: Wallet },
       { id: 'payout_methods', label: 'Payout Methods', path: '/client/payout-methods', icon: Landmark },
       { id: 'withdraw', label: 'Withdraw Funds', path: '/client/withdraw', icon: ArrowDownToLine },
       { id: 'withdrawal_history', label: 'Withdrawal History', path: '/client/withdrawals', icon: History },
-      { id: 'receipts', label: 'Payout Receipts', path: '/client/receipts', icon: FileText },
-      { id: 'payments', label: 'Transaction Ledger', path: '/client/payments', icon: Receipt },
-      { id: 'referrals', label: 'Referrals & $5 Bonus', path: '/client/referrals', icon: Gift },
+      { id: 'receipts', label: 'Payment Receipts', path: '/client/receipts', icon: FileText },
+      { id: 'payments', label: 'Transactions', path: '/client/transactions', icon: Receipt },
+      { id: 'referrals', label: 'Referrals', path: '/client/referrals', icon: Gift },
     ],
   },
   {
-    heading: 'COMMUNICATION',
+    heading: 'COMMUNICATION & SUPPORT',
     items: [
-      { id: 'messages', label: 'Messages', path: '/client/messages', icon: MessageSquare },
+      { id: 'messages', label: 'SWAS CONNECT', path: '/client/swas-connect', icon: MessageSquare },
       { id: 'notifications', label: 'Notifications', path: '/client/notifications', icon: Bell },
-      { id: 'support', label: 'Help & Support', path: '/client/support', icon: HelpCircle },
+      { id: 'support', label: 'WhatsApp Support', path: '/client/support', icon: HelpCircle },
     ],
   },
   {
-    heading: 'ACCOUNT & GOVERNANCE',
+    heading: 'ACCOUNT & SETTINGS',
     items: [
       { id: 'audit', label: 'Audit Activity', path: '/client/audit', icon: History },
-      { id: 'profile', label: 'Profile & Security', path: '/client/profile', icon: Settings },
+      { id: 'profile', label: 'Settings', path: '/client/settings', icon: Settings },
     ],
   },
 ];
 
 const TAB_META: Record<ClientTab, { section: string; title: string }> = {
-  overview: { section: 'Dashboard', title: 'Client Overview' },
+  overview: { section: 'Dashboard', title: 'Client Dashboard' },
   activate: { section: 'Dashboard', title: 'Activate Account' },
-  post_task: { section: 'Workspace', title: 'Post a Task' },
-  my_tasks: { section: 'Workspace', title: 'Manage Tasks' },
-  jobs: { section: 'Workspace', title: 'Jobs & Openings' },
-  task_center: { section: 'Workspace', title: 'Task Center' },
-  bids: { section: 'Workspace', title: 'Received Bids' },
-  assignments: { section: 'Workspace', title: 'Active Projects' },
-  deliverables: { section: 'Workspace', title: 'Deliverables & Docs' },
-  completed: { section: 'Workspace', title: 'Completed Projects' },
-  finance_overview: { section: 'Finance & Payouts', title: 'Finance Overview' },
-  wallet: { section: 'Finance & Payouts', title: 'Wallet & Balances' },
-  payout_methods: { section: 'Finance & Payouts', title: 'Payout Methods' },
-  withdraw: { section: 'Finance & Payouts', title: 'Withdraw Funds' },
-  withdrawal_history: { section: 'Finance & Payouts', title: 'Withdrawal History' },
-  receipts: { section: 'Finance & Payouts', title: 'Payout Receipts & Statements' },
-  payments: { section: 'Finance & Payouts', title: 'Transaction Ledger & Receipts' },
-  referrals: { section: 'Finance & Payouts', title: 'Referrals & $5 USD Bonus' },
-  messages: { section: 'Communication', title: 'Messages' },
+  jobs: { section: 'Marketplace', title: 'Marketplace' },
+  post_task: { section: 'Jobs', title: 'Post a Job' },
+  my_tasks: { section: 'Jobs', title: 'My Posted Jobs' },
+  task_center: { section: 'Jobs', title: 'Task Center' },
+  bids: { section: 'Proposals', title: 'Received Proposals' },
+  assignments: { section: 'Assignments', title: 'Assigned Workers' },
+  deliverables: { section: 'Review', title: 'Work Under Review' },
+  revision_requests: { section: 'Review', title: 'Revision Requests' },
+  completed: { section: 'Completed', title: 'Completed Jobs' },
+  finance_overview: { section: 'Finance & Payments', title: 'Payments' },
+  wallet: { section: 'Finance & Payments', title: 'My Wallet' },
+  payout_methods: { section: 'Finance & Payments', title: 'Payout Methods' },
+  withdraw: { section: 'Finance & Payments', title: 'Withdraw Funds' },
+  withdrawal_history: { section: 'Finance & Payments', title: 'Withdrawal History' },
+  receipts: { section: 'Finance & Payments', title: 'Payment Receipts' },
+  payments: { section: 'Finance & Payments', title: 'Transactions' },
+  referrals: { section: 'Finance & Payments', title: 'Referrals & $5 USD Bonus' },
+  messages: { section: 'Communication', title: 'SWAS CONNECT' },
   notifications: { section: 'Communication', title: 'Notifications' },
-  support: { section: 'Communication', title: 'Help & Support' },
+  support: { section: 'Support', title: 'WhatsApp Support' },
   audit: { section: 'Governance', title: 'Audit Activity' },
-  profile: { section: 'Account', title: 'Profile & Security' },
+  profile: { section: 'Account', title: 'Settings' },
 };
 
 function formatKes(amount: number | undefined | null): string {
@@ -272,12 +282,14 @@ function statusPillClass(status: string): string {
   if (
     [
       'published',
+      'open_for_proposals',
       'active',
       'approved',
       'completed',
       'verified',
       'settled',
       'accepted',
+      'shortlisted',
       'resolved',
       'funded',
       'fully_funded',
@@ -291,7 +303,11 @@ function statusPillClass(status: string): string {
       'submitted',
       'in_progress',
       'under_review',
+      'under_admin_review',
+      'client_approved',
+      'clarification_requested',
       'revision_requested',
+      'paused',
       'partially_funded',
       'advance_funded',
       'advance_paid',
@@ -302,7 +318,11 @@ function statusPillClass(status: string): string {
   ) {
     return 'text-[#9a6700] bg-[#fff8e6] border-[#f0d590]';
   }
-  if (['rejected', 'disputed', 'suspended', 'banned', 'failed', 'cancelled', 'withdrawn'].includes(s)) {
+  if (
+    ['rejected', 'disputed', 'suspended', 'banned', 'failed', 'cancelled', 'withdrawn', 'closed_for_applications'].includes(
+      s
+    )
+  ) {
     return 'text-[#d34552] bg-[#fff0f0] border-[#f1c7c7]';
   }
   return 'text-[#42556f] bg-[#f3f6fa] border-[#dce5f0]';
@@ -326,6 +346,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     firebaseUser,
     userProfile,
     clientProfile,
+    isHybridAccount,
     refreshProfile,
     sendResetEmail,
     requestEmailChange,
@@ -342,6 +363,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
   // Real-time Firestore state
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
   const [publishedOpenTasks, setPublishedOpenTasks] = useState<TaskRecord[]>([]);
+  const [publicMarketplaceTasks, setPublicMarketplaceTasks] = useState<TaskRecord[]>([]);
   const [categories, setCategories] = useState<TaskCategory[]>([]);
   const [bids, setBids] = useState<BidRecord[]>([]);
   const [assignments, setAssignments] = useState<AssignmentRecord[]>([]);
@@ -376,6 +398,11 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
   const [taskCategory, setTaskCategory] = useState('');
   const [taskBudget, setTaskBudget] = useState('');
   const [taskDeadline, setTaskDeadline] = useState('');
+  const [taskCompletionPeriod, setTaskCompletionPeriod] = useState('');
+  const [taskQualifications, setTaskQualifications] = useState('');
+  const [taskArrangement, setTaskArrangement] = useState<PaymentArrangement>('post_approval');
+  const [taskAdvanceKes, setTaskAdvanceKes] = useState('0');
+  const [taskPaymentConditions, setTaskPaymentConditions] = useState('');
   const [taskSkills, setTaskSkills] = useState('');
   const [taskDesc, setTaskDesc] = useState('');
   const [taskExpectedFormat, setTaskExpectedFormat] = useState('');
@@ -386,11 +413,29 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
   // Structured proposals & delivery workspace
   const [structuredProposals, setStructuredProposals] = useState<TaskProposal[]>([]);
   const [proposalDocsMap, setProposalDocsMap] = useState<Record<string, TaskDocumentRecord[]>>({});
+  const [submissionDocsMap, setSubmissionDocsMap] = useState<Record<string, TaskDocumentRecord[]>>({});
+  const [inspectProposal, setInspectProposal] = useState<TaskProposal | null>(null);
+  const [proposalDecisionModal, setProposalDecisionModal] = useState<{
+    proposalId: string;
+    workerName: string;
+    taskTitle: string;
+    action: 'reject' | 'request_clarification';
+  } | null>(null);
+  const [proposalDecisionReason, setProposalDecisionReason] = useState('');
   const [activeWorkspaceAssignmentId, setActiveWorkspaceAssignmentId] = useState<string | null>(null);
 
   // Filters
   const [taskStatusFilter, setTaskStatusFilter] = useState<
-    'all' | 'draft' | 'published' | 'open_for_proposals' | 'pending' | 'active' | 'completed' | 'cancelled'
+    | 'all'
+    | 'draft'
+    | 'published'
+    | 'open_for_proposals'
+    | 'paused'
+    | 'closed_for_applications'
+    | 'pending'
+    | 'active'
+    | 'completed'
+    | 'cancelled'
   >('all');
 
   // Review / Dispute modals
@@ -478,6 +523,11 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
       .then((d: PublicConfigSummary | null) => {
         if (d) setPublicConfig(d);
       })
+    fetch('/api/v1/public/tasks')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { tasks?: TaskRecord[] } | null) => {
+        if (d && Array.isArray(d.tasks)) setPublicMarketplaceTasks(d.tasks);
+      })
       .catch(() => undefined);
   }, []);
 
@@ -508,7 +558,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
 
   useEffect(() => {
     if (!uid) return;
-    fetchMarketplaceProposals()
+    fetchMarketplaceProposals(undefined, 'client')
       .then((list) => setStructuredProposals(list))
       .catch(() => undefined);
   }, [uid, bids.length]);
@@ -625,6 +675,30 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     [submissions]
   );
 
+  const revisionSubmissions = useMemo(
+    () => sortedSubmissions.filter((s) => s.status === 'revision_requested'),
+    [sortedSubmissions]
+  );
+
+  const revisionAssignments = useMemo(
+    () =>
+      sortedAssignments.filter(
+        (a) => a.status === 'revision_requested' || a.supervisionStatus === 'corrections_requested'
+      ),
+    [sortedAssignments]
+  );
+
+  const marketplaceFeedTasks = useMemo(() => {
+    const map = new Map<string, TaskRecord>();
+    for (const t of publicMarketplaceTasks) map.set(t.taskId, t);
+    for (const t of publishedOpenTasks) {
+      if (!t.applicationsPaused && !t.applicationsClosed && !map.has(t.taskId)) {
+        map.set(t.taskId, t);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => (b.publishedAt || b.createdAt).localeCompare(a.publishedAt || a.createdAt));
+  }, [publicMarketplaceTasks, publishedOpenTasks]);
+
   const sortedTransactions = useMemo(
     () => [...transactions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [transactions]
@@ -711,6 +785,11 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     setTaskTitle('');
     setTaskBudget('');
     setTaskDeadline('');
+    setTaskCompletionPeriod('');
+    setTaskQualifications('');
+    setTaskArrangement('post_approval');
+    setTaskAdvanceKes('0');
+    setTaskPaymentConditions('');
     setTaskSkills('');
     setTaskDesc('');
     setTaskExpectedFormat('');
@@ -724,6 +803,15 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     setTaskCategory(task.category || availableCategories[0] || 'Data & Research');
     setTaskBudget(String(task.budgetKes || ''));
     setTaskDeadline(task.deadline ? task.deadline.slice(0, 10) : '');
+    setTaskCompletionPeriod(task.expectedCompletionPeriod || '');
+    setTaskQualifications(
+      Array.isArray(task.requiredQualifications)
+        ? task.requiredQualifications.join(', ')
+        : task.requiredQualifications || ''
+    );
+    setTaskArrangement(task.paymentArrangement || 'post_approval');
+    setTaskAdvanceKes(String(task.advanceAmountKes ?? 0));
+    setTaskPaymentConditions(task.paymentConditions || '');
     setTaskSkills((task.skills || []).join(', '));
     setTaskDesc(task.description || '');
     setTaskExpectedFormat(task.expectedDeliveryFormat || '');
@@ -781,6 +869,12 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
           mimeType: d.mimeType,
           category: d.category,
         }));
+      const advanceKes =
+        taskArrangement === 'post_approval'
+          ? 0
+          : taskArrangement === 'advance_before_work'
+          ? Math.round(budgetKes)
+          : Math.min(Math.round(budgetKes), Math.max(0, Math.round(Number(taskAdvanceKes || 0))));
 
       if (editingTaskId) {
         const res = await updateClientTask(editingTaskId, {
@@ -790,6 +884,11 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
           skills,
           budgetKes,
           deadline: taskDeadline || undefined,
+          expectedCompletionPeriod: taskCompletionPeriod.trim() || undefined,
+          requiredQualifications: taskQualifications.trim() || undefined,
+          paymentArrangement: taskArrangement,
+          advanceAmountKes: advanceKes,
+          paymentConditions: taskPaymentConditions.trim() || undefined,
           expectedDeliveryFormat: taskExpectedFormat.trim() || undefined,
           additionalInstructions: taskAdditionalInstructions.trim() || undefined,
           referenceAttachments: attachmentMeta.length > 0 ? attachmentMeta : undefined,
@@ -802,7 +901,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
           });
         } else {
           resetTaskComposer();
-          setFeedback({ type: 'ok', text: 'Task brief updated and published successfully.' });
+          setFeedback({ type: 'ok', text: 'Job brief updated and published successfully.' });
           switchTab('my_tasks');
         }
       } else {
@@ -813,6 +912,11 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
           skills,
           budgetKes,
           deadline: taskDeadline || undefined,
+          expectedCompletionPeriod: taskCompletionPeriod.trim() || undefined,
+          requiredQualifications: taskQualifications.trim() || undefined,
+          paymentArrangement: taskArrangement,
+          advanceAmountKes: advanceKes,
+          paymentConditions: taskPaymentConditions.trim() || undefined,
           expectedDeliveryFormat: taskExpectedFormat.trim() || undefined,
           additionalInstructions: taskAdditionalInstructions.trim() || undefined,
           saveAsDraft,
@@ -825,12 +929,12 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
           });
         } else {
           resetTaskComposer();
-          setFeedback({ type: 'ok', text: 'Task brief submitted successfully to SWAS TASKS.' });
+          setFeedback({ type: 'ok', text: 'Job brief posted and published to SWAS TASKS.' });
           switchTab('my_tasks');
         }
       }
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to save task.' });
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to save job.' });
     } finally {
       setBusyAction(false);
     }
@@ -847,9 +951,9 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     setFeedback(null);
     try {
       await updateClientTask(task.taskId, { status: 'cancelled' });
-      setFeedback({ type: 'ok', text: `Task "${task.title}" cancelled.` });
+      setFeedback({ type: 'ok', text: `Job "${task.title}" cancelled.` });
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to cancel task.' });
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to cancel job.' });
     } finally {
       setBusyAction(false);
     }
@@ -860,10 +964,62 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     setBusyAction(true);
     setFeedback(null);
     try {
-      await updateClientTask(task.taskId, { status: 'published' });
-      setFeedback({ type: 'ok', text: `Draft "${task.title}" published.` });
+      await updateClientTask(task.taskId, {
+        status: 'published',
+        applicationsPaused: false,
+        applicationsClosed: false,
+      });
+      setFeedback({ type: 'ok', text: `Job "${task.title}" published to marketplace.` });
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to publish draft.' });
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to publish job.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleTogglePauseTask = async (task: TaskRecord) => {
+    if (busyAction) return;
+    const isPaused = task.status === 'paused' || task.applicationsPaused === true;
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await updateClientTask(task.taskId, {
+        applicationsPaused: !isPaused,
+        applicationsClosed: false,
+        status: isPaused ? 'published' : 'paused',
+      });
+      setFeedback({
+        type: 'ok',
+        text: isPaused
+          ? `Applications resumed for "${task.title}".`
+          : `Applications paused for "${task.title}". Workers cannot apply while paused.`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to update application pause state.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleToggleCloseTask = async (task: TaskRecord) => {
+    if (busyAction) return;
+    const isClosed = task.status === 'closed_for_applications' || task.applicationsClosed === true;
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await updateClientTask(task.taskId, {
+        applicationsClosed: !isClosed,
+        applicationsPaused: false,
+        status: isClosed ? 'published' : 'closed_for_applications',
+      });
+      setFeedback({
+        type: 'ok',
+        text: isClosed
+          ? `Job "${task.title}" reopened for applications.`
+          : `Job "${task.title}" closed for applications.`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to close/reopen job.' });
     } finally {
       setBusyAction(false);
     }
@@ -878,23 +1034,63 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     }
   };
 
-  const handleBidDecision = async (bidId: string, action: 'accept' | 'reject') => {
+  const handleLoadSubmissionDocs = async (submissionId: string, assignmentId: string) => {
+    try {
+      const docs = await fetchMarketplaceDocuments({ assignmentId });
+      const matching = docs.filter((d) => !d.submissionId || d.submissionId === submissionId);
+      setSubmissionDocsMap((prev) => ({ ...prev, [submissionId]: matching }));
+    } catch {
+      // ignore load failure
+    }
+  };
+
+  const handleProposalAction = async (
+    proposalId: string,
+    action: 'accept' | 'shortlist' | 'reject' | 'request_clarification',
+    reasonOrMsg?: string
+  ) => {
+    if (busyAction) return;
     setFeedback(null);
     setBusyAction(true);
     try {
-      await respondToBid(bidId, action);
-      setFeedback({
-        type: 'ok',
-        text:
-          action === 'accept'
-            ? 'Bid accepted and assignment created. Other pending bids on the task were closed.'
-            : 'Bid proposal declined.',
-      });
+      const isStructured = structuredProposals.some((p) => p.proposalId === proposalId || p.bidId === proposalId);
+      if (isStructured) {
+        const res = await respondToProposal(proposalId, {
+          action,
+          ...(action === 'reject' ? { reason: reasonOrMsg } : {}),
+          ...(action === 'request_clarification' ? { clarificationMessage: reasonOrMsg } : {}),
+        });
+        setFeedback({
+          type: 'ok',
+          text:
+            action === 'accept'
+              ? `Proposal accepted and worker assigned (${res.assignment?.assignmentId || 'Assigned'}). Competing proposals closed automatically.`
+              : action === 'shortlist'
+              ? 'Proposal shortlisted.'
+              : action === 'request_clarification'
+              ? 'Clarification request sent to the worker.'
+              : 'Proposal declined with feedback.',
+        });
+      } else {
+        await respondToBid(proposalId, action === 'accept' ? 'accept' : 'reject');
+        setFeedback({
+          type: 'ok',
+          text:
+            action === 'accept'
+              ? 'Proposal accepted and assignment created.'
+              : 'Proposal declined.',
+        });
+      }
+      setProposalDecisionModal(null);
+      setProposalDecisionReason('');
+      setInspectProposal(null);
+      const refreshed = await fetchMarketplaceProposals(undefined, 'client').catch(() => null);
+      if (refreshed) setStructuredProposals(refreshed);
       if (action === 'accept') {
         switchTab('assignments');
       }
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to update bid.' });
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to update proposal.' });
     } finally {
       setBusyAction(false);
     }
@@ -903,16 +1099,36 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
   const handleReviewSubmission = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewTarget) return;
+    if (
+      (reviewTarget.decision === 'revision_requested' || reviewTarget.decision === 'rejected') &&
+      !reviewNote.trim()
+    ) {
+      setFeedback({ type: 'err', text: 'Please enter clear feedback explaining the requested corrections or rejection.' });
+      return;
+    }
     setBusyAction(true);
     setFeedback(null);
     try {
-      await reviewClientSubmission(reviewTarget.submission.submissionId, reviewTarget.decision, reviewNote);
+      const apiDecision =
+        reviewTarget.decision === 'approved'
+          ? 'approve'
+          : reviewTarget.decision === 'revision_requested'
+          ? 'corrections_requested'
+          : 'reject';
+      const res = await submitWorkspaceReview({
+        assignmentId: reviewTarget.submission.assignmentId,
+        submissionId: reviewTarget.submission.submissionId,
+        decision: apiDecision,
+        notes: reviewNote.trim(),
+      });
       setFeedback({
         type: 'ok',
         text:
           reviewTarget.decision === 'approved'
-            ? 'Deliverable approved and completion record logged.'
-            : `Submission updated to ${reviewTarget.decision.replace(/_/g, ' ')}.`,
+            ? res.pendingAdminReview
+              ? 'Work approved by you and routed to SWAS TASKS Administrative Verification (90-minute SLA) before completion & payout release.'
+              : 'Deliverable approved.'
+            : `Submission updated (${reviewTarget.decision.replace(/_/g, ' ')}). Worker notified with your explanation.`,
       });
       setReviewTarget(null);
       setReviewNote('');
@@ -1056,7 +1272,10 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     }
   };
 
-  const pendingBids = sortedBids.filter((b) => b.status === 'pending');
+  const pendingBids = sortedBids.filter((b) => {
+    const st = (proposalMetaMap.get(b.bidId)?.status || b.status).toLowerCase();
+    return ['pending', 'submitted', 'under_review', 'shortlisted', 'clarification_requested'].includes(st);
+  });
   const readySubmissions = sortedSubmissions.filter((s) => s.status === 'submitted');
   const displayName = userProfile?.fullName || clientProfile?.name || 'Client';
   const avatarInitial = displayName.charAt(0).toUpperCase();
@@ -1075,10 +1294,10 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { id: 'overview', label: 'Home', icon: Home },
-    { id: 'post_task', label: 'Post Task', icon: FilePlus2 },
-    { id: 'assignments', label: 'Projects', icon: ClipboardCheck },
-    { id: 'bids', label: 'Bids', icon: UserCheck },
-    { id: 'profile', label: 'Profile', icon: Settings },
+    { id: 'post_task', label: 'Post Job', icon: FilePlus2 },
+    { id: 'assignments', label: 'Assigned', icon: ClipboardCheck },
+    { id: 'bids', label: 'Proposals', icon: UserCheck },
+    { id: 'profile', label: 'Settings', icon: Settings },
   ];
 
   const getBadgeCount = (id: ClientTab): number => {
@@ -1086,6 +1305,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     if (id === 'notifications') return unreadNotificationCount;
     if (id === 'bids') return pendingBids.length;
     if (id === 'deliverables') return readySubmissions.length;
+    if (id === 'revision_requests') return revisionSubmissions.length;
     return 0;
   };
 
@@ -1142,6 +1362,20 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
       ))}
 
       <div className="pt-2 border-t border-white/10 space-y-1">
+        {isHybridAccount ? (
+          <button
+            type="button"
+            title={collapsed ? 'Switch to Worker Workplace' : undefined}
+            onClick={() => onNavigate('/worker/dashboard')}
+            className={`group w-full flex items-center rounded-[10px] text-[13px] lg:text-[14px] font-semibold bg-white/10 text-white hover:bg-[#1265c8] transition-colors cursor-pointer ${
+              collapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'
+            }`}
+          >
+            <ArrowLeftRight className="w-[19px] h-[19px] text-white shrink-0" />
+            {!collapsed ? <span>Worker Workplace</span> : null}
+          </button>
+        ) : null}
+
         <button
           type="button"
           title={collapsed ? 'Public Homepage' : undefined}
@@ -1802,6 +2036,36 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
 
                   <div className="grid sm:grid-cols-2 gap-4">
                     <div>
+                      <label htmlFor="task-completion-period" className="block swas-label mb-1.5">
+                        Expected Completion Period
+                      </label>
+                      <input
+                        id="task-completion-period"
+                        type="text"
+                        value={taskCompletionPeriod}
+                        onChange={(e) => setTaskCompletionPeriod(e.target.value)}
+                        placeholder="e.g. 5 business days / 72 hours"
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+
+                    <div>
+                      <label htmlFor="task-qualifications" className="block swas-label mb-1.5">
+                        Required Documents / Qualifications
+                      </label>
+                      <input
+                        id="task-qualifications"
+                        type="text"
+                        value={taskQualifications}
+                        onChange={(e) => setTaskQualifications(e.target.value)}
+                        placeholder="e.g. Portfolio samples, Data verification experience"
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-4">
+                    <div>
                       <label htmlFor="task-skills" className="block swas-label mb-1.5">
                         Required Skills (comma-separated)
                       </label>
@@ -1827,6 +2091,64 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                         placeholder="e.g. Verified Excel workbook + PDF executive summary"
                         className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
                       />
+                    </div>
+                  </div>
+
+                  <div className="rounded-[11px] bg-[#f7faff] border border-[#dce5f0] p-4 space-y-3">
+                    <p className="text-[13px] font-semibold text-[#172b46]">Payment Arrangement &amp; Terms</p>
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="task-arrangement" className="block swas-label mb-1">
+                          Payment Structure
+                        </label>
+                        <select
+                          id="task-arrangement"
+                          value={taskArrangement}
+                          onChange={(e) => {
+                            const next = e.target.value as PaymentArrangement;
+                            setTaskArrangement(next);
+                            const b = Number(taskBudget || 0);
+                            if (next === 'post_approval') setTaskAdvanceKes('0');
+                            else if (next === 'advance_before_work') setTaskAdvanceKes(String(Math.round(b)));
+                            else setTaskAdvanceKes(String(Math.round(b * 0.4)));
+                          }}
+                          className="w-full px-3 py-2 swas-input bg-white border border-[#d7e2ef] rounded-[9px]"
+                        >
+                          <option value="post_approval">After Completion &amp; Admin Verification</option>
+                          <option value="advance_and_balance">Advance + Post-Approval Balance</option>
+                          <option value="advance_before_work">Advance Before Work</option>
+                        </select>
+                      </div>
+                      {taskArrangement !== 'post_approval' ? (
+                        <div>
+                          <label htmlFor="task-advance" className="block swas-label mb-1">
+                            Advance Allocation (KES)
+                          </label>
+                          <input
+                            id="task-advance"
+                            type="number"
+                            min={0}
+                            max={Number(taskBudget || 0)}
+                            value={taskAdvanceKes}
+                            onChange={(e) => setTaskAdvanceKes(e.target.value)}
+                            className="w-full px-3 py-2 swas-input bg-white border border-[#d7e2ef] rounded-[9px]"
+                          />
+                        </div>
+                      ) : (
+                        <div>
+                          <label htmlFor="task-payment-cond" className="block swas-label mb-1">
+                            Payment Conditions (Optional)
+                          </label>
+                          <input
+                            id="task-payment-cond"
+                            type="text"
+                            value={taskPaymentConditions}
+                            onChange={(e) => setTaskPaymentConditions(e.target.value)}
+                            placeholder="e.g. Full payment upon client & admin QA sign-off"
+                            className="w-full px-3 py-2 swas-input bg-white border border-[#d7e2ef] rounded-[9px]"
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -1891,7 +2213,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                             ? 'Saving...'
                             : editingTaskId
                             ? 'Save & Publish Brief'
-                            : 'Submit Task Brief'}
+                            : 'Submit Job Brief'}
                         </span>
                       </button>
                     </div>
@@ -1907,19 +2229,19 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                   canUpload
                   canReplace
                   title="Task Reference Attachments"
-                  subtitle="Attach brief PDFs, spreadsheets, templates, or images directly to this task"
+                  subtitle="Attach brief PDFs, spreadsheets, templates, or images directly to this job"
                   emptyLabel="No reference attachments uploaded yet. Add optional guidelines or source datasets."
                   onDocumentsChange={setTaskRefDocs}
                 />
               ) : (
                 <div className="rounded-[12px] bg-[#f7faff] border border-[#dce5f0] p-4 text-[12px] text-[#42556f]">
-                  Click <strong>Save Draft</strong> if you want to upload PDF, Excel, Word, or image reference files to your task brief before publishing.
+                  Click <strong>Save Draft</strong> if you want to upload PDF, Excel, Word, or image reference files to your job brief before publishing.
                 </div>
               )}
             </div>
           ) : null}
 
-          {/* 4. MANAGE TASKS */}
+          {/* 4. MY POSTED JOBS */}
           {activeTab === 'my_tasks' ? (
             <div className="space-y-4">
               <div className="swas-card rounded-[13px] p-4 flex flex-wrap items-center justify-between gap-3">
@@ -1930,6 +2252,8 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                       'draft',
                       'published',
                       'open_for_proposals',
+                      'paused',
+                      'closed_for_applications',
                       'pending',
                       'active',
                       'completed',
@@ -1959,14 +2283,14 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                   className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                 >
                   <FilePlus2 className="w-4 h-4" />
-                  <span>New Task</span>
+                  <span>Post a Job</span>
                 </button>
               </div>
 
               {filteredTasks.length === 0 ? (
                 <div className="swas-card rounded-[13px] p-10 text-center">
-                  <p className="swas-heading-card">No matching tasks found</p>
-                  <p className="swas-desc mt-1">Post a new task brief to start receiving qualified worker proposals.</p>
+                  <p className="swas-heading-card">No matching jobs found</p>
+                  <p className="swas-desc mt-1">Post a new job brief to start receiving qualified worker proposals.</p>
                 </div>
               ) : (
                 <div className="grid gap-4">
@@ -1976,9 +2300,27 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                       Number(t.proposalCount || 0)
                     );
                     const fundingBadge = t.fundingStatus || 'unfunded';
-                    const isEditable = ['draft', 'pending', 'published', 'open_for_proposals'].includes(
-                      (t.status || '').toLowerCase()
-                    );
+                    const normalizedSt = (t.status || '').toLowerCase();
+                    const isEditable = [
+                      'draft',
+                      'pending',
+                      'published',
+                      'open_for_proposals',
+                      'paused',
+                      'closed_for_applications',
+                    ].includes(normalizedSt);
+                    const canPauseOrClose = [
+                      'published',
+                      'open_for_proposals',
+                      'paused',
+                      'closed_for_applications',
+                    ].includes(normalizedSt);
+                    const isPaused = normalizedSt === 'paused' || t.applicationsPaused === true;
+                    const isClosed = normalizedSt === 'closed_for_applications' || t.applicationsClosed === true;
+                    const qualsText = Array.isArray(t.requiredQualifications)
+                      ? t.requiredQualifications.join(', ')
+                      : t.requiredQualifications;
+
                     return (
                       <div key={t.taskId} className="swas-card rounded-[13px] p-5">
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2008,10 +2350,24 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                           </div>
                         </div>
                         <p className="mt-2.5 swas-body line-clamp-2">{t.description}</p>
-                        {t.expectedDeliveryFormat ? (
-                          <p className="mt-1.5 text-[12px] text-[#42556f]">
-                            <strong className="text-[#172b46]">Delivery Format:</strong> {t.expectedDeliveryFormat}
-                          </p>
+                        {(t.expectedCompletionPeriod || qualsText || t.expectedDeliveryFormat) ? (
+                          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[#42556f]">
+                            {t.expectedCompletionPeriod ? (
+                              <span>
+                                <strong className="text-[#172b46]">Expected Period:</strong> {t.expectedCompletionPeriod}
+                              </span>
+                            ) : null}
+                            {qualsText ? (
+                              <span>
+                                <strong className="text-[#172b46]">Qualifications:</strong> {qualsText}
+                              </span>
+                            ) : null}
+                            {t.expectedDeliveryFormat ? (
+                              <span>
+                                <strong className="text-[#172b46]">Format:</strong> {t.expectedDeliveryFormat}
+                              </span>
+                            ) : null}
+                          </div>
                         ) : null}
                         <div className="mt-3 rounded-[9px] bg-[#f9fbfe] border border-[#dce5f0] p-3 grid sm:grid-cols-3 gap-2 text-[12px]">
                           <div>
@@ -2042,7 +2398,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                         </div>
                         <div className="mt-4 pt-3 border-t border-[#e1e8f2] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#5b6d85]">
                           <span>
-                            Posted {formatDate(t.createdAt)}
+                            Posted {formatDate(t.publishedAt || t.createdAt)}
                             {t.deadline ? ` · Due ${formatDate(t.deadline)}` : ''}
                             {t.referenceAttachments && t.referenceAttachments.length > 0
                               ? ` · ${t.referenceAttachments.length} attachment(s)`
@@ -2081,7 +2437,28 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                                 onClick={() => void handlePublishDraftTask(t)}
                                 className="px-2.5 py-1 rounded-[7px] bg-[#15966b] text-white font-semibold hover:bg-[#117a57] cursor-pointer"
                               >
-                                Publish Draft
+                                Publish Job
+                              </button>
+                            ) : null}
+                            {canPauseOrClose && !isClosed ? (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => void handleTogglePauseTask(t)}
+                                className="px-2.5 py-1 rounded-[7px] bg-[#fff8e6] border border-[#f0d590] text-[#9a6700] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                {isPaused ? <PlayCircle className="w-3.5 h-3.5" /> : <PauseCircle className="w-3.5 h-3.5" />}
+                                <span>{isPaused ? 'Resume Applications' : 'Pause Applications'}</span>
+                              </button>
+                            ) : null}
+                            {canPauseOrClose ? (
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => void handleToggleCloseTask(t)}
+                                className="px-2.5 py-1 rounded-[7px] border border-[#dce5f0] text-[#172b46] font-semibold hover:bg-[#f3f6fa] cursor-pointer"
+                              >
+                                {isClosed ? 'Reopen Applications' : 'Close Applications'}
                               </button>
                             ) : null}
                             {isEditable ? (
@@ -2099,7 +2476,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                               onClick={() => switchTab('bids')}
                               className="text-[#1265c8] font-semibold hover:underline cursor-pointer"
                             >
-                              View Proposals &rarr;
+                              Proposals ({taskBidCount}) &rarr;
                             </button>
                           </div>
                         </div>
@@ -2111,15 +2488,15 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
             </div>
           ) : null}
 
-          {/* 5. JOBS & OPENINGS (4-TAB CONSOLIDATED VIEW) */}
+          {/* 5. MARKETPLACE (4-TAB CONSOLIDATED VIEW) */}
           {activeTab === 'jobs' ? (
             <div className="space-y-5">
               <div className="swas-card rounded-[13px] p-2 flex flex-wrap gap-2">
                 {[
-                  { id: 'find_jobs' as const, label: `Published Openings (${publishedOpenTasks.length})` },
-                  { id: 'applications' as const, label: `Proposals Received (${bids.length})` },
-                  { id: 'assigned' as const, label: `Assigned Work (${activeAssignments.length})` },
-                  { id: 'completed' as const, label: `Completed Work (${completedAssignments.length})` },
+                  { id: 'find_jobs' as const, label: `Open Marketplace (${marketplaceFeedTasks.length})` },
+                  { id: 'applications' as const, label: `Proposals Received (${structuredProposals.length || bids.length})` },
+                  { id: 'assigned' as const, label: `Assigned Workers (${activeAssignments.length})` },
+                  { id: 'completed' as const, label: `Completed Jobs (${completedAssignments.length})` },
                 ].map((t) => (
                   <button
                     key={t.id}
@@ -2138,7 +2515,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
 
               {jobsSubTab === 'find_jobs' ? (
                 <div className="grid md:grid-cols-2 gap-4">
-                  {publishedOpenTasks.slice(0, 20).map((t) => (
+                  {marketplaceFeedTasks.slice(0, 24).map((t) => (
                     <div key={t.taskId} className="swas-card rounded-[13px] p-5 flex flex-col justify-between">
                       <div>
                         <div className="flex items-center justify-between gap-2">
@@ -2147,15 +2524,21 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                         </div>
                         <h3 className="swas-heading-card mt-1.5">{t.title}</h3>
                         <p className="swas-desc mt-2 line-clamp-2">{t.description}</p>
+                        {t.expectedCompletionPeriod ? (
+                          <p className="mt-2 text-[12px] text-[#42556f]">
+                            <strong className="text-[#172b46]">Expected Period:</strong> {t.expectedCompletionPeriod}
+                          </p>
+                        ) : null}
                       </div>
                       <p className="mt-4 pt-3 border-t border-[#e1e8f2] swas-meta">
-                        Client: {t.clientName || 'Verified Client'} &middot; {formatDate(t.createdAt)}
+                        Poster: {t.clientName || 'Verified Client'} &middot; Published {formatDate(t.publishedAt || t.createdAt)}
+                        {t.deadline ? ` · Due ${formatDate(t.deadline)}` : ''}
                       </p>
                     </div>
                   ))}
-                  {publishedOpenTasks.length === 0 ? (
+                  {marketplaceFeedTasks.length === 0 ? (
                     <div className="md:col-span-2 swas-card rounded-[13px] p-10 text-center swas-desc">
-                      No published marketplace tasks currently open.
+                      No open marketplace jobs currently listed.
                     </div>
                   ) : null}
                 </div>
@@ -2295,130 +2678,235 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
             </div>
           ) : null}
 
-          {/* 7. RECEIVED BIDS */}
+          {/* 7. RECEIVED PROPOSALS */}
           {activeTab === 'bids' ? (
             <div className="space-y-4">
-              {sortedBids.length === 0 ? (
+              {sortedBids.length === 0 && structuredProposals.length === 0 ? (
                 <div className="swas-card rounded-[13px] p-10 text-center">
-                  <p className="swas-heading-card">No bids received yet</p>
-                  <p className="swas-desc mt-1">Once your tasks are published, worker bids will appear here.</p>
+                  <p className="swas-heading-card">No proposals received yet</p>
+                  <p className="swas-desc mt-1">Once your jobs are published, worker proposals will appear here.</p>
                 </div>
               ) : (
-                sortedBids.map((bid) => {
-                  const meta = proposalMetaMap.get(bid.bidId);
-                  const loadedDocs = proposalDocsMap[bid.bidId];
-                  return (
-                    <div key={bid.bidId} className="swas-card rounded-[13px] p-5 space-y-3">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="swas-heading-section">{bid.taskTitle}</h3>
-                            <span
-                              className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
-                                meta?.status || bid.status
-                              )}`}
-                            >
-                              {(meta?.status || bid.status).replace(/_/g, ' ')}
-                            </span>
+                (structuredProposals.length > 0
+                  ? structuredProposals.map((p) => {
+                      const bidMatch = bids.find((b) => b.bidId === (p.bidId || p.proposalId));
+                      return {
+                        id: p.proposalId,
+                        taskId: p.taskId,
+                        taskTitle: p.taskTitle || bidMatch?.taskTitle || 'Job Brief',
+                        workerName: p.workerName || bidMatch?.workerName || 'Verified Worker',
+                        amountKes: p.amountKes,
+                        proposalText: p.proposedApproach,
+                        status: p.status || bidMatch?.status || 'submitted',
+                        createdAt: p.createdAt,
+                        meta: p,
+                      };
+                    })
+                  : sortedBids.map((bid) => ({
+                      id: bid.bidId,
+                      taskId: bid.taskId,
+                      taskTitle: bid.taskTitle || 'Job Brief',
+                      workerName: bid.workerName || 'Verified Worker',
+                      amountKes: bid.amountKes,
+                      proposalText: bid.proposal || '',
+                      status: proposalMetaMap.get(bid.bidId)?.status || bid.status,
+                      createdAt: bid.createdAt,
+                      meta: proposalMetaMap.get(bid.bidId),
+                    }))
+                )
+                  .filter((item) => {
+                    if (!searchLower) return true;
+                    return (
+                      item.taskTitle.toLowerCase().includes(searchLower) ||
+                      item.workerName.toLowerCase().includes(searchLower) ||
+                      item.proposalText.toLowerCase().includes(searchLower)
+                    );
+                  })
+                  .map((item) => {
+                    const meta = item.meta;
+                    const loadedDocs = proposalDocsMap[item.id];
+                    const st = item.status.toLowerCase();
+                    const isDecidable = [
+                      'pending',
+                      'submitted',
+                      'under_review',
+                      'shortlisted',
+                      'clarification_requested',
+                    ].includes(st);
+                    return (
+                      <div key={item.id} className="swas-card rounded-[13px] p-5 space-y-3">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="swas-heading-section">{item.taskTitle}</h3>
+                              <span
+                                className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                  item.status
+                                )}`}
+                              >
+                                {item.status.replace(/_/g, ' ')}
+                              </span>
+                            </div>
+                            <p className="swas-meta mt-1">
+                              Submitted by <strong className="text-[#172b46]">{item.workerName}</strong>
+                              {meta?.workerTitle ? ` (${meta.workerTitle})` : ''} on {formatDate(item.createdAt)}
+                            </p>
                           </div>
-                          <p className="swas-meta mt-1">
-                            Submitted by <strong className="text-[#172b46]">{bid.workerName}</strong>
-                            {meta?.workerTitle ? ` (${meta.workerTitle})` : ''} on {formatDate(bid.createdAt)}
-                          </p>
+                          <div className="text-right">
+                            <p className="font-mono text-[17px] font-bold text-[#1265c8]">{formatKes(item.amountKes)}</p>
+                            {meta?.estimatedDeliveryTime ? (
+                              <p className="swas-meta">Est. Completion: {meta.estimatedDeliveryTime}</p>
+                            ) : null}
+                          </div>
                         </div>
-                        <div className="text-right">
-                          <p className="font-mono text-[17px] font-bold text-[#1265c8]">{formatKes(bid.amountKes)}</p>
-                          {meta?.estimatedDeliveryTime ? (
-                            <p className="swas-meta">Est. Delivery: {meta.estimatedDeliveryTime}</p>
+
+                        <p className="text-[14px] text-[#42556f] bg-[#f9fbfe] border border-[#e1e8f2] rounded-[9px] p-3.5 whitespace-pre-line">
+                          {item.proposalText}
+                        </p>
+
+                        {meta ? (
+                          <div className="rounded-[9px] bg-[#f7faff] border border-[#dce5f0] p-3 space-y-1.5 text-[12px] text-[#42556f]">
+                            {meta.relevantExperience ? (
+                              <p>
+                                <strong className="text-[#172b46]">Relevant Experience:</strong> {meta.relevantExperience}
+                              </p>
+                            ) : null}
+                            {meta.matchingSkills && meta.matchingSkills.length > 0 ? (
+                              <p>
+                                <strong className="text-[#172b46]">Matching Skills:</strong> {meta.matchingSkills.join(' · ')}
+                              </p>
+                            ) : null}
+                            {meta.clarificationNote ? (
+                              <p className="text-[#9a6700] bg-[#fff8e6] border border-[#f0d590] rounded px-2.5 py-1.5">
+                                <strong>Clarification Requested:</strong> {meta.clarificationNote}
+                              </p>
+                            ) : null}
+                            {meta.clarificationResponse ? (
+                              <p className="text-[#15966b] bg-[#eaf8f2] border border-[#bce8d4] rounded px-2.5 py-1.5">
+                                <strong>Worker Clarification Reply:</strong> {meta.clarificationResponse}
+                              </p>
+                            ) : null}
+                            {meta.rejectionReason ? (
+                              <p className="text-[#d34552]">
+                                <strong>Rejection Reason:</strong> {meta.rejectionReason}
+                              </p>
+                            ) : null}
+                            {meta.attachmentIds && meta.attachmentIds.length > 0 && !loadedDocs ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleLoadProposalDocs(item.id)}
+                                className="inline-flex items-center gap-1.5 text-[#1265c8] font-semibold hover:underline cursor-pointer"
+                              >
+                                <Paperclip className="w-3.5 h-3.5" />
+                                <span>Inspect {meta.attachmentIds.length} Proposal Attachment(s)</span>
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+
+                        {loadedDocs ? (
+                          <DocumentManagerPanel
+                            taskId={item.taskId}
+                            proposalId={item.id}
+                            category="proposal_attachment"
+                            documents={loadedDocs}
+                            canUpload={false}
+                            title="Proposal Attachments"
+                            emptyLabel="No files attached to this proposal."
+                          />
+                        ) : null}
+
+                        <div className="flex flex-wrap gap-2.5 pt-1">
+                          {meta ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setInspectProposal(meta);
+                                void handleLoadProposalDocs(meta.proposalId);
+                              }}
+                              className="px-3.5 py-2 bg-white border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] hover:bg-[#f3f6fa] inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Eye className="w-4 h-4" />
+                              <span>View Proposal</span>
+                            </button>
+                          ) : null}
+                          {isDecidable ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => void handleProposalAction(item.id, 'accept')}
+                                className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-4 h-4" />
+                                <span>Accept &amp; Assign</span>
+                              </button>
+                              {st !== 'shortlisted' && meta ? (
+                                <button
+                                  type="button"
+                                  disabled={busyAction}
+                                  onClick={() => void handleProposalAction(item.id, 'shortlist')}
+                                  className="px-3.5 py-2 bg-[#eaf8f2] border border-[#bce8d4] text-[#15966b] swas-btn-text rounded-[9px] hover:bg-[#ddf4ea] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                                >
+                                  <span>Shortlist</span>
+                                </button>
+                              ) : null}
+                              {meta ? (
+                                <button
+                                  type="button"
+                                  disabled={busyAction}
+                                  onClick={() => {
+                                    setProposalDecisionReason('');
+                                    setProposalDecisionModal({
+                                      proposalId: item.id,
+                                      workerName: item.workerName,
+                                      taskTitle: item.taskTitle,
+                                      action: 'request_clarification',
+                                    });
+                                  }}
+                                  className="px-3.5 py-2 bg-[#fff8e6] border border-[#f0d590] text-[#9a6700] swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <MessageSquare className="w-4 h-4" />
+                                  <span>Request Clarification</span>
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                disabled={busyAction}
+                                onClick={() => {
+                                  setProposalDecisionReason('');
+                                  setProposalDecisionModal({
+                                    proposalId: item.id,
+                                    workerName: item.workerName,
+                                    taskTitle: item.taskTitle,
+                                    action: 'reject',
+                                  });
+                                }}
+                                className="px-4 py-2 bg-white border border-[#f1c7c7] text-[#d34552] swas-btn-text rounded-[9px] hover:bg-[#fff0f0] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
+                              >
+                                <XCircle className="w-4 h-4" />
+                                <span>Reject</span>
+                              </button>
+                            </>
                           ) : null}
                         </div>
                       </div>
-
-                      <p className="text-[14px] text-[#42556f] bg-[#f9fbfe] border border-[#e1e8f2] rounded-[9px] p-3.5 whitespace-pre-line">
-                        {meta?.proposedApproach || bid.proposal}
-                      </p>
-
-                      {meta ? (
-                        <div className="rounded-[9px] bg-[#f7faff] border border-[#dce5f0] p-3 space-y-1.5 text-[12px] text-[#42556f]">
-                          {meta.relevantExperience ? (
-                            <p>
-                              <strong className="text-[#172b46]">Relevant Experience:</strong> {meta.relevantExperience}
-                            </p>
-                          ) : null}
-                          {meta.matchingSkills && meta.matchingSkills.length > 0 ? (
-                            <p>
-                              <strong className="text-[#172b46]">Matching Skills:</strong> {meta.matchingSkills.join(' · ')}
-                            </p>
-                          ) : null}
-                          {meta.comments ? (
-                            <p>
-                              <strong className="text-[#172b46]">Notes:</strong> {meta.comments}
-                            </p>
-                          ) : null}
-                          {meta.attachmentIds && meta.attachmentIds.length > 0 && !loadedDocs ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleLoadProposalDocs(bid.bidId)}
-                              className="inline-flex items-center gap-1.5 text-[#1265c8] font-semibold hover:underline cursor-pointer"
-                            >
-                              <Paperclip className="w-3.5 h-3.5" />
-                              <span>Inspect {meta.attachmentIds.length} Proposal Attachment(s)</span>
-                            </button>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      {loadedDocs ? (
-                        <DocumentManagerPanel
-                          taskId={bid.taskId}
-                          proposalId={bid.bidId}
-                          category="proposal_attachment"
-                          documents={loadedDocs}
-                          canUpload={false}
-                          title="Proposal Attachments"
-                          emptyLabel="No files attached to this proposal."
-                        />
-                      ) : null}
-
-                      {bid.status === 'pending' ? (
-                        <div className="flex flex-wrap gap-2.5 pt-1">
-                          <button
-                            type="button"
-                            disabled={busyAction}
-                            onClick={() => void handleBidDecision(bid.bidId, 'accept')}
-                            className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-4 h-4" />
-                            <span>Accept Bid &amp; Assign</span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyAction}
-                            onClick={() => void handleBidDecision(bid.bidId, 'reject')}
-                            className="px-4 py-2 bg-white border border-[#f1c7c7] text-[#d34552] swas-btn-text rounded-[9px] hover:bg-[#fff0f0] inline-flex items-center gap-1.5 disabled:opacity-60 cursor-pointer"
-                          >
-                            <XCircle className="w-4 h-4" />
-                            <span>Decline</span>
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })
+                    );
+                  })
               )}
             </div>
           ) : null}
 
-          {/* 8. ACTIVE & COMPLETED ASSIGNMENTS */}
+          {/* 8. ASSIGNED WORKERS & COMPLETED JOBS */}
           {activeTab === 'assignments' || activeTab === 'completed' ? (
             <div className="space-y-4">
               {(activeTab === 'completed' ? completedAssignments : sortedAssignments).length === 0 ? (
                 <div className="swas-card rounded-[13px] p-10 text-center">
                   <p className="swas-heading-card">
-                    {activeTab === 'completed' ? 'No completed projects yet' : 'No active assignments'}
+                    {activeTab === 'completed' ? 'No completed jobs yet' : 'No assigned workers yet'}
                   </p>
                   <p className="swas-desc mt-1">
-                    Accept a worker bid to begin tracking deliverables and milestones.
+                    Accept a worker proposal to begin tracking progress, deliverables, and reviews.
                   </p>
                 </div>
               ) : (
@@ -2428,6 +2916,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                   const balTarget = asg.remainingBalanceKes ?? Math.max(0, asg.agreedAmountKes - advTarget);
                   const advPaid = asg.advancePaidKes ?? 0;
                   const balPaid = asg.finalPaidKes ?? 0;
+                  const progressPct = Math.min(100, Math.max(0, Number(asg.progressPercent ?? (asg.status === 'completed' ? 100 : asg.status === 'submitted' ? 100 : 0))));
                   return (
                     <div key={asg.assignmentId} className="swas-card rounded-[13px] p-5 space-y-4">
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2447,7 +2936,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                                   asg.supervisionStatus
                                 )}`}
                               >
-                                Supervision: {asg.supervisionStatus.replace(/_/g, ' ')}
+                                QA: {asg.supervisionStatus.replace(/_/g, ' ')}
                               </span>
                             ) : null}
                             {asg.fundingStatus ? (
@@ -2474,6 +2963,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                             &middot; Agreed{' '}
                             <strong className="font-mono text-[#172b46]">{formatKes(asg.agreedAmountKes)}</strong>
                             {asg.deadline ? ` · Due ${formatDate(asg.deadline)}` : ''}
+                            {asg.startedAt ? ` · Started ${formatDateTime(asg.startedAt)}` : ' · Awaiting Worker Start'}
                           </p>
                         </div>
 
@@ -2495,7 +2985,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                             className="px-3.5 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold hover:bg-[#dcebff] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                           >
                             <MessageSquare className="w-3.5 h-3.5" />
-                            <span>Message Worker</span>
+                            <span>SWAS CONNECT</span>
                           </button>
                           {asg.status !== 'completed' && asg.status !== 'disputed' ? (
                             <button
@@ -2509,6 +2999,33 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                           ) : null}
                         </div>
                       </div>
+
+                      {/* Read-only Worker Live Progress Bar */}
+                      <div className="rounded-[10px] bg-[#f7faff] border border-[#dce5f0] p-3 space-y-1.5">
+                        <div className="flex items-center justify-between text-[12px]">
+                          <span className="font-semibold text-[#172b46]">Worker Progress Tracking (Read-Only)</span>
+                          <span className="font-mono font-bold text-[#1265c8]">{progressPct}%</span>
+                        </div>
+                        <div className="h-2 rounded-full bg-[#e1e8f2] overflow-hidden">
+                          <div
+                            className="h-full bg-[#1265c8] transition-all duration-300"
+                            style={{ width: `${progressPct}%` }}
+                          />
+                        </div>
+                        {asg.progressNote ? (
+                          <p className="text-[12px] text-[#42556f]">Latest update: {asg.progressNote}</p>
+                        ) : null}
+                      </div>
+
+                      {asg.supervisionStatus === 'client_approved' ? (
+                        <div className="rounded-[9px] bg-[#fff8e6] border border-[#f0d590] p-3 text-[12px] text-[#9a6700] flex items-center gap-2">
+                          <Clock className="w-4 h-4 shrink-0" />
+                          <span>
+                            <strong>Pending SWAS TASKS Administrative Verification (90-min SLA):</strong> You approved the deliverable. Administration is conducting final QA before marking the job Completed and authorizing payout release.
+                            {asg.reviewDeadlineAt ? ` Review deadline: ${formatDateTime(asg.reviewDeadlineAt)}` : ''}
+                          </span>
+                        </div>
+                      ) : null}
 
                       <div className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-3.5 grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[12px]">
                         <div>
@@ -2533,7 +3050,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                           <p className="text-[#5b6d85]">Escrow Funded / Gate</p>
                           <p className="font-semibold text-[#172b46] mt-0.5">
                             <span className="font-mono">{formatKes(asg.fundedAmountKes ?? 0)}</span> &middot;{' '}
-                            {asg.approvalRequired === false ? 'Approval optional' : 'Approval required'}
+                            {asg.approvalRequired === false ? 'Approval optional' : 'Admin QA gate'}
                           </p>
                         </div>
                         {asg.teamMembers && asg.teamMembers.length > 0 ? (
@@ -2552,7 +3069,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                         ) : null}
                         {asg.correctionNotes ? (
                           <div className="sm:col-span-2 lg:col-span-4 rounded-[8px] bg-[#fff8e6] border border-[#f0d590] p-2.5 text-[#9a6700]">
-                            <strong>Supervision / Correction Note:</strong> {asg.correctionNotes}
+                            <strong>Review / Correction Note:</strong> {asg.correctionNotes}
                           </div>
                         ) : null}
                       </div>
@@ -2562,69 +3079,103 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                           <p className="text-[12px] font-semibold uppercase tracking-wide text-[#5b6d85]">
                             Deliverable Submissions ({asgSubs.length})
                           </p>
-                          {asgSubs.map((sub) => (
-                            <div
-                              key={sub.submissionId}
-                              className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-3.5 flex flex-wrap items-start justify-between gap-3"
-                            >
-                              <div className="space-y-1 max-w-2xl">
-                                <div className="flex items-center gap-2">
-                                  <span
-                                    className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
-                                      sub.status
-                                    )}`}
-                                  >
-                                    {sub.status.replace(/_/g, ' ')}
-                                  </span>
-                                  <span className="swas-meta">{formatDateTime(sub.createdAt)}</span>
+                          {asgSubs.map((sub) => {
+                            const subDocs = submissionDocsMap[sub.submissionId];
+                            return (
+                              <div
+                                key={sub.submissionId}
+                                className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-3.5 space-y-2.5"
+                              >
+                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                  <div className="space-y-1 max-w-2xl">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span
+                                        className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                          sub.status
+                                        )}`}
+                                      >
+                                        {sub.status.replace(/_/g, ' ')}
+                                      </span>
+                                      <span className="px-2 py-0.5 rounded bg-[#e9f2ff] text-[#1265c8] text-[11px] font-mono font-semibold">
+                                        v{sub.version || 1}
+                                      </span>
+                                      <span className="swas-meta">{formatDateTime(sub.createdAt)}</span>
+                                    </div>
+                                    {sub.title ? (
+                                      <p className="text-[14px] font-semibold text-[#172b46]">{sub.title}</p>
+                                    ) : null}
+                                    <p className="text-[13px] text-[#42556f]">{sub.summary}</p>
+                                    <div className="flex flex-wrap items-center gap-3 pt-0.5">
+                                      {sub.deliverableUrl ? (
+                                        <a
+                                          href={sub.deliverableUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1265c8] hover:underline"
+                                        >
+                                          <span>Open Deliverable Link</span>
+                                          <ExternalLink className="w-3.5 h-3.5" />
+                                        </a>
+                                      ) : null}
+                                      <button
+                                        type="button"
+                                        onClick={() => void handleLoadSubmissionDocs(sub.submissionId, sub.assignmentId)}
+                                        className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1265c8] hover:underline cursor-pointer"
+                                      >
+                                        <Paperclip className="w-3.5 h-3.5" />
+                                        <span>Inspect Attached Files</span>
+                                      </button>
+                                    </div>
+                                    {sub.reviewerNote ? (
+                                      <p className="text-[12px] text-[#5b6d85]">Reviewer note: {sub.reviewerNote}</p>
+                                    ) : null}
+                                  </div>
+
+                                  {sub.status === 'submitted' ? (
+                                    <div className="flex flex-wrap gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setReviewTarget({ submission: sub, decision: 'approved' })}
+                                        className="px-3 py-1.5 rounded-[8px] bg-[#15966b] hover:bg-[#117a57] text-white text-[12px] font-semibold cursor-pointer"
+                                      >
+                                        Approve Work
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setReviewTarget({ submission: sub, decision: 'revision_requested' })
+                                        }
+                                        className="px-3 py-1.5 rounded-[8px] bg-[#fff8e6] border border-[#f0d590] text-[#9a6700] text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <RotateCcw className="w-3.5 h-3.5" />
+                                        <span>Request Corrections</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setReviewTarget({ submission: sub, decision: 'rejected' })}
+                                        className="px-3 py-1.5 rounded-[8px] bg-[#fff0f0] border border-[#f1c7c7] text-[#d34552] text-[12px] font-semibold cursor-pointer"
+                                      >
+                                        Reject
+                                      </button>
+                                    </div>
+                                  ) : null}
                                 </div>
-                                <p className="text-[13px] text-[#172b46]">{sub.summary}</p>
-                                {sub.deliverableUrl ? (
-                                  <a
-                                    href={sub.deliverableUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1265c8] hover:underline"
-                                  >
-                                    <span>Open Deliverable Link</span>
-                                    <ExternalLink className="w-3.5 h-3.5" />
-                                  </a>
-                                ) : null}
-                                {sub.reviewerNote ? (
-                                  <p className="text-[12px] text-[#5b6d85]">Reviewer note: {sub.reviewerNote}</p>
+
+                                {subDocs ? (
+                                  <DocumentManagerPanel
+                                    taskId={sub.taskId}
+                                    assignmentId={sub.assignmentId}
+                                    submissionId={sub.submissionId}
+                                    category="deliverable_submission"
+                                    documents={subDocs}
+                                    canUpload={false}
+                                    title="Submitted Deliverable Files"
+                                    emptyLabel="No uploaded files attached to this version."
+                                  />
                                 ) : null}
                               </div>
-
-                              {sub.status === 'submitted' ? (
-                                <div className="flex flex-wrap gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => setReviewTarget({ submission: sub, decision: 'approved' })}
-                                    className="px-3 py-1.5 rounded-[8px] bg-[#15966b] hover:bg-[#117a57] text-white text-[12px] font-semibold cursor-pointer"
-                                  >
-                                    Approve
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setReviewTarget({ submission: sub, decision: 'revision_requested' })
-                                    }
-                                    className="px-3 py-1.5 rounded-[8px] bg-[#fff8e6] border border-[#f0d590] text-[#9a6700] text-[12px] font-semibold inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <RotateCcw className="w-3.5 h-3.5" />
-                                    <span>Request Revision</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setReviewTarget({ submission: sub, decision: 'rejected' })}
-                                    className="px-3 py-1.5 rounded-[8px] bg-[#fff0f0] border border-[#f1c7c7] text-[#d34552] text-[12px] font-semibold cursor-pointer"
-                                  >
-                                    Reject
-                                  </button>
-                                </div>
-                              ) : null}
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       ) : null}
                     </div>
@@ -2634,60 +3185,147 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
             </div>
           ) : null}
 
-          {/* 9. DELIVERABLES & DOCS */}
+          {/* 9. WORK UNDER REVIEW */}
           {activeTab === 'deliverables' ? (
             <div className="space-y-4">
               {sortedSubmissions.length === 0 ? (
                 <div className="swas-card rounded-[13px] p-10 text-center swas-desc">
-                  No deliverables have been uploaded for your assignments yet.
+                  No deliverables have been uploaded for your jobs yet.
                 </div>
               ) : (
-                sortedSubmissions.map((sub) => (
-                  <div key={sub.submissionId} className="swas-card rounded-[13px] p-5 flex flex-wrap items-start justify-between gap-4">
-                    <div className="space-y-1.5 max-w-2xl">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
-                            sub.status
-                          )}`}
-                        >
-                          {sub.status.replace(/_/g, ' ')}
-                        </span>
-                        <span className="swas-meta">{formatDateTime(sub.createdAt)}</span>
+                sortedSubmissions.map((sub) => {
+                  const subDocs = submissionDocsMap[sub.submissionId];
+                  return (
+                    <div key={sub.submissionId} className="swas-card rounded-[13px] p-5 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="space-y-1.5 max-w-2xl">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                                sub.status
+                              )}`}
+                            >
+                              {sub.status.replace(/_/g, ' ')}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-[#e9f2ff] text-[#1265c8] text-[11px] font-mono font-semibold">
+                              v{sub.version || 1}
+                            </span>
+                            <span className="swas-meta">{formatDateTime(sub.createdAt)}</span>
+                          </div>
+                          <h3 className="swas-heading-card">{sub.title || sub.taskTitle}</h3>
+                          <p className="swas-meta">
+                            Job: <strong className="text-[#172b46]">{sub.taskTitle}</strong> &middot; Worker: {sub.workerName}
+                          </p>
+                          <p className="text-[14px] text-[#42556f] pt-1">{sub.summary}</p>
+                          {sub.status === 'under_admin_review' ? (
+                            <p className="text-[12px] text-[#9a6700] bg-[#fff8e6] border border-[#f0d590] rounded-[8px] px-3 py-2">
+                              Approved by you · Under SWAS TASKS Administrative Verification (90-min SLA
+                              {sub.reviewDeadlineAt ? ` · Due ${formatDateTime(sub.reviewDeadlineAt)}` : ''}).
+                            </p>
+                          ) : null}
+                          {sub.reviewerNote ? (
+                            <p className="text-[12px] text-[#5b6d85]">Reviewer note: {sub.reviewerNote}</p>
+                          ) : null}
+                          <div className="flex flex-wrap items-center gap-3 pt-1">
+                            {sub.deliverableUrl ? (
+                              <a
+                                href={sub.deliverableUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1265c8] hover:underline"
+                              >
+                                <span>Inspect Deliverable Link</span>
+                                <ExternalLink className="w-3.5 h-3.5" />
+                              </a>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => void handleLoadSubmissionDocs(sub.submissionId, sub.assignmentId)}
+                              className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1265c8] hover:underline cursor-pointer"
+                            >
+                              <Paperclip className="w-3.5 h-3.5" />
+                              <span>Inspect Attached Files</span>
+                            </button>
+                          </div>
+                        </div>
+                        {sub.status === 'submitted' ? (
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setReviewTarget({ submission: sub, decision: 'approved' })}
+                              className="px-3.5 py-2 rounded-[9px] bg-[#15966b] hover:bg-[#117a57] text-white text-[12px] font-semibold cursor-pointer"
+                            >
+                              Approve Work
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setReviewTarget({ submission: sub, decision: 'revision_requested' })
+                              }
+                              className="px-3.5 py-2 rounded-[9px] bg-[#fff8e6] border border-[#f0d590] text-[#9a6700] text-[12px] font-semibold cursor-pointer"
+                            >
+                              Request Corrections
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReviewTarget({ submission: sub, decision: 'rejected' })}
+                              className="px-3.5 py-2 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[#d34552] text-[12px] font-semibold cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        ) : null}
                       </div>
-                      <h3 className="swas-heading-card">{sub.taskTitle}</h3>
-                      <p className="swas-meta">Worker: {sub.workerName}</p>
-                      <p className="text-[14px] text-[#42556f] pt-1">{sub.summary}</p>
-                      {sub.deliverableUrl ? (
-                        <a
-                          href={sub.deliverableUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[#1265c8] hover:underline"
-                        >
-                          <span>Inspect Deliverable Document</span>
-                          <ExternalLink className="w-3.5 h-3.5" />
-                        </a>
+                      {subDocs ? (
+                        <DocumentManagerPanel
+                          taskId={sub.taskId}
+                          assignmentId={sub.assignmentId}
+                          submissionId={sub.submissionId}
+                          category="deliverable_submission"
+                          documents={subDocs}
+                          canUpload={false}
+                          title="Submitted Deliverable Files"
+                          emptyLabel="No uploaded files attached to this version."
+                        />
                       ) : null}
                     </div>
-                    {sub.status === 'submitted' ? (
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setReviewTarget({ submission: sub, decision: 'approved' })}
-                          className="px-3.5 py-2 rounded-[9px] bg-[#15966b] hover:bg-[#117a57] text-white text-[12px] font-semibold cursor-pointer"
-                        >
-                          Approve Work
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setReviewTarget({ submission: sub, decision: 'revision_requested' })
-                          }
-                          className="px-3.5 py-2 rounded-[9px] bg-[#fff8e6] border border-[#f0d590] text-[#9a6700] text-[12px] font-semibold cursor-pointer"
-                        >
-                          Request Revision
-                        </button>
+                  );
+                })
+              )}
+            </div>
+          ) : null}
+
+          {/* 9b. REVISION REQUESTS */}
+          {activeTab === 'revision_requests' ? (
+            <div className="space-y-4">
+              {revisionSubmissions.length === 0 && revisionAssignments.length === 0 ? (
+                <div className="swas-card rounded-[13px] p-10 text-center swas-desc">
+                  No active revision requests. Deliverables sent back for corrections will appear here with full feedback history.
+                </div>
+              ) : (
+                revisionSubmissions.map((sub) => (
+                  <div key={sub.submissionId} className="swas-card rounded-[13px] p-5 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <h3 className="swas-heading-card">{sub.title || sub.taskTitle}</h3>
+                        <span className="px-2 py-0.5 rounded border text-[11px] font-semibold text-[#9a6700] bg-[#fff8e6] border-[#f0d590]">
+                          Corrections Requested (v{sub.version || 1})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveWorkspaceAssignmentId(sub.assignmentId)}
+                        className="px-3 py-1.5 rounded-[8px] swas-btn-primary text-[12px] font-semibold cursor-pointer"
+                      >
+                        Open Delivery Workspace
+                      </button>
+                    </div>
+                    <p className="swas-meta">
+                      Job: {sub.taskTitle} &middot; Worker: {sub.workerName} &middot; {formatDateTime(sub.updatedAt)}
+                    </p>
+                    {sub.reviewerNote ? (
+                      <div className="rounded-[9px] bg-[#fff8e6] border border-[#f0d590] p-3 text-[13px] text-[#9a6700]">
+                        <strong>Requested Corrections:</strong> {sub.reviewerNote}
                       </div>
                     ) : null}
                   </div>
@@ -3217,6 +3855,8 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                   </form>
                 </div>
 
+                <NotificationPreferencesCard role="client" />
+
                 <div className="swas-card rounded-[13px] p-6 space-y-3">
                   <h3 className="swas-heading-card">Governance &amp; Policies</h3>
                   <p className="swas-desc">Review applicable SWAS TASKS client policies at any time.</p>
@@ -3271,7 +3911,11 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
           <div className="w-full max-w-lg bg-white border border-[#dce5f0] rounded-[14px] p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="swas-heading-section capitalize">
-                {reviewTarget.decision.replace(/_/g, ' ')} Deliverable
+                {reviewTarget.decision === 'approved'
+                  ? 'Approve Deliverable'
+                  : reviewTarget.decision === 'revision_requested'
+                  ? 'Request Corrections'
+                  : 'Reject Deliverable'}
               </h3>
               <button
                 type="button"
@@ -3282,16 +3926,28 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
               </button>
             </div>
             <p className="swas-desc">
-              Task: <strong>{reviewTarget.submission.taskTitle}</strong> by {reviewTarget.submission.workerName}
+              Job: <strong>{reviewTarget.submission.taskTitle}</strong> by {reviewTarget.submission.workerName}
             </p>
+            {reviewTarget.decision === 'approved' ? (
+              <div className="rounded-[9px] bg-[#f7faff] border border-[#dce5f0] p-3 text-[12px] text-[#42556f]">
+                Approving sends this deliverable to <strong>SWAS TASKS Administrative Verification (90-minute SLA)</strong> before final completion and payment release.
+              </div>
+            ) : null}
             <form onSubmit={handleReviewSubmission} className="space-y-4">
               <div>
-                <label className="block swas-label mb-1">Reviewer Note</label>
+                <label className="block swas-label mb-1">
+                  {reviewTarget.decision === 'approved' ? 'Approval Note (Optional)' : 'Required Explanation / Correction Instructions *'}
+                </label>
                 <textarea
                   rows={3}
+                  required={reviewTarget.decision !== 'approved'}
                   value={reviewNote}
                   onChange={(e) => setReviewNote(e.target.value)}
-                  placeholder="Provide feedback or approval confirmation..."
+                  placeholder={
+                    reviewTarget.decision === 'approved'
+                      ? 'Optional appreciation or verification note...'
+                      : 'Explain clearly what must be corrected or why this deliverable is rejected...'
+                  }
                   className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
                 />
               </div>
@@ -3309,6 +3965,147 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                   className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
                 >
                   Confirm Decision
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Proposal Full Inspection Modal */}
+      {inspectProposal ? (
+        <div className="fixed inset-0 z-50 bg-[#0b203d]/60 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="w-full max-w-2xl bg-white border border-[#dce5f0] rounded-[14px] p-6 shadow-2xl space-y-4 my-8">
+            <div className="flex items-start justify-between gap-3 border-b border-[#e1e8f2] pb-3">
+              <div>
+                <p className="text-[12px] font-semibold text-[#1265c8]">{inspectProposal.taskTitle}</p>
+                <h3 className="swas-heading-section mt-0.5">
+                  Proposal from {inspectProposal.workerName}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectProposal(null)}
+                className="p-1.5 text-[#5b6d85] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid sm:grid-cols-3 gap-3 text-[12px] bg-[#f9fbfe] border border-[#dce5f0] rounded-[10px] p-3">
+              <div>
+                <p className="text-[#5b6d85]">Proposed Amount</p>
+                <p className="font-mono font-bold text-[#102b50]">{formatKes(inspectProposal.amountKes)}</p>
+              </div>
+              <div>
+                <p className="text-[#5b6d85]">Est. Completion</p>
+                <p className="font-semibold text-[#172b46]">{inspectProposal.estimatedDeliveryTime || 'Not specified'}</p>
+              </div>
+              <div>
+                <p className="text-[#5b6d85]">Status</p>
+                <p className="font-semibold capitalize text-[#172b46]">{inspectProposal.status.replace(/_/g, ' ')}</p>
+              </div>
+            </div>
+            <div>
+              <p className="text-[12px] font-semibold text-[#172b46] mb-1">Cover Letter &amp; Proposed Approach</p>
+              <p className="text-[14px] text-[#42556f] bg-[#f9fbfe] border border-[#dce5f0] rounded-[9px] p-3.5 whitespace-pre-line">
+                {inspectProposal.proposedApproach}
+              </p>
+            </div>
+            {inspectProposal.relevantExperience ? (
+              <p className="text-[13px] text-[#42556f]">
+                <strong className="text-[#172b46]">Relevant Experience:</strong> {inspectProposal.relevantExperience}
+              </p>
+            ) : null}
+            {inspectProposal.comments ? (
+              <p className="text-[13px] text-[#42556f]">
+                <strong className="text-[#172b46]">Worker Notes:</strong> {inspectProposal.comments}
+              </p>
+            ) : null}
+            {inspectProposal.clarificationResponse ? (
+              <p className="text-[13px] text-[#15966b] bg-[#eaf8f2] border border-[#bce8d4] rounded-[9px] p-3">
+                <strong>Clarification Response:</strong> {inspectProposal.clarificationResponse}
+              </p>
+            ) : null}
+            <DocumentManagerPanel
+              taskId={inspectProposal.taskId}
+              proposalId={inspectProposal.proposalId}
+              category="proposal_attachment"
+              documents={proposalDocsMap[inspectProposal.proposalId] || []}
+              canUpload={false}
+              title="Supporting Documents"
+              emptyLabel="No files attached to this proposal."
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {/* Proposal Rejection / Clarification Reason Modal */}
+      {proposalDecisionModal ? (
+        <div className="fixed inset-0 z-50 bg-[#0b203d]/60 flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-white border border-[#dce5f0] rounded-[14px] p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="swas-heading-section">
+                {proposalDecisionModal.action === 'reject'
+                  ? 'Reject Proposal'
+                  : 'Request Proposal Clarification'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setProposalDecisionModal(null)}
+                className="p-1.5 text-[#5b6d85] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="swas-desc">
+              Worker: <strong>{proposalDecisionModal.workerName}</strong> &middot; Job:{' '}
+              <strong>{proposalDecisionModal.taskTitle}</strong>
+            </p>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!proposalDecisionReason.trim()) return;
+                void handleProposalAction(
+                  proposalDecisionModal.proposalId,
+                  proposalDecisionModal.action,
+                  proposalDecisionReason.trim()
+                );
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label className="block swas-label mb-1">
+                  {proposalDecisionModal.action === 'reject'
+                    ? 'Mandatory Rejection Reason *'
+                    : 'Clarification Question for Worker *'}
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={proposalDecisionReason}
+                  onChange={(e) => setProposalDecisionReason(e.target.value)}
+                  placeholder={
+                    proposalDecisionModal.action === 'reject'
+                      ? 'Provide a clear reason for declining this proposal...'
+                      : 'Specify what details or qualifications you need the worker to clarify...'
+                  }
+                  className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                />
+              </div>
+              <div className="flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setProposalDecisionModal(null)}
+                  className="px-4 py-2 bg-white border border-[#dce5f0] text-[#42556f] rounded-[9px] text-[13px] font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={busyAction || !proposalDecisionReason.trim()}
+                  className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+                >
+                  {proposalDecisionModal.action === 'reject' ? 'Confirm Rejection' : 'Send Clarification Request'}
                 </button>
               </div>
             </form>

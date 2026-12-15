@@ -17,6 +17,14 @@ export interface EmailSummaryDetailRow {
   value: string;
 }
 
+export interface WhatsAppSupportEmailConfig {
+  enabled: boolean;
+  whatsappLink?: string;
+  whatsappNumber?: string;
+  supportHours?: string;
+  availabilityStatus?: string;
+}
+
 export interface CorporateEmailTemplateInput {
   subject: string;
   title?: string;
@@ -32,6 +40,7 @@ export interface CorporateEmailTemplateInput {
   signatureHtml?: string;
   includeSignature?: boolean;
   vars?: Record<string, string | number | undefined | null>;
+  whatsappSupport?: WhatsAppSupportEmailConfig;
 }
 
 const KEY_SYNONYMS: Record<string, string[]> = {
@@ -226,6 +235,37 @@ function buildAutoDetailRowsFromVars(
   return rows;
 }
 
+function resolveSafeWhatsAppSupport(cfg?: WhatsAppSupportEmailConfig): {
+  configured: boolean;
+  href: string;
+  displayLabel: string;
+  hours?: string;
+} {
+  if (!cfg || !cfg.enabled) {
+    return { configured: false, href: '', displayLabel: '' };
+  }
+  const rawLink = (cfg.whatsappLink || '').trim();
+  const rawNum = (cfg.whatsappNumber || '').trim();
+  let href = '';
+  if (rawLink && /^https:\/\/(wa\.me|api\.whatsapp\.com|chat\.whatsapp\.com)\//i.test(rawLink)) {
+    href = rawLink.replace(/["<>]/g, '');
+  } else if (rawNum) {
+    const digits = rawNum.replace(/[^\d]/g, '');
+    if (digits.length >= 8 && digits.length <= 16) {
+      href = `https://wa.me/${digits}`;
+    }
+  }
+  if (!href) {
+    return { configured: false, href: '', displayLabel: '' };
+  }
+  return {
+    configured: true,
+    href,
+    displayLabel: rawNum || 'SWAS TASKS Official WhatsApp Support',
+    hours: cfg.supportHours?.trim() || undefined,
+  };
+}
+
 export function buildCorporateEmailHtml(params: CorporateEmailTemplateInput): string {
   const vars = params.vars || {};
   const resolvedSubject = replaceTemplatePlaceholders(params.subject || 'Official Notification', vars, {
@@ -338,6 +378,22 @@ export function buildCorporateEmailHtml(params: CorporateEmailTemplateInput): st
     <path d="M8 14.5L12.2 18.5L20 9.5" stroke="#00D98B" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`;
 
+  const whatsappInfo = resolveSafeWhatsAppSupport(params.whatsappSupport);
+  const whatsappBlockHtml = whatsappInfo.configured
+    ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;margin:18px 0 4px 0;background-color:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;">
+        <tr>
+          <td style="padding:14px 16px;font-family:Inter,Arial,sans-serif;font-size:13px;line-height:1.55;color:#14532D;">
+            <strong style="display:block;margin-bottom:4px;font-size:12px;letter-spacing:0.04em;text-transform:uppercase;color:#166534;">Customer Support &amp; Enquiries — WhatsApp Support</strong>
+            Automated email notifications are system-generated. For human support, dispute follow-up, or payment enquiries, reach our team on WhatsApp:
+            <div style="margin-top:8px;">
+              <a href="${escapeEmailHtml(whatsappInfo.href)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background-color:#16A34A;color:#FFFFFF;font-family:Inter,Arial,sans-serif;font-size:12px;font-weight:700;text-decoration:none;padding:8px 14px;border-radius:6px;">Chat on WhatsApp Support (${escapeEmailHtml(whatsappInfo.displayLabel)}) &rarr;</a>
+            </div>
+            ${whatsappInfo.hours ? `<div style="margin-top:6px;font-size:11px;color:#15803D;">Support Hours: ${escapeEmailHtml(whatsappInfo.hours)}</div>` : ''}
+          </td>
+        </tr>
+      </table>`
+    : '';
+
   return `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
 <head>
@@ -378,7 +434,7 @@ export function buildCorporateEmailHtml(params: CorporateEmailTemplateInput): st
                     <div style="font-family:Inter,Arial,sans-serif;font-size:12px;font-weight:500;color:${EMAIL_THEME_COLORS.accentBlue};margin-top:3px;letter-spacing:0.02em;">${escapeEmailHtml(OFFICIAL_PLATFORM_SLOGAN)}</div>
                   </td>
                   <td align="right" valign="middle" style="font-family:Inter,Arial,sans-serif;font-size:11px;font-weight:600;color:${EMAIL_THEME_COLORS.ctaEmerald};letter-spacing:0.04em;white-space:nowrap;">
-                    VERIFIED NOTICE
+                    AUTOMATED NOTICE
                   </td>
                 </tr>
               </table>
@@ -404,6 +460,7 @@ export function buildCorporateEmailHtml(params: CorporateEmailTemplateInput): st
               ${detailTableHtml}
               ${ctaButtonHtml}
               ${securityCalloutHtml}
+              ${whatsappBlockHtml}
               ${signatureBlockHtml}
             </td>
           </tr>
@@ -422,8 +479,13 @@ export function buildCorporateEmailHtml(params: CorporateEmailTemplateInput): st
                   </td>
                 </tr>
                 <tr>
+                  <td style="font-family:Inter,Arial,sans-serif;font-size:11px;line-height:1.6;color:#94A3B8;padding-bottom:6px;">
+                    <strong>Automated System Notification:</strong> Please do not reply to this email for support tickets. Human customer support is handled via SWAS TASKS WhatsApp Support${whatsappInfo.configured ? ` (<a href="${escapeEmailHtml(whatsappInfo.href)}" target="_blank" rel="noopener noreferrer" style="color:${EMAIL_THEME_COLORS.ctaEmerald};text-decoration:underline;">Open WhatsApp Support</a>)` : ' inside your workspace'}.
+                  </td>
+                </tr>
+                <tr>
                   <td style="font-family:Inter,Arial,sans-serif;font-size:11px;line-height:1.6;color:#64748B;">
-                    Support &amp; Reply-To: <a href="mailto:${OFFICIAL_PLATFORM_EMAIL}" style="color:${EMAIL_THEME_COLORS.accentBlue};text-decoration:none;">${OFFICIAL_PLATFORM_EMAIL}</a>
+                    Official Sender: <a href="mailto:${OFFICIAL_PLATFORM_EMAIL}" style="color:${EMAIL_THEME_COLORS.accentBlue};text-decoration:none;">${OFFICIAL_PLATFORM_EMAIL}</a>
                     &nbsp;|&nbsp;
                     Portal: <a href="${OFFICIAL_PLATFORM_URL}" target="_blank" rel="noopener noreferrer" style="color:${EMAIL_THEME_COLORS.accentBlue};text-decoration:none;">${OFFICIAL_PLATFORM_URL}</a><br />
                     &copy; ${new Date().getFullYear()} ${escapeEmailHtml(OFFICIAL_PLATFORM_NAME)}. Automated transactional security &amp; marketplace notification.
@@ -506,10 +568,18 @@ export function buildCorporateEmailPlainText(params: CorporateEmailTemplateInput
   if (securityNote) {
     sections.push(`Security Notice: ${securityNote}`, '');
   }
+  const whatsappInfo = resolveSafeWhatsAppSupport(params.whatsappSupport);
+  if (whatsappInfo.configured) {
+    sections.push(
+      `WhatsApp Customer Support (${whatsappInfo.displayLabel}): ${whatsappInfo.href}${whatsappInfo.hours ? ` (Hours: ${whatsappInfo.hours})` : ''}`,
+      ''
+    );
+  }
   sections.push(
     '------------------------------------------------------------',
     footerText,
-    `Official Support: ${OFFICIAL_PLATFORM_EMAIL}`,
+    'Automated System Notification: Please do not reply to this email for support inquiries. Human customer support is handled via SWAS TASKS WhatsApp Support.',
+    `Official Sender: ${OFFICIAL_PLATFORM_EMAIL}`,
     `Platform Portal: ${OFFICIAL_PLATFORM_URL}`
   );
 

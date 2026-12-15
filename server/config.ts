@@ -51,7 +51,7 @@ export const serverConfig = {
       .toLowerCase();
     return raw === 'swastaskorg@gmail.com' ? 'sswastasksorg@gmail.com' : raw;
   })(),
-  emailSenderName: (process.env.EMAIL_SENDER_NAME || 'SWAS TASKS Organization').trim(),
+  emailSenderName: (process.env.EMAIL_SENDER_NAME || 'SWAS TASKS | Automated Notifications').trim(),
   emailReplyTo: (() => {
     const raw = (
       process.env.EMAIL_REPLY_TO ||
@@ -68,6 +68,9 @@ export const serverConfig = {
     return raw === 'swastaskorg@gmail.com' ? 'sswastasksorg@gmail.com' : raw;
   })(),
   gmailAppPassword: process.env.GMAIL_APP_PASSWORD || '',
+  gmailClientId: (process.env.GMAIL_CLIENT_ID || '').trim(),
+  gmailClientSecret: (process.env.GMAIL_CLIENT_SECRET || '').trim(),
+  gmailRefreshToken: (process.env.GMAIL_REFRESH_TOKEN || '').trim(),
   smtpHost: (process.env.SMTP_HOST || '').trim(),
   smtpPort: Number(process.env.SMTP_PORT || 465),
   smtpUser: (process.env.SMTP_USER || '').trim(),
@@ -75,6 +78,9 @@ export const serverConfig = {
   resendApiKey: process.env.RESEND_API_KEY || '',
   emailFrom: (process.env.EMAIL_FROM || '').trim(),
   emailWebhookSecret: (process.env.EMAIL_WEBHOOK_SECRET || '').trim(),
+  emailMaxRetries: Math.min(10, Math.max(1, Number(process.env.EMAIL_MAX_RETRIES || 4))),
+  emailBackoffBaseSeconds: Math.min(600, Math.max(15, Number(process.env.EMAIL_BACKOFF_BASE_SECONDS || 60))),
+  emailQueueBatchSize: Math.min(100, Math.max(1, Number(process.env.EMAIL_QUEUE_BATCH_SIZE || 20))),
   maxEmailAttachmentBytes: 5 * 1024 * 1024,
   twilioAccountSid: process.env.TWILIO_ACCOUNT_SID || '',
   twilioAuthToken: process.env.TWILIO_AUTH_TOKEN || '',
@@ -222,14 +228,19 @@ export function getMessagingStatus(): {
 } {
   const gmailUser = serverConfig.gmailSmtpUser || serverConfig.officialPlatformEmail;
   const gmailConfigured = Boolean(gmailUser && serverConfig.gmailAppPassword);
+  const gmailRefreshConfigured = Boolean(
+    serverConfig.gmailClientId && serverConfig.gmailClientSecret && serverConfig.gmailRefreshToken
+  );
   const smtpConfigured = Boolean(
     serverConfig.smtpHost && serverConfig.smtpUser && serverConfig.smtpPass
   );
   const resendConfigured = Boolean(serverConfig.resendApiKey);
 
-  const emailConfigured = gmailConfigured || smtpConfigured || resendConfigured;
+  const emailConfigured = gmailConfigured || gmailRefreshConfigured || smtpConfigured || resendConfigured;
   const emailProviderType: 'gmail_oauth' | 'gmail_smtp' | 'smtp' | 'resend' | 'none' =
-    gmailConfigured
+    gmailRefreshConfigured
+      ? 'gmail_oauth'
+      : gmailConfigured
       ? 'gmail_smtp'
       : smtpConfigured
       ? 'smtp'
@@ -238,7 +249,9 @@ export function getMessagingStatus(): {
       : 'none';
 
   const emailProvider =
-    emailProviderType === 'gmail_smtp'
+    emailProviderType === 'gmail_oauth'
+      ? `Gmail OAuth API (${serverConfig.officialPlatformEmail})`
+      : emailProviderType === 'gmail_smtp'
       ? `Gmail SMTP (${gmailUser})`
       : emailProviderType === 'smtp'
       ? `Custom SMTP (${serverConfig.smtpHost})`

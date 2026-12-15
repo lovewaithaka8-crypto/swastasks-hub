@@ -47,11 +47,13 @@ import {
   getCachedAdminIdToken,
   inspectGmailOAuthToken,
   processDueScheduledEmails,
+  processSwasMailQueueNow,
   recordWebhookDeliveryEvent,
   rememberAdminSessionToken,
   renderPersonalizedVars,
   resolveEffectiveSenderIdentity,
   retryCampaignFailedEmails,
+  retrySwasMailQueueItem,
   runBulkCampaign,
   sanitizeEmailHtml,
   schedulePlatformEmail,
@@ -63,6 +65,13 @@ import {
   triggerAutomaticWorkflowEmail,
   type EmailAttachmentInput,
 } from '../services/messaging.ts';
+import {
+  getUserEmailPreferences,
+  invalidateWhatsAppSupportFooterCache,
+  loadEmailDeliverySettings,
+  saveEmailDeliverySettings,
+  saveUserEmailPreferences,
+} from '../services/emailQueue.ts';
 import {
   buildInvitationAcceptUrl,
   CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES,
@@ -87,10 +96,13 @@ import {
   MarketplaceConflictError,
   PUBLIC_LISTABLE_TASK_STATUSES,
   acceptProposalAtomically,
+  dispatchDeadlineReminders,
   isTaskDeadlineExpired,
   isTaskOpenForApplications,
   isTaskPubliclyListable,
   logTaskActivity,
+  notifyDisputeOpenedWorkflow,
+  notifyPortalStateChangedWorkflow,
   notifyTaskPublishedWorkflow,
   pushTaskNotification,
   sanitizePublicTaskRecord as buildSanitizedPublicTask,
@@ -3831,6 +3843,48 @@ v1Router.patch(
 
       const updated = await firestorePatchFields('tasks', taskId, updates, req.admin!.idToken);
 
+      if (
+        (updates.status === 'published' || updates.status === 'open_for_proposals') &&
+        existing.status !== 'published' &&
+        existing.status !== 'open_for_proposals' &&
+        !existing.publishedAt
+      ) {
+        void notifyTaskPublishedWorkflow({
+          task: updated,
+          clientUid: String(updated.clientId || req.admin!.uid),
+          clientEmail: String(updated.createdByEmail || req.admin!.email),
+          clientName: String(updated.clientName || 'SWAS TASKS Client'),
+          idToken: req.admin!.idToken,
+        }).catch(() => undefined);
+      } else if (updates.applicationsPaused === true && existing.applicationsPaused !== true) {
+        void notifyPortalStateChangedWorkflow({
+          task: updated,
+          portalState: 'paused',
+          actorUid: req.admin!.uid,
+          actorEmail: req.admin!.email,
+          idToken: req.admin!.idToken,
+        }).catch(() => undefined);
+      } else if (updates.applicationsClosed === true && existing.applicationsClosed !== true) {
+        void notifyPortalStateChangedWorkflow({
+          task: updated,
+          portalState: 'closed',
+          actorUid: req.admin!.uid,
+          actorEmail: req.admin!.email,
+          idToken: req.admin!.idToken,
+        }).catch(() => undefined);
+      } else if (
+        (updates.applicationsPaused === false && existing.applicationsPaused === true) ||
+        (updates.applicationsClosed === false && existing.applicationsClosed === true)
+      ) {
+        void notifyPortalStateChangedWorkflow({
+          task: updated,
+          portalState: 'opened',
+          actorUid: req.admin!.uid,
+          actorEmail: req.admin!.email,
+          idToken: req.admin!.idToken,
+        }).catch(() => undefined);
+      }
+
       await appendAuditLog(req, 'admin', 'ADMIN_JOB_UPDATED', `tasks/${taskId}`, 'success', {
         updatedFields: Object.keys(updates),
         budgetKes: targetBudget,
@@ -7259,6 +7313,438 @@ v1Router.post(
   }
 );
 
+// SWAS MAIL Durable Queue, Dead-Letter Failures, Runtime Settings, Announcements & Deadline Sweeps
+v1Router.get(
+  '/admin/email/queue',
+  requireAdminAuth,
+  requireEmailPermission('email.view'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.admin!;
+    rememberAdminSessionToken(admin);
+    try {
+      const [rawQueue, rawFailures, events, rawReports, runtimeSettings] = await Promise.all([
+        firestoreListCollection('emailQueue', admin.idToken, 250).catch(() => []),
+        firestoreListCollection('notificationFailures', admin.idToken, 150).catch(() => []),
+        firestoreListCollection('emailEvents', admin.idToken, 200).catch(() => []),
+        firestoreListCollection('emailDeliveryReports', admin.idToken, 60).catch(() => []),
+        loadEmailDeliverySettings(admin.idToken),
+      ]);
+
+      const queue = rawQueue.map((row) => {
+        const rawStatus = String(row.status || 'pending');
+        return {
+          ...row,
+          recipientEmail: String(row.recipientEmail || row.toEmail || ''),
+          status: rawStatus === 'skipped_by_preference' ? 'skipped' : rawStatus,
+          provider: String(row.provider || row.lastProvider || ''),
+        };
+      });
+      const failures = rawFailures.map((row) => ({
+        ...row,
+        errorMessage: String(row.errorMessage || row.lastError || 'Unknown delivery error'),
+        status: row.status || (row.resolved === true ? 'resolved' : 'dead_letter'),
+        updatedAt: String(row.updatedAt || row.createdAt || ''),
+      }));
+      const reports = rawReports.map((row) => ({
+        dateKey: String(row.dateKey || row.date || row.reportId || ''),
+        sentCount: Number(row.sentCount ?? row.totalSent ?? 0),
+        failedCount: Number(row.failedCount ?? row.totalFailed ?? 0),
+        deadLetterCount: Number(row.deadLetterCount ?? row.totalDeadLetter ?? 0),
+        skippedCount: Number(row.skippedCount ?? row.totalSkipped ?? 0),
+        updatedAt: String(row.updatedAt || ''),
+      }));
+
+      queue.sort((a, b) => String((b as Record<string, unknown>).createdAt || '').localeCompare(String((a as Record<string, unknown>).createdAt || '')));
+      failures.sort((a, b) => String((b as Record<string, unknown>).createdAt || '').localeCompare(String((a as Record<string, unknown>).createdAt || '')));
+      events.sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+      reports.sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+
+      res.json({
+        queue,
+        failures,
+        events,
+        reports,
+        runtimeSettings: { settingId: 'default', ...runtimeSettings },
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load SWAS MAIL queue diagnostics.',
+      });
+    }
+  }
+);
+
+v1Router.post(
+  '/admin/email/queue/process',
+  requireAdminAuth,
+  requireEmailPermission('email.send', 'email.retry_failed', 'email.schedule'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.admin!;
+    rememberAdminSessionToken(admin);
+    const gmailAccessToken = extractGmailAccessToken(req);
+    const batchSize =
+      typeof req.body?.batchSize === 'number' && Number.isFinite(req.body.batchSize)
+        ? Math.min(100, Math.max(1, Math.floor(req.body.batchSize)))
+        : undefined;
+    try {
+      const [queueResult, scheduledProcessed] = await Promise.all([
+        processSwasMailQueueNow({
+          idToken: admin.idToken,
+          gmailAccessToken,
+          limit: batchSize,
+        }),
+        processDueScheduledEmails(admin.idToken, gmailAccessToken).catch(() => 0),
+      ]);
+      await appendAuditLog(req, 'system', 'PROCESS_SWAS_MAIL_QUEUE', 'emailQueue', 'success', {
+        ...queueResult,
+        scheduledProcessed,
+      });
+      res.json({
+        ...queueResult,
+        scheduledProcessed,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to process SWAS MAIL queue.',
+      });
+    }
+  }
+);
+
+v1Router.post(
+  '/admin/email/queue/:queueId/retry',
+  requireAdminAuth,
+  requireEmailPermission('email.retry_failed'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.admin!;
+    rememberAdminSessionToken(admin);
+    const queueId = String(req.params.queueId || '').trim();
+    if (!validateSafeId(queueId)) {
+      res.status(400).json({ error: 'Invalid queue job ID.' });
+      return;
+    }
+    try {
+      const result = await retrySwasMailQueueItem({
+        queueId,
+        idToken: admin.idToken,
+        gmailAccessToken: extractGmailAccessToken(req),
+      });
+      await appendAuditLog(
+        req,
+        'system',
+        'RETRY_SWAS_MAIL_JOB',
+        `emailQueue/${queueId}`,
+        result.outcome === 'sent' ? 'success' : 'failed',
+        { outcome: result.outcome, detail: result.job?.lastError || result.outcome }
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to retry queued email.',
+      });
+    }
+  }
+);
+
+v1Router.post(
+  '/admin/email/queue/:queueId/cancel',
+  requireAdminAuth,
+  requireEmailPermission('email.schedule', 'email.manage_settings'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.admin!;
+    const queueId = String(req.params.queueId || '').trim();
+    if (!validateSafeId(queueId)) {
+      res.status(400).json({ error: 'Invalid queue job ID.' });
+      return;
+    }
+    try {
+      const existing = await firestoreGetDoc('emailQueue', queueId, admin.idToken);
+      if (!existing) {
+        res.status(404).json({ error: 'Queued email job not found.' });
+        return;
+      }
+      const status = String(existing.status || '');
+      if (!['pending', 'retry_scheduled'].includes(status)) {
+        res.status(409).json({
+          error: `Only pending or retry_scheduled jobs can be cancelled (current status: '${status}').`,
+        });
+        return;
+      }
+      const now = new Date().toISOString();
+      const updated = await firestorePatchFields(
+        'emailQueue',
+        queueId,
+        {
+          status: 'cancelled',
+          lockedBy: '',
+          lockedUntil: '',
+          updatedAt: now,
+        },
+        admin.idToken
+      );
+      await appendAuditLog(req, 'system', 'CANCEL_SWAS_MAIL_JOB', `emailQueue/${queueId}`, 'success');
+      res.json({ job: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to cancel queued email.',
+      });
+    }
+  }
+);
+
+const runtimeEmailSettingsSchema = z
+  .object({
+    senderDisplayName: z.string().trim().min(2).max(120).optional(),
+    replyToEmail: z.string().trim().email().max(254).optional(),
+    maxRetries: z.number().int().min(1).max(10).optional(),
+    backoffBaseSeconds: z.number().int().min(10).max(3600).optional(),
+    lockTtlSeconds: z.number().int().min(30).max(1800).optional(),
+    queueBatchSize: z.number().int().min(1).max(100).optional(),
+    hourlyLimit: z.number().int().min(10).max(10000).optional(),
+    dailyLimit: z.number().int().min(50).max(100000).optional(),
+  })
+  .strict();
+
+v1Router.post(
+  '/admin/email/settings/runtime',
+  requireAdminAuth,
+  requireEmailPermission('email.manage_settings'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.admin!;
+    const parsed = runtimeEmailSettingsSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid runtime email settings.', details: parsed.error.flatten() });
+      return;
+    }
+    try {
+      const saved = await saveEmailDeliverySettings(parsed.data, admin.uid, admin.idToken);
+      await appendAuditLog(
+        req,
+        'system',
+        'UPDATE_SWAS_MAIL_RUNTIME_SETTINGS',
+        'emailSettings/default',
+        'success',
+        parsed.data
+      );
+      res.json({ runtimeSettings: saved });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to save SWAS MAIL runtime settings.',
+      });
+    }
+  }
+);
+
+const announcementBroadcastSchema = z
+  .object({
+    audience: z.enum(['all_users', 'all_clients', 'all_workers', 'all_staff', 'super_admins']),
+    mandatory: z.boolean().default(false),
+    subject: z.string().trim().min(3).max(200),
+    title: z.string().trim().min(3).max(160),
+    bodyText: z.string().trim().min(10).max(6000),
+    ctaLabel: z.string().trim().max(80).optional(),
+    ctaUrl: z
+      .string()
+      .trim()
+      .url()
+      .max(500)
+      .refine((v) => /^https?:\/\//i.test(v), 'CTA URL must start with http:// or https://')
+      .optional(),
+  })
+  .strict();
+
+v1Router.post(
+  '/admin/email/announcements',
+  requireAdminAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.admin!;
+    rememberAdminSessionToken(admin);
+    if (admin.role !== 'SUPER_ADMIN' && !hasEmailPermission(admin, 'email.send_bulk')) {
+      res.status(403).json({
+        error: 'Super Admin or email.send_bulk permission is required to send platform announcements.',
+      });
+      return;
+    }
+
+    const parsed = announcementBroadcastSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid announcement payload.', details: parsed.error.flatten() });
+      return;
+    }
+
+    const { audience, mandatory, subject, title, bodyText, ctaLabel, ctaUrl } = parsed.data;
+    const eventType = mandatory ? 'system_announcement' : 'platform_announcement';
+    const gmailAccessToken = extractGmailAccessToken(req);
+
+    try {
+      const [users, clients, admins] = await Promise.all([
+        audience === 'all_users' || audience === 'all_clients' || audience === 'all_workers'
+          ? firestoreListCollection('users', admin.idToken, 500).catch(() => [])
+          : Promise.resolve([]),
+        audience === 'all_users' || audience === 'all_clients'
+          ? firestoreListCollection('clients', admin.idToken, 500).catch(() => [])
+          : Promise.resolve([]),
+        audience === 'all_staff' || audience === 'super_admins'
+          ? firestoreListCollection('admin_users', admin.idToken, 200).catch(() => [])
+          : Promise.resolve([]),
+      ]);
+
+      const targets = new Map<
+        string,
+        { email: string; name: string; uid?: string; recipientType: 'user' | 'client' | 'worker' | 'admin' }
+      >();
+
+      for (const u of users) {
+        const email = String(u.email || '').trim().toLowerCase();
+        const acct = String(u.accountType || '');
+        if (!email || u.status === 'banned' || u.status === 'suspended') continue;
+        if (audience === 'all_clients' && acct !== 'client') continue;
+        if (audience === 'all_workers' && acct !== 'worker' && acct !== 'hybrid') continue;
+        targets.set(email, {
+          email,
+          name: String(u.fullName || email),
+          uid: typeof u.uid === 'string' ? u.uid : undefined,
+          recipientType: acct === 'client' ? 'client' : acct === 'worker' || acct === 'hybrid' ? 'worker' : 'user',
+        });
+      }
+
+      if (audience === 'all_users' || audience === 'all_clients') {
+        for (const c of clients) {
+          const email = String(c.email || '').trim().toLowerCase();
+          if (!email || c.status === 'suspended' || targets.has(email)) continue;
+          targets.set(email, {
+            email,
+            name: String(c.name || email),
+            uid: typeof c.ownerUid === 'string' ? c.ownerUid : undefined,
+            recipientType: 'client',
+          });
+        }
+      }
+
+      if (audience === 'all_staff' || audience === 'super_admins') {
+        for (const a of admins) {
+          const email = String(a.email || '').trim().toLowerCase();
+          if (!email || a.status !== 'active') continue;
+          if (audience === 'super_admins' && a.role !== 'SUPER_ADMIN') continue;
+          targets.set(email, {
+            email,
+            name: String(a.displayName || email),
+            uid: typeof a.uid === 'string' ? a.uid : undefined,
+            recipientType: 'admin',
+          });
+        }
+      }
+
+      const recipientList = Array.from(targets.values());
+      const broadcastId = `ann_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+      let sentCount = 0;
+      let queuedOrRetryingCount = 0;
+      let skippedOptOutCount = 0;
+      let failedCount = 0;
+
+      for (const rec of recipientList) {
+        const resDispatch = await triggerAutomaticWorkflowEmail({
+          eventType,
+          toEmail: rec.email,
+          recipientName: rec.name,
+          recipientUid: rec.uid,
+          recipientType: rec.recipientType,
+          department: 'platform_settings',
+          subjectOverride: subject,
+          titleOverride: title,
+          bodyOverride: bodyText,
+          ctaLabelOverride: ctaLabel,
+          ctaUrlOverride: ctaUrl,
+          vars: {
+            DISPLAY_NAME: rec.name,
+            EMAIL: rec.email,
+            LINK: ctaUrl || OFFICIAL_PLATFORM_URL,
+          },
+          sourceRecord: `announcements/${broadcastId}`,
+          idempotencyKey: `${broadcastId}_${rec.email}`,
+          triggeredByUid: admin.uid,
+          triggeredByEmail: admin.email,
+          idToken: admin.idToken,
+          gmailAccessToken,
+        });
+
+        if (resDispatch.sent) sentCount += 1;
+        else if (resDispatch.skipped) skippedOptOutCount += 1;
+        else if (resDispatch.queued || resDispatch.status === 'retry_scheduled') queuedOrRetryingCount += 1;
+        else failedCount += 1;
+      }
+
+      await appendAuditLog(
+        req,
+        'system',
+        'BROADCAST_SWAS_MAIL_ANNOUNCEMENT',
+        `announcements/${broadcastId}`,
+        'success',
+        {
+          audience,
+          mandatory,
+          eventType,
+          targetedCount: recipientList.length,
+          sentCount,
+          queuedOrRetryingCount,
+          skippedOptOutCount,
+          failedCount,
+        }
+      );
+
+      res.json({
+        broadcastId,
+        audience,
+        mandatory,
+        eventType,
+        targetedCount: recipientList.length,
+        sentCount,
+        queuedOrRetryingCount,
+        skippedOptOutCount,
+        failedCount,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to broadcast announcement.',
+      });
+    }
+  }
+);
+
+v1Router.post(
+  '/admin/email/deadlines/sweep',
+  requireAdminAuth,
+  requireEmailPermission('email.send', 'email.schedule'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.admin!;
+    rememberAdminSessionToken(admin);
+    const withinHours =
+      typeof req.body?.withinHours === 'number' && Number.isFinite(req.body.withinHours)
+        ? Math.min(168, Math.max(1, Math.floor(req.body.withinHours)))
+        : 24;
+    try {
+      const result = await dispatchDeadlineReminders({
+        adminUid: admin.uid,
+        adminEmail: admin.email,
+        idToken: admin.idToken,
+      });
+      await appendAuditLog(
+        req,
+        'system',
+        'RUN_DEADLINE_REMINDER_SWEEP',
+        'tasks',
+        'success',
+        { withinHours, ...result }
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to execute deadline reminder sweep.',
+      });
+    }
+  }
+);
+
 // Signed Provider Webhook for Authentic Delivery Tracking (delivered / bounced / opened / clicked)
 v1Router.post('/webhooks/email-events', async (req, res: Response) => {
   if (!serverConfig.emailWebhookSecret) {
@@ -7547,6 +8033,65 @@ v1Router.post('/public/security-event', authAttemptRateLimiter, async (req, res:
   }
 });
 
+const userEmailPreferencesUpdateSchema = z
+  .object({
+    taskRecommendations: z.boolean().optional(),
+    platformAnnouncements: z.boolean().optional(),
+    promotionalEmails: z.boolean().optional(),
+  })
+  .strict();
+
+v1Router.get('/public/email/preferences', async (req, res: Response) => {
+  const authRes = await authenticatePublicUser(req);
+  if (!authRes.ok) {
+    res.status(authRes.status).json({ error: authRes.error });
+    return;
+  }
+  try {
+    const preferences = await getUserEmailPreferences(
+      authRes.user.uid,
+      authRes.user.email,
+      authRes.user.idToken
+    );
+    res.json({ preferences });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to load notification preferences.',
+    });
+  }
+});
+
+v1Router.put('/public/email/preferences', async (req, res: Response) => {
+  const authRes = await authenticatePublicUser(req);
+  if (!authRes.ok) {
+    res.status(authRes.status).json({ error: authRes.error });
+    return;
+  }
+  const parsed = userEmailPreferencesUpdateSchema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Invalid notification preference payload.',
+      details: parsed.error.flatten(),
+    });
+    return;
+  }
+  try {
+    const preferences = await saveUserEmailPreferences(
+      {
+        uid: authRes.user.uid,
+        email: authRes.user.email,
+        ...parsed.data,
+      },
+      authRes.user.idToken
+    );
+    res.json({ preferences });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to save notification preferences.',
+    });
+  }
+});
+
 // Staff Listing Endpoint
 v1Router.get(
   '/admin/staff',
@@ -7649,6 +8194,9 @@ v1Router.patch(
         nextPayload,
         req.admin!.idToken
       );
+      if (sectionId === 'support') {
+        invalidateWhatsAppSupportFooterCache();
+      }
       await appendAuditLog(
         req,
         'admin',
@@ -8425,22 +8973,26 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
       idToken
     ).catch(() => undefined);
 
+    const emailRecipientType: 'client' | 'worker' = accountType === 'client' ? 'client' : 'worker';
+
     void sendPlatformEmail({
       toEmail: email,
       recipientName: fullName,
       recipientUid: decoded.uid,
-      recipientType: accountType,
+      recipientType: emailRecipientType,
       scope: 'public_website',
       department: 'platform_settings',
       kind: 'automatic',
       eventType: 'welcome_user',
       subject: `Welcome to SWAS TASKS, ${parsed.data.firstName}`,
-      title: `Your ${accountType === 'client' ? 'Client' : 'Worker'} Account Is Ready`,
+      title: `Your ${accountType === 'client' ? 'Client' : accountType === 'hybrid' ? 'Hybrid Client & Worker' : 'Worker'} Account Is Ready`,
       greeting: `Hello ${fullName},`,
       bodyText:
         accountType === 'client'
           ? 'Your SWAS TASKS Client account has been created. You can now post tasks, review worker bids, and manage project deliverables.'
-          : 'Your SWAS TASKS Worker account has been created. You can now browse published tasks, submit bids, and manage your KES wallet.',
+          : accountType === 'hybrid'
+            ? 'Your SWAS TASKS Hybrid account has been created. You can manage client tasks and also browse published jobs, submit proposals, and manage your KES wallet.'
+            : 'Your SWAS TASKS Worker account has been created. You can now browse published tasks, submit bids, and manage your KES wallet.',
       ctaLabel: accountType === 'client' ? 'Open Client Dashboard' : 'Open Worker Dashboard',
       ctaUrl: `${OFFICIAL_PLATFORM_URL}/${accountType === 'client' ? 'client' : 'worker'}/dashboard`,
       vars: {
@@ -10112,6 +10664,18 @@ v1Router.post('/marketplace/disputes', async (req, res: Response) => {
       },
       user.idToken
     ).catch(() => undefined);
+
+    void notifyDisputeOpenedWorkflow({
+      disputeId,
+      taskId: String(asg.taskId || ''),
+      taskTitle: String(asg.taskTitle || 'Assignment Dispute'),
+      reason: parsed.data.reason,
+      clientUid: typeof asg.clientId === 'string' ? asg.clientId : undefined,
+      workerUid: typeof asg.workerUid === 'string' ? asg.workerUid : undefined,
+      openedByUid: user.uid,
+      openedByEmail: user.email,
+      idToken: user.idToken,
+    }).catch(() => undefined);
 
     res.status(201).json({ dispute });
   } catch (err) {

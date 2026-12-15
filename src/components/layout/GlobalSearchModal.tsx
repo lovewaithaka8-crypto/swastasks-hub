@@ -66,10 +66,10 @@ export function GlobalSearchModal({
 
     if (hasDepartment('email_centre')) {
       for (const sub of EMAIL_CENTRE_SUBDEPARTMENTS) {
-        if (!q || sub.label.toLowerCase().includes(q) || 'email centre'.includes(q)) {
+        if (!q || sub.label.toLowerCase().includes(q) || 'swas mail email centre'.includes(q)) {
           navMatches.push({
             label: sub.label,
-            context: 'Email Centre',
+            context: 'SWAS MAIL',
             dept: 'email_centre',
             subId: sub.id,
           });

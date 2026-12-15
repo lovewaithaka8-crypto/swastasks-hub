@@ -80,6 +80,7 @@ export type SupervisionStatus =
   | 'in_progress'
   | 'submitted'
   | 'corrections_requested'
+  | 'client_approved'
   | 'approved'
   | 'rejected';
 
@@ -404,6 +405,103 @@ export interface EmailLogRecord {
   updatedAt: string;
 }
 
+export interface EmailQueueRecord {
+  queueId: string;
+  idempotencyKey?: string;
+  eventType: string;
+  department?: string;
+  scope?: 'public_website' | 'control_centre';
+  recipientEmail: string;
+  recipientName?: string;
+  recipientUid?: string;
+  recipientType?: string;
+  subject: string;
+  title?: string;
+  bodyText?: string;
+  bodyHtml?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  status: 'pending' | 'processing' | 'retry_scheduled' | 'sent' | 'dead_letter' | 'cancelled' | 'skipped';
+  attempts: number;
+  maxRetries: number;
+  nextRetryAt?: string;
+  lastAttemptAt?: string;
+  sentAt?: string;
+  lastError?: string;
+  provider?: string;
+  providerMessageId?: string;
+  lockedBy?: string;
+  lockedUntil?: string;
+  sourceRecord?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmailFailureRecord {
+  failureId: string;
+  queueId: string;
+  eventType: string;
+  recipientEmail: string;
+  recipientUid?: string;
+  subject: string;
+  attempts: number;
+  maxRetries: number;
+  errorMessage: string;
+  provider?: string;
+  status: 'dead_letter' | 'resolved' | 'retried';
+  sourceRecord?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface EmailEventRecord {
+  eventId: string;
+  queueId?: string;
+  eventType: string;
+  recipientEmail: string;
+  recipientUid?: string;
+  status: string;
+  provider?: string;
+  providerMessageId?: string;
+  detail?: string;
+  sourceRecord?: string;
+  createdAt: string;
+}
+
+export interface EmailDeliveryReportRecord {
+  dateKey: string;
+  sentCount: number;
+  failedCount: number;
+  deadLetterCount: number;
+  skippedCount: number;
+  updatedAt: string;
+}
+
+export interface EmailRuntimeSettingsRecord {
+  settingId: string;
+  senderDisplayName: string;
+  officialEmail: string;
+  replyToEmail: string;
+  maxRetries: number;
+  backoffBaseSeconds: number;
+  lockTtlSeconds: number;
+  queueBatchSize: number;
+  hourlyLimit: number;
+  dailyLimit: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface EmailPreferenceRecord {
+  uid: string;
+  email?: string;
+  mandatoryEnabled: true;
+  taskRecommendations: boolean;
+  platformAnnouncements: boolean;
+  promotionalEmails: boolean;
+  updatedAt: string;
+}
+
 export interface EmailRecipientOption {
   id: string;
   uid: string;
@@ -537,6 +635,8 @@ export type CanonicalTaskStatus =
   | 'pending'
   | 'published'
   | 'open_for_proposals'
+  | 'paused'
+  | 'closed_for_applications'
   | 'under_proposal_review'
   | 'shortlisted'
   | 'assigned'
@@ -544,6 +644,7 @@ export type CanonicalTaskStatus =
   | 'in_progress'
   | 'submitted_for_review'
   | 'under_review'
+  | 'under_admin_review'
   | 'corrections_requested'
   | 'resubmitted'
   | 'approved'
@@ -574,6 +675,10 @@ export interface TaskRecord {
   budgetKes: number;
   status: CanonicalTaskStatus;
   deadline?: string;
+  expectedCompletionPeriod?: string;
+  requiredQualifications?: string | string[];
+  applicationsPaused?: boolean;
+  applicationsClosed?: boolean;
   expectedDeliveryFormat?: string;
   additionalInstructions?: string;
   referenceAttachments?: TaskAttachmentMeta[];
@@ -649,13 +754,22 @@ export interface AssignmentRecord {
   agreedAmountKes: number;
   status:
     | 'active'
+    | 'in_progress'
     | 'submitted'
+    | 'under_admin_review'
     | 'revision_requested'
     | 'approved'
     | 'completed'
     | 'disputed'
     | 'cancelled';
   deadline?: string;
+  startedBy?: string;
+  startedAt?: string;
+  confirmedAt?: string;
+  progressPercent?: number;
+  progressNote?: string;
+  latestSubmissionId?: string;
+  latestSubmissionVersion?: number;
   submissionUrl?: string;
   disputeReason?: string;
   adminResolutionNote?: string;
@@ -689,6 +803,8 @@ export interface AssignmentRecord {
   reviewedByUid?: string;
   reviewedAt?: string;
   reviewDeadlineAt?: string;
+  clientApprovedByUid?: string;
+  clientApprovedAt?: string;
   approvedByUid?: string;
   approvedAt?: string;
   createdAt: string;
@@ -700,15 +816,23 @@ export interface WorkSubmission {
   assignmentId: string;
   taskId: string;
   taskTitle?: string;
+  title?: string;
+  version?: number;
   workerUid: string;
   workerName?: string;
   clientId: string;
   summary?: string;
   deliverableUrl?: string;
+  documentIds?: string[];
   revisionCount?: number;
-  status: 'submitted' | 'revision_requested' | 'approved' | 'rejected';
+  status: 'submitted' | 'under_admin_review' | 'revision_requested' | 'approved' | 'rejected';
   reviewerNote?: string;
   reviewDeadlineAt?: string;
+  clientReviewStatus?: string;
+  clientApprovedByUid?: string;
+  clientApprovedAt?: string;
+  adminApprovedByUid?: string;
+  adminApprovedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1407,11 +1531,14 @@ export interface TaskProposal {
     | 'pending'
     | 'under_review'
     | 'shortlisted'
+    | 'clarification_requested'
     | 'accepted'
     | 'rejected'
     | 'withdrawn';
   assignmentId?: string;
   adminNote?: string;
+  clarificationNote?: string;
+  clarificationResponse?: string;
   rejectionReason?: string;
   reviewedByUid?: string;
   reviewedByEmail?: string;

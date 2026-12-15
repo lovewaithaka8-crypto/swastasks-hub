@@ -159,8 +159,8 @@ export function AdminShell({
     }
     if (activeDept === 'email_centre') {
       return activeSubConfig
-        ? ['Control Centre', 'Email Centre', activeSubConfig.label]
-        : ['Control Centre', 'Email Centre'];
+        ? ['Control Centre', 'SWAS MAIL', activeSubConfig.label]
+        : ['Control Centre', 'SWAS MAIL'];
     }
     if (activeDept === 'google_drive') return ['Control Centre', 'Google Drive'];
     if (activeDept === 'system_health') return ['Control Centre', 'System Status'];
@@ -343,7 +343,7 @@ export function AdminShell({
               <div className="space-y-0.5">
                 <button
                   type="button"
-                  title={sidebarCollapsed ? 'Email Centre' : undefined}
+                  title={sidebarCollapsed ? 'SWAS MAIL (Email Centre)' : undefined}
                   onClick={() => {
                     if (sidebarCollapsed) {
                       handleSelectNav('email_centre', EMAIL_CENTRE_SUBDEPARTMENTS[0].id);
@@ -359,7 +359,7 @@ export function AdminShell({
                 >
                   <span className="flex items-center gap-3 min-w-0">
                     <Mail className="w-4 h-4 shrink-0" />
-                    {!sidebarCollapsed ? <span className="truncate">Email Centre</span> : null}
+                    {!sidebarCollapsed ? <span className="truncate">SWAS MAIL</span> : null}
                   </span>
                   {!sidebarCollapsed ? (
                     <ChevronDown
@@ -528,7 +528,7 @@ export function AdminShell({
                 }`}
               >
                 <Mail className="w-4 h-4 shrink-0" />
-                {!sidebarCollapsed ? <span className="truncate">Email Centre</span> : null}
+                {!sidebarCollapsed ? <span className="truncate">SWAS MAIL</span> : null}
               </button>
             ) : null}
             <button

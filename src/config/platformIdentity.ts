@@ -3,7 +3,7 @@ export const OFFICIAL_PLATFORM_SLOGAN = 'Work Smart. Earn with Confidence.';
 export const OFFICIAL_PLATFORM_URL = 'https://swastasks-hub.vercel.app';
 export const OFFICIAL_PUBLIC_URL = 'https://swas-tasks-org.vercel.app';
 export const OFFICIAL_PLATFORM_EMAIL = 'sswastasksorg@gmail.com';
-export const OFFICIAL_SENDER_DISPLAY_NAME = 'SWAS TASKS Organization';
+export const OFFICIAL_SENDER_DISPLAY_NAME = 'SWAS TASKS | Automated Notifications';
 export const OFFICIAL_REPLY_TO_EMAIL = 'sswastasksorg@gmail.com';
 
 export const EMAIL_THEME_COLORS = {
@@ -135,6 +135,12 @@ export function buildAdminRouteUrl(dept: string, sub?: string, origin?: string):
 
 export type EmailScope = 'public_website' | 'control_centre';
 
+export type EmailPreferenceCategory =
+  | 'mandatory'
+  | 'taskRecommendations'
+  | 'platformAnnouncements'
+  | 'promotionalEmails';
+
 export type EmailTemplateCategory =
   | 'Auth & Security'
   | 'Onboarding & Invitations'
@@ -159,6 +165,8 @@ export interface EmailEventDefinition {
   securityNote?: string;
   variables: string[];
   defaultEnabled: boolean;
+  mandatory?: boolean;
+  preferenceCategory?: EmailPreferenceCategory;
 }
 
 export interface FirebaseAuthTemplateSpec {
@@ -628,6 +636,134 @@ export const PUBLIC_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
     defaultFooter: `Completed task audit trail · ${OFFICIAL_PLATFORM_EMAIL}.`,
     variables: ['%DISPLAY_NAME%', '%WORKER_NAME%', '%CLIENT_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%AMOUNT%', '%CURRENCY%', '%LINK%'],
     defaultEnabled: true,
+    mandatory: true,
+    preferenceCategory: 'mandatory',
+  },
+  {
+    id: 'task_created_recommendation',
+    scope: 'public_website',
+    category: 'Tasks & Bidding',
+    label: 'New Job Alert (Worker Recommendations)',
+    description: 'Sent to opted-in registered workers when a new matching task is published.',
+    defaultHeading: 'New Matching Job Published on SWAS TASKS',
+    defaultSubject: '%PLATFORM_NAME% – New Job Alert: %TASK_TITLE% (%CURRENCY% %AMOUNT%)',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, a new verified task "%TASK_TITLE%" (ID: %TASK_ID%) matching your skills has been published with a budget of %CURRENCY% %AMOUNT%. Submission deadline: %SUBMISSION_DEADLINE%. Submit a structured proposal before applications close.',
+    defaultCtaLabel: 'VIEW JOB & APPLY →',
+    defaultCtaPath: '/tasks/%TASK_ID%',
+    defaultFooter: `Optional job alert · Manage your notification preferences in your Worker Dashboard.`,
+    variables: ['%DISPLAY_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%AMOUNT%', '%CURRENCY%', '%SUBMISSION_DEADLINE%', '%LINK%'],
+    defaultEnabled: true,
+    mandatory: false,
+    preferenceCategory: 'taskRecommendations',
+  },
+  {
+    id: 'application_portal_opened',
+    scope: 'public_website',
+    category: 'Tasks & Bidding',
+    label: 'Application Portal Reopened',
+    description: 'Mandatory status notification when a task application portal opens or resumes accepting proposals.',
+    defaultHeading: 'Task Application Portal Open',
+    defaultSubject: '%PLATFORM_NAME% – Applications Open: %TASK_TITLE%',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, the application portal for "%TASK_TITLE%" (ID: %TASK_ID%) is now OPEN and accepting proposals.',
+    defaultCtaLabel: 'OPEN TASK PORTAL →',
+    defaultCtaPath: '/tasks/%TASK_ID%',
+    defaultFooter: `Automated portal state notice · ${OFFICIAL_PLATFORM_NAME}.`,
+    variables: ['%DISPLAY_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%LINK%'],
+    defaultEnabled: true,
+    mandatory: true,
+    preferenceCategory: 'mandatory',
+  },
+  {
+    id: 'application_portal_paused',
+    scope: 'public_website',
+    category: 'Tasks & Bidding',
+    label: 'Application Portal Paused',
+    description: 'Mandatory status notification when a client or administrator pauses new applications on a task.',
+    defaultHeading: 'Task Application Portal Paused',
+    defaultSubject: '%PLATFORM_NAME% – Applications Paused: %TASK_TITLE%',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, the application portal for "%TASK_TITLE%" (ID: %TASK_ID%) has been temporarily PAUSED while existing proposals are evaluated.',
+    defaultCtaLabel: 'VIEW TASK STATUS →',
+    defaultCtaPath: '/tasks/%TASK_ID%',
+    defaultFooter: `Automated portal state notice · ${OFFICIAL_PLATFORM_NAME}.`,
+    variables: ['%DISPLAY_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%LINK%'],
+    defaultEnabled: true,
+    mandatory: true,
+    preferenceCategory: 'mandatory',
+  },
+  {
+    id: 'application_portal_closed',
+    scope: 'public_website',
+    category: 'Tasks & Bidding',
+    label: 'Application Portal Closed',
+    description: 'Mandatory status notification when a task application portal is closed for new proposals.',
+    defaultHeading: 'Task Application Portal Closed',
+    defaultSubject: '%PLATFORM_NAME% – Applications Closed: %TASK_TITLE%',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, the application portal for "%TASK_TITLE%" (ID: %TASK_ID%) is now CLOSED for new proposals.',
+    defaultCtaLabel: 'VIEW TASK DETAILS →',
+    defaultCtaPath: '/tasks/%TASK_ID%',
+    defaultFooter: `Automated portal state notice · ${OFFICIAL_PLATFORM_NAME}.`,
+    variables: ['%DISPLAY_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%LINK%'],
+    defaultEnabled: true,
+    mandatory: true,
+    preferenceCategory: 'mandatory',
+  },
+  {
+    id: 'dispute_opened',
+    scope: 'public_website',
+    category: 'Deliverables & Review',
+    label: 'Dispute Opened Notification',
+    description: 'Mandatory notification dispatched to participants and operations when a formal dispute is opened.',
+    defaultHeading: 'Formal Task Dispute Opened',
+    defaultSubject: '%PLATFORM_NAME% – Dispute Opened: %TASK_TITLE%',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, a formal dispute has been opened on "%TASK_TITLE%" (Task ID: %TASK_ID%). Funds remain protected while Control Centre Arbitration reviews the case.',
+    defaultCtaLabel: 'REVIEW DISPUTE →',
+    defaultCtaPath: '/login',
+    defaultFooter: `Dispute governance · ${OFFICIAL_PLATFORM_NAME}.`,
+    variables: ['%DISPLAY_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%LINK%'],
+    defaultEnabled: true,
+    mandatory: true,
+    preferenceCategory: 'mandatory',
+  },
+  {
+    id: 'dispute_resolved',
+    scope: 'public_website',
+    category: 'Deliverables & Review',
+    label: 'Dispute Resolved Notification',
+    description: 'Mandatory notification dispatched when a dispute arbitration ruling is finalized.',
+    defaultHeading: 'Dispute Resolution Finalized',
+    defaultSubject: '%PLATFORM_NAME% – Dispute Resolved: %TASK_TITLE%',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, the dispute on "%TASK_TITLE%" (Task ID: %TASK_ID%) has been reviewed and resolved by SWAS TASKS Operations.',
+    defaultCtaLabel: 'VIEW RESOLUTION →',
+    defaultCtaPath: '/login',
+    defaultFooter: `Dispute arbitration record · ${OFFICIAL_PLATFORM_NAME}.`,
+    variables: ['%DISPLAY_NAME%', '%TASK_TITLE%', '%TASK_ID%', '%LINK%'],
+    defaultEnabled: true,
+    mandatory: true,
+    preferenceCategory: 'mandatory',
+  },
+  {
+    id: 'promotional_offer',
+    scope: 'public_website',
+    category: 'Account & Announcements',
+    label: 'Optional Marketplace Updates & Promotions',
+    description: 'Optional feature highlights or promotional announcements sent only to opted-in users.',
+    defaultHeading: 'Featured Opportunities on SWAS TASKS',
+    defaultSubject: '%PLATFORM_NAME% – Marketplace Highlights',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, discover new verified opportunities and productivity features now available on %PLATFORM_NAME%.',
+    defaultCtaLabel: 'EXPLORE MARKETPLACE →',
+    defaultCtaPath: '/tasks',
+    defaultFooter: `Optional update · Manage your notification preferences in your account settings.`,
+    variables: ['%DISPLAY_NAME%', '%PLATFORM_NAME%', '%LINK%'],
+    defaultEnabled: false,
+    mandatory: false,
+    preferenceCategory: 'promotionalEmails',
   },
   {
     id: 'wallet_credited',
@@ -1167,6 +1303,8 @@ export const CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
     defaultFooter: `Issued by ${OFFICIAL_PLATFORM_NAME} Administration · ${OFFICIAL_PLATFORM_EMAIL}.`,
     variables: ['%DISPLAY_NAME%', '%PLATFORM_NAME%', '%LINK%'],
     defaultEnabled: true,
+    mandatory: false,
+    preferenceCategory: 'platformAnnouncements',
   },
   {
     id: 'scheduled_maintenance',
@@ -1314,6 +1452,26 @@ export const CONTROL_CENTRE_EMAIL_NOTIFICATION_TYPES: EmailEventDefinition[] = [
     defaultFooter: `Authorized sender: ${OFFICIAL_PLATFORM_EMAIL}.`,
     variables: ['%DISPLAY_NAME%', '%EMAIL%', '%PLATFORM_NAME%', '%LINK%'],
     defaultEnabled: true,
+    mandatory: true,
+    preferenceCategory: 'mandatory',
+  },
+  {
+    id: 'admin_dead_letter_alert',
+    scope: 'control_centre',
+    category: 'Auth & Security',
+    label: 'Dead-Letter Delivery Failure Alert',
+    description: 'Critical operational alert sent to Super Administrators when an automated notification exceeds max retries.',
+    defaultHeading: 'Automated Email Delivery Failure Alert',
+    defaultSubject: '%PLATFORM_NAME% Alert – Automated Notification Dead-Lettered',
+    defaultBody:
+      'Hello %DISPLAY_NAME%, an automated SWAS MAIL job failed after exhausting maximum retry attempts and was moved to dead-letter inspection.',
+    defaultCtaLabel: 'INSPECT SWAS MAIL QUEUE →',
+    defaultCtaPath: '/control-centre#/email_centre/failed',
+    defaultFooter: `SWAS MAIL Reliability Monitor · ${OFFICIAL_PLATFORM_EMAIL}.`,
+    variables: ['%DISPLAY_NAME%', '%TRANSACTION_REFERENCE%', '%TASK_TITLE%', '%LINK%'],
+    defaultEnabled: true,
+    mandatory: true,
+    preferenceCategory: 'mandatory',
   },
 ];
 
@@ -1337,6 +1495,7 @@ export const LEGACY_EMAIL_EVENT_ALIASES: Record<string, string> = {
   client_account_update: 'account_suspended',
   account_verification: 'account_activated',
   login_security: 'login_alert',
+  dispute_update: 'dispute_resolved',
 };
 
 export function findEmailEventDefinition(eventType: string): EmailEventDefinition | undefined {
@@ -1347,4 +1506,24 @@ export function findEmailEventDefinition(eventType: string): EmailEventDefinitio
     return ALL_EMAIL_NOTIFICATION_TYPES.find((e) => e.id === aliasTarget);
   }
   return undefined;
+}
+
+export const OPTIONAL_EMAIL_PREFERENCE_EVENTS: Record<string, Exclude<EmailPreferenceCategory, 'mandatory'>> = {
+  task_created_recommendation: 'taskRecommendations',
+  platform_announcement: 'platformAnnouncements',
+  promotional_offer: 'promotionalEmails',
+  bulk_campaign: 'promotionalEmails',
+};
+
+export function getEmailPreferenceCategory(eventType: string): EmailPreferenceCategory {
+  const def = findEmailEventDefinition(eventType);
+  if (def?.preferenceCategory) return def.preferenceCategory;
+  if (eventType in OPTIONAL_EMAIL_PREFERENCE_EVENTS) {
+    return OPTIONAL_EMAIL_PREFERENCE_EVENTS[eventType];
+  }
+  return 'mandatory';
+}
+
+export function isMandatoryEmailEvent(eventType: string): boolean {
+  return getEmailPreferenceCategory(eventType) === 'mandatory';
 }

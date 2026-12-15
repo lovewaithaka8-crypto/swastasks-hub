@@ -211,7 +211,7 @@ export function MainDashboard({
             onClick={() => onNavigate('email_centre', 'dashboard')}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 typo-button text-[#1265C8] bg-[#E9F2FF] hover:bg-[#1265C8] hover:text-white border border-[#1265C8]/30 rounded-md transition-colors whitespace-nowrap"
           >
-            Email Centre
+            SWAS MAIL
           </button>
 
           <button

@@ -282,21 +282,30 @@
         "status": {
           "type": "string",
           "enum": [
-            "draft", "pending", "published", "open_for_proposals", "under_proposal_review",
-            "shortlisted", "assigned", "active", "in_progress", "submitted_for_review",
-            "under_review", "corrections_requested", "resubmitted", "approved",
-            "completed", "cancelled", "disputed", "rejected", "reported", "removed"
+            "draft", "pending", "published", "open_for_proposals", "paused", "closed_for_applications",
+            "under_proposal_review", "shortlisted", "assigned", "active", "in_progress",
+            "submitted", "submitted_for_review", "under_review", "under_admin_review",
+            "corrections_requested", "resubmitted", "approved", "completed",
+            "cancelled", "disputed", "rejected", "reported", "removed"
           ]
         },
         "deadline": { "type": "string", "maxLength": 64 },
+        "expectedCompletionPeriod": { "type": "string", "maxLength": 120 },
+        "requiredQualifications": { "type": "string", "maxLength": 1000 },
         "expectedDeliveryFormat": { "type": "string", "maxLength": 240 },
         "additionalInstructions": { "type": "string", "maxLength": 3000 },
+        "applicationsPaused": { "type": "boolean" },
+        "applicationsClosed": { "type": "boolean" },
+        "pausedAt": { "type": "string", "maxLength": 64 },
+        "closedAt": { "type": "string", "maxLength": 64 },
         "referenceAttachments": { "type": "array" },
         "proposalCount": { "type": "number" },
         "universalLinkCode": { "type": "string", "maxLength": 64 },
         "assignedWorkerUid": { "type": "string", "maxLength": 128 },
         "assignedWorkerName": { "type": "string", "maxLength": 140 },
         "assignedAt": { "type": "string", "maxLength": 64 },
+        "completedAt": { "type": "string", "maxLength": 64 },
+        "approvedAt": { "type": "string", "maxLength": 64 },
         "reportReason": { "type": "string", "maxLength": 500 },
         "moderationNotes": { "type": "string", "maxLength": 1000 },
         "jobSource": { "type": "string", "enum": ["client", "admin_staff"] },
@@ -365,12 +374,13 @@
         "taskId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "taskTitle": { "type": "string", "maxLength": 200 },
         "bidId": { "type": "string", "maxLength": 128 },
+        "proposalId": { "type": "string", "maxLength": 128 },
         "workerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "workerName": { "type": "string", "maxLength": 140 },
         "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "clientName": { "type": "string", "maxLength": 140 },
         "agreedAmountKes": { "type": "number" },
-        "status": { "type": "string", "enum": ["active", "submitted", "revision_requested", "approved", "completed", "disputed", "cancelled"] },
+        "status": { "type": "string", "enum": ["active", "in_progress", "submitted", "revision_requested", "under_admin_review", "approved", "completed", "disputed", "cancelled"] },
         "deadline": { "type": "string", "maxLength": 64 },
         "submissionUrl": { "type": "string", "maxLength": 500 },
         "disputeReason": { "type": "string", "maxLength": 1000 },
@@ -394,7 +404,15 @@
         "approvalRequired": { "type": "boolean" },
         "fundingStatus": { "type": "string", "enum": ["unfunded", "advance_funded", "advance_paid", "fully_funded", "settled"] },
         "fundedAmountKes": { "type": "number" },
-        "supervisionStatus": { "type": "string", "enum": ["pending_start", "in_progress", "submitted", "corrections_requested", "approved", "rejected"] },
+        "supervisionStatus": { "type": "string", "enum": ["pending_start", "in_progress", "submitted", "corrections_requested", "client_approved", "approved", "rejected"] },
+        "progressPercent": { "type": "number" },
+        "progressNote": { "type": "string", "maxLength": 500 },
+        "acceptedAt": { "type": "string", "maxLength": 64 },
+        "startedAt": { "type": "string", "maxLength": 64 },
+        "startedBy": { "type": "string", "maxLength": 128 },
+        "confirmedAt": { "type": "string", "maxLength": 64 },
+        "latestSubmissionId": { "type": "string", "maxLength": 128 },
+        "latestSubmissionVersion": { "type": "number" },
         "correctionNotes": { "type": "string", "maxLength": 1000 },
         "allocatedByUid": { "type": "string", "maxLength": 128 },
         "allocatedByEmail": { "type": "string", "maxLength": 254 },
@@ -404,6 +422,8 @@
         "lastReassignmentReason": { "type": "string", "maxLength": 500 },
         "reviewedByUid": { "type": "string", "maxLength": 128 },
         "reviewedAt": { "type": "string", "maxLength": 64 },
+        "clientApprovedByUid": { "type": "string", "maxLength": 128 },
+        "clientApprovedAt": { "type": "string", "maxLength": 64 },
         "approvedByUid": { "type": "string", "maxLength": 128 },
         "approvedAt": { "type": "string", "maxLength": 64 },
         "reviewDeadlineAt": { "type": "string", "maxLength": 64 },
@@ -424,12 +444,20 @@
         "workerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "workerName": { "type": "string", "maxLength": 140 },
         "clientId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 220 },
+        "version": { "type": "number" },
         "summary": { "type": "string", "maxLength": 4000 },
         "deliverableUrl": { "type": "string", "maxLength": 500 },
+        "documentIds": { "type": "array" },
         "revisionCount": { "type": "number" },
-        "status": { "type": "string", "enum": ["submitted", "revision_requested", "approved", "rejected"] },
+        "status": { "type": "string", "enum": ["submitted", "revision_requested", "under_admin_review", "approved", "rejected"] },
         "reviewerNote": { "type": "string", "maxLength": 1000 },
         "reviewDeadlineAt": { "type": "string", "maxLength": 64 },
+        "clientReviewStatus": { "type": "string", "maxLength": 64 },
+        "clientApprovedAt": { "type": "string", "maxLength": 64 },
+        "clientApprovedByUid": { "type": "string", "maxLength": 128 },
+        "adminApprovedAt": { "type": "string", "maxLength": 64 },
+        "adminApprovedByUid": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1189,7 +1217,13 @@
         "amountKes": { "type": "number" },
         "proposedApproach": { "type": "string", "maxLength": 4000 },
         "estimatedDeliveryTime": { "type": "string", "maxLength": 120 },
-        "status": { "type": "string", "enum": ["submitted", "pending", "under_review", "shortlisted", "accepted", "rejected", "withdrawn"] },
+        "status": { "type": "string", "enum": ["submitted", "pending", "under_review", "shortlisted", "clarification_requested", "accepted", "rejected", "withdrawn"] },
+        "clarificationNote": { "type": "string", "maxLength": 1500 },
+        "clarificationResponse": { "type": "string", "maxLength": 2000 },
+        "clarificationRequestedAt": { "type": "string", "maxLength": 64 },
+        "clarificationRequestedBy": { "type": "string", "maxLength": 128 },
+        "clarificationRespondedAt": { "type": "string", "maxLength": 64 },
+        "acceptedAt": { "type": "string", "maxLength": 64 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -1277,6 +1311,127 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["logId", "taskId", "actorUid", "actorRole", "action", "summary", "createdAt"]
+    },
+    "EmailQueueItem": {
+      "title": "EmailQueueItem",
+      "description": "Durable idempotent SWAS MAIL delivery queue job with retry backoff and lease lock metadata.",
+      "type": "object",
+      "properties": {
+        "queueId": { "type": "string", "maxLength": 128 },
+        "eventId": { "type": "string", "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "maxLength": 160 },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "preferenceCategory": { "type": "string", "enum": ["mandatory", "taskRecommendations", "platformAnnouncements", "promotionalEmails"] },
+        "scope": { "type": "string", "enum": ["public_website", "control_centre"] },
+        "department": { "type": "string", "maxLength": 64 },
+        "kind": { "type": "string", "enum": ["automatic", "manual", "scheduled", "bulk"] },
+        "toEmail": { "type": "string", "maxLength": 254 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "subject": { "type": "string", "maxLength": 240 },
+        "title": { "type": "string", "maxLength": 240 },
+        "bodyText": { "type": "string", "maxLength": 16000 },
+        "status": { "type": "string", "enum": ["pending", "processing", "sent", "retry_scheduled", "failed", "dead_letter", "cancelled", "skipped_by_preference"] },
+        "attempts": { "type": "number" },
+        "maxRetries": { "type": "number" },
+        "nextRetryAt": { "type": "string", "maxLength": 64 },
+        "triggeredByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["queueId", "idempotencyKey", "eventType", "scope", "department", "kind", "toEmail", "subject", "title", "bodyText", "status", "attempts", "maxRetries", "nextRetryAt", "triggeredByUid", "createdAt", "updatedAt"]
+    },
+    "EmailEvent": {
+      "title": "EmailEvent",
+      "description": "Immutable trigger event record linked to a SWAS MAIL queue job.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "maxLength": 128 },
+        "queueId": { "type": "string", "maxLength": 128 },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "preferenceCategory": { "type": "string", "maxLength": 40 },
+        "department": { "type": "string", "maxLength": 64 },
+        "recipientEmail": { "type": "string", "maxLength": 254 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "sourceRecord": { "type": "string", "maxLength": 200 },
+        "triggeredByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "queueId", "eventType", "department", "recipientEmail", "triggeredByUid", "createdAt"]
+    },
+    "NotificationFailure": {
+      "title": "NotificationFailure",
+      "description": "Dead-letter failure record escalated after exhausting retry limits.",
+      "type": "object",
+      "properties": {
+        "failureId": { "type": "string", "maxLength": 128 },
+        "queueId": { "type": "string", "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "maxLength": 160 },
+        "eventType": { "type": "string", "maxLength": 64 },
+        "department": { "type": "string", "maxLength": 64 },
+        "recipientEmail": { "type": "string", "maxLength": 254 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "subject": { "type": "string", "maxLength": 240 },
+        "attempts": { "type": "number" },
+        "maxRetries": { "type": "number" },
+        "lastError": { "type": "string", "maxLength": 800 },
+        "lastProvider": { "type": "string", "maxLength": 80 },
+        "resolved": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["failureId", "queueId", "eventType", "department", "recipientEmail", "subject", "attempts", "maxRetries", "lastError", "resolved", "createdAt"]
+    },
+    "EmailDeliveryReport": {
+      "title": "EmailDeliveryReport",
+      "description": "Daily aggregated SWAS MAIL delivery counters.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string", "maxLength": 32 },
+        "date": { "type": "string", "maxLength": 16 },
+        "totalQueued": { "type": "number" },
+        "totalSent": { "type": "number" },
+        "totalRetried": { "type": "number" },
+        "totalFailed": { "type": "number" },
+        "totalDeadLetter": { "type": "number" },
+        "totalSkipped": { "type": "number" },
+        "lastEventType": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reportId", "date", "totalQueued", "totalSent", "totalRetried", "totalFailed", "totalDeadLetter", "totalSkipped", "updatedAt"]
+    },
+    "EmailRuntimeSettings": {
+      "title": "EmailRuntimeSettings",
+      "description": "Global SWAS MAIL queue, retry, backoff, lock TTL, and rate-limit configuration.",
+      "type": "object",
+      "properties": {
+        "settingsId": { "type": "string", "maxLength": 64 },
+        "senderDisplayName": { "type": "string", "maxLength": 120 },
+        "officialEmail": { "type": "string", "maxLength": 254 },
+        "replyToEmail": { "type": "string", "maxLength": 254 },
+        "maxRetries": { "type": "number" },
+        "backoffBaseSeconds": { "type": "number" },
+        "lockTtlSeconds": { "type": "number" },
+        "queueBatchSize": { "type": "number" },
+        "hourlyLimit": { "type": "number" },
+        "dailyLimit": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["settingsId", "senderDisplayName", "officialEmail", "replyToEmail", "maxRetries", "backoffBaseSeconds", "lockTtlSeconds", "queueBatchSize", "hourlyLimit", "dailyLimit", "updatedAt"]
+    },
+    "EmailPreference": {
+      "title": "EmailPreference",
+      "description": "Per-user email notification preference toggles with mandatory security & transactional alerts locked on.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "mandatoryEnabled": { "type": "boolean" },
+        "taskRecommendations": { "type": "boolean" },
+        "platformAnnouncements": { "type": "boolean" },
+        "promotionalEmails": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "mandatoryEnabled", "taskRecommendations", "platformAnnouncements", "promotionalEmails", "updatedAt"]
     }
   },
   "firestore": {
@@ -1515,6 +1670,30 @@
     "/task_activity_logs/{logId}": {
       "schema": { "$ref": "#/entities/TaskActivityLog" },
       "description": "Immutable task lifecycle and workspace audit trail."
+    },
+    "/emailQueue/{queueId}": {
+      "schema": { "$ref": "#/entities/EmailQueueItem" },
+      "description": "Durable idempotent SWAS MAIL delivery queue."
+    },
+    "/emailEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/EmailEvent" },
+      "description": "SWAS MAIL trigger audit events."
+    },
+    "/notificationFailures/{failureId}": {
+      "schema": { "$ref": "#/entities/NotificationFailure" },
+      "description": "Escalated dead-letter email failure records."
+    },
+    "/emailDeliveryReports/{dateKey}": {
+      "schema": { "$ref": "#/entities/EmailDeliveryReport" },
+      "description": "Daily SWAS MAIL delivery rollups."
+    },
+    "/emailSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/EmailRuntimeSettings" },
+      "description": "Global SWAS MAIL queue and retry runtime settings."
+    },
+    "/emailPreferences/{uid}": {
+      "schema": { "$ref": "#/entities/EmailPreference" },
+      "description": "User-level SWAS MAIL notification preferences."
     }
   }
 }

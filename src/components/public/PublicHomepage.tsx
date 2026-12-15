@@ -32,10 +32,14 @@ export interface PublicTaskItem {
   budgetKes: number;
   status: string;
   deadline?: string;
+  expectedCompletionPeriod?: string;
+  requiredQualifications?: string | string[];
   expectedDeliveryFormat?: string;
   referenceAttachments?: Array<{ fileName?: string; name?: string }>;
   proposalCount?: number;
   universalLinkCode?: string;
+  clientId?: string;
+  createdByUid?: string;
   clientName: string;
   createdAt: string;
   updatedAt: string;
@@ -179,7 +183,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
   initialTaskId = null,
   onNavigate,
 }) => {
-  const { firebaseUser, resolvedRole } = useAuth();
+  const { firebaseUser, resolvedRole, userProfile } = useAuth();
   const [tasks, setTasks] = useState<PublicTaskItem[]>([]);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tasksError, setTasksError] = useState<string | null>(null);
@@ -1302,8 +1306,17 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 type="button"
                 onClick={() => {
                   const taskId = selectedTask.taskId;
+                  const isOwnJob = Boolean(
+                    firebaseUser?.uid &&
+                      (selectedTask.clientId === firebaseUser.uid ||
+                        selectedTask.createdByUid === firebaseUser.uid)
+                  );
+                  const canBidAsWorker =
+                    resolvedRole === 'worker' || userProfile?.accountType === 'hybrid';
                   setSelectedTask(null);
-                  if (isSignedIn && resolvedRole === 'worker') {
+                  if (isSignedIn && isOwnJob) {
+                    onNavigate('/client/tasks');
+                  } else if (isSignedIn && canBidAsWorker) {
                     onNavigate('/worker/tasks');
                   } else if (isSignedIn) {
                     onNavigate(workspacePath);
@@ -1313,7 +1326,12 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
                 }}
                 className="min-h-[40px] px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
               >
-                {isSignedIn && resolvedRole === 'worker'
+                {isSignedIn &&
+                firebaseUser?.uid &&
+                (selectedTask.clientId === firebaseUser.uid ||
+                  selectedTask.createdByUid === firebaseUser.uid)
+                  ? 'Manage in Client Workplace'
+                  : isSignedIn && (resolvedRole === 'worker' || userProfile?.accountType === 'hybrid')
                   ? 'Submit Bid in Worker Workspace'
                   : isSignedIn
                   ? 'Open Workspace'

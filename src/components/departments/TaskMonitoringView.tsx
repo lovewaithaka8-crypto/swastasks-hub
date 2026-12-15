@@ -12,9 +12,13 @@ import {
   Download,
   Edit3,
   FileBarChart2,
+  Lock,
   Mail,
+  PauseCircle,
+  PlayCircle,
   Plus,
   Search,
+  Unlock,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -116,7 +120,11 @@ export function TaskMonitoringView({
   const [jobClientId, setJobClientId] = useState('platform_swas');
   const [jobBudgetKes, setJobBudgetKes] = useState('5000');
   const [jobDeadline, setJobDeadline] = useState('');
-  const [jobStatus, setJobStatus] = useState<'draft' | 'pending' | 'published' | 'active'>('published');
+  const [jobExpectedPeriod, setJobExpectedPeriod] = useState('');
+  const [jobRequiredQuals, setJobRequiredQuals] = useState('');
+  const [jobDeliveryFormat, setJobDeliveryFormat] = useState('');
+  const [jobAdditionalNotes, setJobAdditionalNotes] = useState('');
+  const [jobStatus, setJobStatus] = useState<'draft' | 'pending' | 'published' | 'open_for_proposals' | 'active'>('published');
   const [jobAllocationMode, setJobAllocationMode] = useState<'open_bidding' | 'individual' | 'team'>('open_bidding');
   const [jobTeamName, setJobTeamName] = useState('');
   const [jobArrangement, setJobArrangement] = useState<PaymentArrangement>('post_approval');
@@ -210,8 +218,8 @@ export function TaskMonitoringView({
 
   const taskStats = useMemo(() => {
     const pending = tasks.filter((t) => t.status === 'pending').length;
-    const published = tasks.filter((t) => t.status === 'published').length;
-    const active = tasks.filter((t) => t.status === 'active').length;
+    const published = tasks.filter((t) => ['published', 'open_for_proposals'].includes(t.status)).length;
+    const active = tasks.filter((t) => ['active', 'assigned', 'in_progress', 'submitted', 'under_admin_review'].includes(t.status)).length;
     const completed = tasks.filter((t) => t.status === 'completed').length;
     const reported = tasks.filter((t) => t.status === 'reported').length;
     const fundedKes = tasks.reduce((acc, t) => acc + Number(t.fundedAmountKes || 0), 0);
@@ -231,9 +239,9 @@ export function TaskMonitoringView({
   const filteredTasks = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = tasks.filter((t) => {
-      if (subId === 'published_tasks' && t.status !== 'published') return false;
+      if (subId === 'published_tasks' && !['published', 'open_for_proposals'].includes(t.status)) return false;
       if (subId === 'pending_tasks' && t.status !== 'pending') return false;
-      if (subId === 'active_tasks' && t.status !== 'active') return false;
+      if (subId === 'active_tasks' && !['active', 'assigned', 'in_progress', 'submitted', 'under_admin_review'].includes(t.status)) return false;
       if (subId === 'completed_tasks' && t.status !== 'completed') return false;
       if (subId === 'rejected_tasks' && t.status !== 'rejected') return false;
       if (subId === 'reported_tasks' && t.status !== 'reported') return false;
@@ -319,6 +327,10 @@ export function TaskMonitoringView({
     setJobClientId('platform_swas');
     setJobBudgetKes('5000');
     setJobDeadline('');
+    setJobExpectedPeriod('');
+    setJobRequiredQuals('');
+    setJobDeliveryFormat('');
+    setJobAdditionalNotes('');
     setJobStatus('published');
     setJobAllocationMode('open_bidding');
     setJobTeamName('');
@@ -340,8 +352,19 @@ export function TaskMonitoringView({
     setJobClientId(t.clientId || 'platform_swas');
     setJobBudgetKes(String(t.budgetKes || 0));
     setJobDeadline(t.deadline ? t.deadline.slice(0, 10) : '');
+    setJobExpectedPeriod(t.expectedCompletionPeriod || '');
+    setJobRequiredQuals(
+      Array.isArray(t.requiredQualifications)
+        ? t.requiredQualifications.join(', ')
+        : t.requiredQualifications || ''
+    );
+    setJobDeliveryFormat(t.expectedDeliveryFormat || '');
+    setJobAdditionalNotes(t.additionalInstructions || '');
     setJobStatus(
-      t.status === 'draft' || t.status === 'pending' || t.status === 'active'
+      t.status === 'draft' ||
+        t.status === 'pending' ||
+        t.status === 'active' ||
+        t.status === 'open_for_proposals'
         ? t.status
         : 'published'
     );
@@ -391,6 +414,10 @@ export function TaskMonitoringView({
           clientId: jobClientId,
           clientName,
           deadline: jobDeadline || undefined,
+          expectedCompletionPeriod: jobExpectedPeriod.trim() || undefined,
+          requiredQualifications: jobRequiredQuals.trim() || undefined,
+          expectedDeliveryFormat: jobDeliveryFormat.trim() || undefined,
+          additionalInstructions: jobAdditionalNotes.trim() || undefined,
           status: jobStatus,
           paymentArrangement: jobArrangement,
           advanceAmountKes: computedTermsPreview.advance,
@@ -411,6 +438,10 @@ export function TaskMonitoringView({
           clientId: jobClientId,
           clientName,
           deadline: jobDeadline || undefined,
+          expectedCompletionPeriod: jobExpectedPeriod.trim() || undefined,
+          requiredQualifications: jobRequiredQuals.trim() || undefined,
+          expectedDeliveryFormat: jobDeliveryFormat.trim() || undefined,
+          additionalInstructions: jobAdditionalNotes.trim() || undefined,
           status: jobStatus,
           paymentArrangement: jobArrangement,
           advanceAmountKes: computedTermsPreview.advance,
@@ -433,6 +464,37 @@ export function TaskMonitoringView({
       }
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Failed to save job.' });
+    } finally {
+      setJobBusy(false);
+    }
+  };
+
+  const handleToggleApplications = async (
+    task: TaskRecord,
+    mode: 'pause' | 'resume' | 'close' | 'reopen'
+  ) => {
+    setFeedback(null);
+    setJobBusy(true);
+    try {
+      const payload =
+        mode === 'pause'
+          ? { applicationsPaused: true, status: 'paused' as const }
+          : mode === 'close'
+          ? { applicationsClosed: true, status: 'closed_for_applications' as const }
+          : { applicationsPaused: false, applicationsClosed: false, status: 'open_for_proposals' as const };
+      const res = await updateAdminJob(task.taskId, payload);
+      setFeedback({
+        type: 'ok',
+        text: `Job "${task.title}" updated to ${res.task.status.replace(/_/g, ' ')}.`,
+      });
+      if (selectedTask?.taskId === task.taskId) {
+        setSelectedTask(res.task);
+      }
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to update job applications state.',
+      });
     } finally {
       setJobBusy(false);
     }
@@ -834,15 +896,45 @@ export function TaskMonitoringView({
                   <select
                     value={jobStatus}
                     onChange={(e) =>
-                      setJobStatus(e.target.value as 'draft' | 'pending' | 'published' | 'active')
+                      setJobStatus(
+                        e.target.value as
+                          | 'draft'
+                          | 'pending'
+                          | 'published'
+                          | 'open_for_proposals'
+                          | 'active'
+                      )
                     }
                     className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
                   >
                     <option value="published">Published (Visible on Marketplace)</option>
+                    <option value="open_for_proposals">Open for Proposals</option>
                     <option value="active">Active (In Allocation / Execution)</option>
                     <option value="draft">Draft (Internal Preparation)</option>
                     <option value="pending">Pending Moderation</option>
                   </select>
+                </div>
+
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">Expected Completion Period</label>
+                  <input
+                    type="text"
+                    value={jobExpectedPeriod}
+                    onChange={(e) => setJobExpectedPeriod(e.target.value)}
+                    placeholder="e.g. 5–7 business days"
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                  />
+                </div>
+
+                <div>
+                  <label className="block typo-label text-[#172B46] mb-1">Expected Delivery Format</label>
+                  <input
+                    type="text"
+                    value={jobDeliveryFormat}
+                    onChange={(e) => setJobDeliveryFormat(e.target.value)}
+                    placeholder="e.g. PDF report + Excel dataset"
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                  />
                 </div>
 
                 {jobAllocationMode === 'team' ? (
@@ -870,6 +962,17 @@ export function TaskMonitoringView({
                 </div>
 
                 <div className="md:col-span-2">
+                  <label className="block typo-label text-[#172B46] mb-1">Required Qualifications &amp; Documents</label>
+                  <input
+                    type="text"
+                    value={jobRequiredQuals}
+                    onChange={(e) => setJobRequiredQuals(e.target.value)}
+                    placeholder="e.g. Prior research portfolio, SPSS/Excel proficiency, or CPA certificate"
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
                   <label className="block typo-label text-[#172B46] mb-1">Job Scope &amp; Deliverables</label>
                   <textarea
                     rows={3}
@@ -878,6 +981,17 @@ export function TaskMonitoringView({
                     value={jobDescription}
                     onChange={(e) => setJobDescription(e.target.value)}
                     placeholder="Describe deliverables, milestones, quality standards, and submission format..."
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                  />
+                </div>
+
+                <div className="md:col-span-2">
+                  <label className="block typo-label text-[#172B46] mb-1">Additional Instructions (Optional)</label>
+                  <input
+                    type="text"
+                    value={jobAdditionalNotes}
+                    onChange={(e) => setJobAdditionalNotes(e.target.value)}
+                    placeholder="Confidentiality, citation style, or special review guidelines..."
                     className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
                   />
                 </div>
@@ -1158,6 +1272,52 @@ export function TaskMonitoringView({
                                 >
                                   <Edit3 className="w-3 h-3" />
                                   Edit
+                                </button>
+                              ) : null}
+                              {canEditJob && (t.status === 'published' || t.status === 'open_for_proposals') ? (
+                                <button
+                                  type="button"
+                                  disabled={jobBusy}
+                                  onClick={() => void handleToggleApplications(t, 'pause')}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-[#E6A23C] hover:underline"
+                                >
+                                  <PauseCircle className="w-3 h-3" />
+                                  Pause
+                                </button>
+                              ) : null}
+                              {canEditJob && (t.status === 'paused' || t.applicationsPaused) ? (
+                                <button
+                                  type="button"
+                                  disabled={jobBusy}
+                                  onClick={() => void handleToggleApplications(t, 'resume')}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-[#15966B] hover:underline"
+                                >
+                                  <PlayCircle className="w-3 h-3" />
+                                  Resume
+                                </button>
+                              ) : null}
+                              {canEditJob &&
+                              ['published', 'open_for_proposals', 'paused'].includes(t.status) ? (
+                                <button
+                                  type="button"
+                                  disabled={jobBusy}
+                                  onClick={() => void handleToggleApplications(t, 'close')}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-[#D34552] hover:underline"
+                                >
+                                  <Lock className="w-3 h-3" />
+                                  Close
+                                </button>
+                              ) : null}
+                              {canEditJob &&
+                              (t.status === 'closed_for_applications' || t.applicationsClosed) ? (
+                                <button
+                                  type="button"
+                                  disabled={jobBusy}
+                                  onClick={() => void handleToggleApplications(t, 'reopen')}
+                                  className="inline-flex items-center gap-1 text-xs font-medium text-[#15966B] hover:underline"
+                                >
+                                  <Unlock className="w-3 h-3" />
+                                  Reopen
                                 </button>
                               ) : null}
                               {canFundJob ? (
@@ -1523,6 +1683,46 @@ export function TaskMonitoringView({
                               Edit
                             </button>
                           ) : null}
+                          {canEditJob && (t.status === 'published' || t.status === 'open_for_proposals') ? (
+                            <button
+                              type="button"
+                              disabled={jobBusy}
+                              onClick={() => void handleToggleApplications(t, 'pause')}
+                              className="text-xs font-medium text-[#E6A23C] hover:underline"
+                            >
+                              Pause Apps
+                            </button>
+                          ) : null}
+                          {canEditJob && (t.status === 'paused' || t.applicationsPaused) ? (
+                            <button
+                              type="button"
+                              disabled={jobBusy}
+                              onClick={() => void handleToggleApplications(t, 'resume')}
+                              className="text-xs font-medium text-[#15966B] hover:underline"
+                            >
+                              Resume
+                            </button>
+                          ) : null}
+                          {canEditJob && ['published', 'open_for_proposals', 'paused'].includes(t.status) ? (
+                            <button
+                              type="button"
+                              disabled={jobBusy}
+                              onClick={() => void handleToggleApplications(t, 'close')}
+                              className="text-xs font-medium text-[#D34552] hover:underline"
+                            >
+                              Close Apps
+                            </button>
+                          ) : null}
+                          {canEditJob && (t.status === 'closed_for_applications' || t.applicationsClosed) ? (
+                            <button
+                              type="button"
+                              disabled={jobBusy}
+                              onClick={() => void handleToggleApplications(t, 'reopen')}
+                              className="text-xs font-medium text-[#15966B] hover:underline"
+                            >
+                              Reopen
+                            </button>
+                          ) : null}
                           {canFundJob ? (
                             <button
                               type="button"
@@ -1699,6 +1899,16 @@ export function TaskMonitoringView({
                 <p className="text-[#172B46] whitespace-pre-wrap">
                   {selectedTask.description || 'No description provided.'}
                 </p>
+                {selectedTask.expectedCompletionPeriod ? (
+                  <div className="p-2.5 rounded bg-[#F3F6FA] border border-slate-200 typo-meta text-[#172B46]">
+                    Expected Completion Period: {selectedTask.expectedCompletionPeriod}
+                  </div>
+                ) : null}
+                {selectedTask.requiredQualifications ? (
+                  <div className="p-2.5 rounded bg-[#F3F6FA] border border-slate-200 typo-meta text-[#172B46]">
+                    Required Qualifications: {selectedTask.requiredQualifications}
+                  </div>
+                ) : null}
                 {selectedTask.expectedDeliveryFormat ? (
                   <div className="p-2.5 rounded bg-[#F3F6FA] border border-slate-200 typo-meta text-[#172B46]">
                     Expected Delivery Format: {selectedTask.expectedDeliveryFormat}
@@ -1789,6 +1999,46 @@ export function TaskMonitoringView({
                   Edit Job
                 </button>
               ) : null}
+              {canEditJob && (selectedTask.status === 'published' || selectedTask.status === 'open_for_proposals') ? (
+                <button
+                  type="button"
+                  disabled={jobBusy}
+                  onClick={() => void handleToggleApplications(selectedTask, 'pause')}
+                  className="px-3 py-2 typo-button text-white bg-[#E6A23C] rounded-md"
+                >
+                  Pause Applications
+                </button>
+              ) : null}
+              {canEditJob && (selectedTask.status === 'paused' || selectedTask.applicationsPaused) ? (
+                <button
+                  type="button"
+                  disabled={jobBusy}
+                  onClick={() => void handleToggleApplications(selectedTask, 'resume')}
+                  className="px-3 py-2 typo-button text-white bg-[#15966B] rounded-md"
+                >
+                  Resume Applications
+                </button>
+              ) : null}
+              {canEditJob && ['published', 'open_for_proposals', 'paused'].includes(selectedTask.status) ? (
+                <button
+                  type="button"
+                  disabled={jobBusy}
+                  onClick={() => void handleToggleApplications(selectedTask, 'close')}
+                  className="px-3 py-2 typo-button text-white bg-[#D34552] rounded-md"
+                >
+                  Close Applications
+                </button>
+              ) : null}
+              {canEditJob && (selectedTask.status === 'closed_for_applications' || selectedTask.applicationsClosed) ? (
+                <button
+                  type="button"
+                  disabled={jobBusy}
+                  onClick={() => void handleToggleApplications(selectedTask, 'reopen')}
+                  className="px-3 py-2 typo-button text-white bg-[#15966B] rounded-md"
+                >
+                  Reopen Applications
+                </button>
+              ) : null}
               {canFundJob ? (
                 <button
                   type="button"
@@ -1808,7 +2058,7 @@ export function TaskMonitoringView({
                   Fund Job
                 </button>
               ) : null}
-              {hasAction('approve') && selectedTask.status !== 'published' ? (
+              {hasAction('approve') && !['published', 'open_for_proposals'].includes(selectedTask.status) ? (
                 <button
                   type="button"
                   onClick={() => handleModerate(selectedTask, 'published', 'Approve & Publish')}

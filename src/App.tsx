@@ -121,40 +121,45 @@ function hasAdminHashRoute(): boolean {
 
 function getClientTabFromPath(pathname: string): ClientTab {
   if (pathname === '/client/activate') return 'activate';
-  if (pathname === '/client/jobs') return 'jobs';
-  if (pathname === '/client/post-task') return 'post_task';
-  if (pathname === '/client/tasks') return 'my_tasks';
+  if (pathname === '/client/jobs' || pathname === '/client/marketplace') return 'jobs';
+  if (pathname === '/client/post-task' || pathname === '/client/post-job') return 'post_task';
+  if (pathname === '/client/tasks' || pathname === '/client/posted-jobs') return 'my_tasks';
   if (pathname === '/client/task-center') return 'task_center';
-  if (pathname === '/client/bids') return 'bids';
-  if (pathname === '/client/assignments') return 'assignments';
-  if (pathname === '/client/deliverables') return 'deliverables';
-  if (pathname === '/client/completed') return 'completed';
+  if (pathname === '/client/bids' || pathname === '/client/received-proposals') return 'bids';
+  if (pathname === '/client/assignments' || pathname === '/client/assigned-workers') return 'assignments';
+  if (pathname === '/client/deliverables' || pathname === '/client/work-under-review') return 'deliverables';
+  if (pathname === '/client/revision-requests') return 'revision_requests';
+  if (pathname === '/client/completed' || pathname === '/client/completed-jobs') return 'completed';
   if (pathname === '/client/finance') return 'finance_overview';
+  if (pathname === '/client/wallet') return 'wallet';
   if (pathname === '/client/payout-methods') return 'payout_methods';
   if (pathname === '/client/withdraw') return 'withdraw';
   if (pathname === '/client/withdrawals') return 'withdrawal_history';
   if (pathname === '/client/receipts') return 'receipts';
-  if (pathname === '/client/payments') return 'payments';
+  if (pathname === '/client/payments' || pathname === '/client/transactions') return 'payments';
   if (pathname === '/client/referrals') return 'referrals';
   if (pathname === '/client/audit') return 'audit';
-  if (pathname === '/client/messages') return 'messages';
+  if (pathname === '/client/messages' || pathname === '/client/swas-connect') return 'messages';
   if (pathname === '/client/notifications') return 'notifications';
   if (pathname === '/client/support') return 'support';
-  if (pathname === '/client/profile') return 'profile';
+  if (pathname === '/client/profile' || pathname === '/client/settings') return 'profile';
   return 'overview';
 }
 
 function getWorkerTabFromPath(pathname: string): WorkerTab {
-  if (pathname === '/worker/tasks') return 'find_tasks';
+  if (pathname === '/worker/tasks' || pathname === '/worker/browse-jobs') return 'find_tasks';
   if (pathname === '/worker/saved') return 'saved_tasks';
-  if (pathname === '/worker/bids') return 'my_bids';
+  if (pathname === '/worker/bids' || pathname === '/worker/proposals') return 'my_bids';
+  if (pathname === '/worker/accepted-proposals') return 'accepted_proposals';
   if (pathname === '/worker/assignments') return 'assignments';
-  if (pathname === '/worker/submissions') return 'submissions';
-  if (pathname === '/worker/completed') return 'completed';
-  if (pathname === '/worker/wallet') return 'wallet';
-  if (pathname === '/worker/messages') return 'messages';
+  if (pathname === '/worker/active-jobs') return 'active_jobs';
+  if (pathname === '/worker/submissions' || pathname === '/worker/submit-work') return 'submissions';
+  if (pathname === '/worker/revision-requests') return 'revision_requests';
+  if (pathname === '/worker/completed' || pathname === '/worker/completed-jobs') return 'completed';
+  if (pathname === '/worker/wallet' || pathname === '/worker/transactions') return 'wallet';
+  if (pathname === '/worker/messages' || pathname === '/worker/swas-connect') return 'messages';
   if (pathname === '/worker/notifications') return 'notifications';
-  if (pathname === '/worker/portfolio') return 'portfolio';
+  if (pathname === '/worker/portfolio' || pathname === '/worker/settings') return 'portfolio';
   if (pathname === '/worker/support') return 'support';
   return 'overview';
 }
@@ -295,6 +300,10 @@ function UnifiedRouter() {
       ? '/worker/dashboard'
       : null;
 
+  const isHybridAccount = userProfile?.accountType === 'hybrid';
+  const canAccessClientWorkspace = resolvedRole === 'client' || isHybridAccount;
+  const canAccessWorkerWorkspace = resolvedRole === 'worker' || isHybridAccount;
+
   const isRoleActive = Boolean(
     firebaseUser &&
       ((adminProfile && (resolvedRole === 'super_admin' || resolvedRole === 'staff')) ||
@@ -311,8 +320,8 @@ function UnifiedRouter() {
       const safeNext = extractNextPathFromSearch(locationSearch);
       const roleAllowed =
         safeNext &&
-        !(safeNext.startsWith('/client') && resolvedRole !== 'client') &&
-        !(safeNext.startsWith('/worker') && resolvedRole !== 'worker') &&
+        !(safeNext.startsWith('/client') && !canAccessClientWorkspace) &&
+        !(safeNext.startsWith('/worker') && !canAccessWorkerWorkspace) &&
         !(
           (safeNext.startsWith('/control-centre') || safeNext.startsWith('/staff')) &&
           resolvedRole !== 'super_admin' &&
@@ -327,14 +336,16 @@ function UnifiedRouter() {
     normalizedPath,
     locationSearch,
     resolvedRole,
+    canAccessClientWorkspace,
+    canAccessWorkerWorkspace,
     navigatePath,
   ]);
 
   useEffect(() => {
     if (loading || !isRoleActive || !activeDashboardForRole) return;
-    if (normalizedPath.startsWith('/client') && resolvedRole !== 'client') {
+    if (normalizedPath.startsWith('/client') && !canAccessClientWorkspace) {
       navigatePath(activeDashboardForRole);
-    } else if (normalizedPath.startsWith('/worker') && resolvedRole !== 'worker') {
+    } else if (normalizedPath.startsWith('/worker') && !canAccessWorkerWorkspace) {
       navigatePath(activeDashboardForRole);
     } else if (
       (normalizedPath.startsWith('/control-centre') || normalizedPath.startsWith('/staff')) &&
@@ -343,7 +354,16 @@ function UnifiedRouter() {
     ) {
       navigatePath(activeDashboardForRole);
     }
-  }, [loading, isRoleActive, activeDashboardForRole, normalizedPath, resolvedRole, navigatePath]);
+  }, [
+    loading,
+    isRoleActive,
+    activeDashboardForRole,
+    normalizedPath,
+    resolvedRole,
+    canAccessClientWorkspace,
+    canAccessWorkerWorkspace,
+    navigatePath,
+  ]);
 
   // 1. Staff & Client Invitation Flow (/join/:code, ?invite=..., #/invite/...)
   if (inviteToken) {
@@ -416,7 +436,7 @@ function UnifiedRouter() {
     if (loading) {
       return <PageSuspenseFallback label="Loading Client Workspace..." />;
     }
-    if (!firebaseUser || !userProfile || resolvedRole !== 'client') {
+    if (!firebaseUser || !userProfile || !canAccessClientWorkspace) {
       return (
         <Suspense fallback={<PageSuspenseFallback label="Loading sign in..." />}>
           <LoginView
@@ -442,7 +462,7 @@ function UnifiedRouter() {
     if (loading) {
       return <PageSuspenseFallback label="Loading Worker Workspace..." />;
     }
-    if (!firebaseUser || !userProfile || resolvedRole !== 'worker') {
+    if (!firebaseUser || !userProfile || !canAccessWorkerWorkspace) {
       return (
         <Suspense fallback={<PageSuspenseFallback label="Loading sign in..." />}>
           <LoginView

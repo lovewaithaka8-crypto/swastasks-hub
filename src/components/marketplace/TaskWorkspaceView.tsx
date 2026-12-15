@@ -19,6 +19,7 @@ import { copyUniversalLinkToClipboard } from '../../lib/universalLinks';
 import {
   fetchAssignmentWorkspace,
   postWorkspaceComment,
+  startAssignmentWork,
   submitAssignmentWork,
   submitWorkspaceReview,
   updateAssignmentWorkspaceStatus,
@@ -81,11 +82,17 @@ export function TaskWorkspaceView({
   const [copiedLink, setCopiedLink] = useState(false);
 
   // Worker submission state
+  const [submissionTitle, setSubmissionTitle] = useState('');
   const [submissionSummary, setSubmissionSummary] = useState('');
   const [deliverableUrl, setDeliverableUrl] = useState('');
   const [pendingDeliverableDocs, setPendingDeliverableDocs] = useState<TaskDocumentRecord[]>([]);
   const [submittingWork, setSubmittingWork] = useState(false);
   const [workNotice, setWorkNotice] = useState<string | null>(null);
+
+  // Worker progress tracking state
+  const [progressPercentDraft, setProgressPercentDraft] = useState<number>(0);
+  const [progressNoteDraft, setProgressNoteDraft] = useState<string>('');
+  const [progressBusy, setProgressBusy] = useState(false);
 
   // Comment state
   const [commentBody, setCommentBody] = useState('');
@@ -106,6 +113,8 @@ export function TaskWorkspaceView({
     try {
       const data = await fetchAssignmentWorkspace(assignmentId);
       setWorkspace(data);
+      setProgressPercentDraft(Number(data.assignment?.progressPercent ?? 0));
+      setProgressNoteDraft(data.assignment?.progressNote || '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load Task Delivery Workspace.');
     } finally {
@@ -124,7 +133,8 @@ export function TaskWorkspaceView({
 
   const role = viewerRoleOverride || workspace?.viewerRole || 'worker';
   const isWorker = role === 'worker';
-  const isClientOrAdmin = role === 'client' || role === 'super_admin' || role === 'staff';
+  const isAdminViewer = role === 'super_admin' || role === 'staff';
+  const isClientOrAdmin = role === 'client' || isAdminViewer;
 
   const assignment = workspace?.assignment;
   const task = workspace?.task;
@@ -159,18 +169,40 @@ export function TaskWorkspaceView({
     }
   };
 
-  const handleMarkInProgress = async () => {
+  const handleStartWork = async () => {
     setStatusBusy(true);
     setError(null);
     try {
-      await updateAssignmentWorkspaceStatus(assignmentId, 'in_progress');
-      setWorkNotice('Task marked In Progress.');
+      await startAssignmentWork(assignmentId);
+      setWorkNotice('Work officially started and timestamp recorded. Assignment is now In Progress.');
       await loadWorkspace();
       onStatusChanged?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update work status.');
+      setError(err instanceof Error ? err.message : 'Failed to start work on this assignment.');
     } finally {
       setStatusBusy(false);
+    }
+  };
+
+  const handleSaveProgress = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProgressBusy(true);
+    setError(null);
+    try {
+      await updateAssignmentWorkspaceStatus(
+        assignmentId,
+        'in_progress',
+        undefined,
+        progressPercentDraft,
+        progressNoteDraft.trim() || undefined
+      );
+      setWorkNotice(`Progress updated to ${progressPercentDraft}%.`);
+      await loadWorkspace();
+      onStatusChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update progress.');
+    } finally {
+      setProgressBusy(false);
     }
   };
 
@@ -187,14 +219,16 @@ export function TaskWorkspaceView({
       const docIds = pendingDeliverableDocs.map((d) => d.docId);
       await submitAssignmentWork({
         assignmentId,
+        ...(submissionTitle.trim() ? { title: submissionTitle.trim() } : {}),
         summary: submissionSummary.trim(),
         ...(deliverableUrl.trim() ? { deliverableUrl: deliverableUrl.trim() } : {}),
         ...(docIds.length > 0 ? { documentIds: docIds } : {}),
       });
+      setSubmissionTitle('');
       setSubmissionSummary('');
       setDeliverableUrl('');
       setPendingDeliverableDocs([]);
-      setWorkNotice('Deliverables submitted cleanly. Review notifications have been dispatched.');
+      setWorkNotice('Deliverables submitted cleanly. Review notifications and SLA timer started.');
       await loadWorkspace();
       onStatusChanged?.();
     } catch (err) {
@@ -313,6 +347,24 @@ export function TaskWorkspaceView({
 
   if (!workspace || !assignment) return null;
 
+  const sortedSubmissions = [...(workspace.submissions || [])].sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
+  const latestSubmission = sortedSubmissions[0] || null;
+  const nextSubmissionVersion =
+    (workspace.submissions?.reduce(
+      (max, s) => Math.max(max, Number(s.version || s.revisionCount || 0)),
+      0
+    ) || 0) + 1;
+
+  const hasActivePendingSubmission =
+    Boolean(
+      latestSubmission &&
+        ['submitted', 'under_admin_review'].includes(String(latestSubmission.status).toLowerCase())
+    ) &&
+    assignment.status !== 'revision_requested' &&
+    assignment.supervisionStatus !== 'corrections_requested';
+
   const canWorkerSubmit =
     isWorker &&
     assignment.status !== 'completed' &&
@@ -322,7 +374,12 @@ export function TaskWorkspaceView({
   const canReviewDeliverables =
     isClientOrAdmin &&
     assignment.status !== 'cancelled' &&
+    assignment.status !== 'completed' &&
     (workspace.submissions.length > 0 || assignment.status === 'submitted');
+
+  const isClientApprovedAwaitingAdmin =
+    assignment.supervisionStatus === 'client_approved' ||
+    latestSubmission?.status === 'under_admin_review';
 
   return (
     <div className="space-y-4">
@@ -485,6 +542,68 @@ export function TaskWorkspaceView({
               <p className="mt-1 whitespace-pre-line">{assignment.correctionNotes}</p>
             </div>
           )}
+
+          {/* Live Work Progress Tracker */}
+          <div className="pt-3 border-t border-[#edf2f8] space-y-2.5">
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[#162538]">
+                Work Execution Progress
+              </span>
+              <span className="font-mono font-bold text-[#1265c8] tabular-nums">
+                {Math.min(100, Math.max(0, Number(assignment.progressPercent ?? 0)))}%
+              </span>
+            </div>
+            <div className="w-full h-2.5 rounded-full bg-[#e9f0f8] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-[#1265c8] transition-all duration-300"
+                style={{
+                  width: `${Math.min(100, Math.max(0, Number(assignment.progressPercent ?? 0)))}%`,
+                }}
+              />
+            </div>
+            {assignment.progressNote ? (
+              <p className="text-[11px] text-[#4c5f78]">
+                <strong>Latest Milestone Note:</strong> {assignment.progressNote}
+              </p>
+            ) : null}
+
+            {canWorkerSubmit && (
+              <form
+                onSubmit={(e) => void handleSaveProgress(e)}
+                className="pt-2 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center"
+              >
+                <div className="sm:col-span-4 flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={progressPercentDraft}
+                    onChange={(e) => setProgressPercentDraft(Number(e.target.value))}
+                    className="w-full accent-[#1265c8]"
+                    aria-label="Work completion percentage"
+                  />
+                  <span className="text-xs font-mono font-semibold text-[#1265c8] w-10 text-right tabular-nums">
+                    {progressPercentDraft}%
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={progressNoteDraft}
+                  onChange={(e) => setProgressNoteDraft(e.target.value)}
+                  placeholder="Milestone update note (optional)..."
+                  className="sm:col-span-5 rounded border border-[#cfd9e6] px-2.5 py-1.5 text-xs text-[#18263a] focus:outline-none focus:border-[#1265c8]"
+                />
+                <button
+                  type="submit"
+                  disabled={progressBusy}
+                  className="sm:col-span-3 px-3 py-1.5 rounded bg-[#102b50] hover:bg-[#1265c8] text-white text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                >
+                  {progressBusy ? 'Saving...' : 'Update Progress'}
+                </button>
+              </form>
+            )}
+          </div>
         </div>
 
         <div className="bg-white border border-[#dce4ef] rounded-lg p-4 space-y-3">
@@ -505,6 +624,12 @@ export function TaskWorkspaceView({
               <dt className="text-[#5d6f87]">Client Owner</dt>
               <dd className="font-semibold text-[#162538] text-right">
                 {assignment.clientName || assignment.clientId}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-[#5d6f87]">Started At</dt>
+              <dd className="font-medium text-[#162538] tabular-nums text-right">
+                {assignment.startedAt ? formatDateTime(assignment.startedAt) : 'Pending Worker Start'}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-2">
@@ -534,31 +659,34 @@ export function TaskWorkspaceView({
                 </dd>
               </div>
             )}
-            {slaReviewState && assignment.status === 'submitted' && (
-              <div className="flex items-center justify-between gap-2">
-                <dt className="text-[#5d6f87]">90-Min SLA Review</dt>
-                <dd
-                  className={`font-semibold tabular-nums text-right ${
-                    slaReviewState.overdue ? 'text-amber-700' : 'text-emerald-700'
-                  }`}
-                >
-                  {slaReviewState.label}
-                </dd>
-              </div>
-            )}
+            {slaReviewState &&
+              (assignment.status === 'submitted' ||
+                isClientApprovedAwaitingAdmin ||
+                task?.status === 'under_admin_review') && (
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-[#5d6f87]">90-Min Admin QA SLA</dt>
+                  <dd
+                    className={`font-semibold tabular-nums text-right ${
+                      slaReviewState.overdue ? 'text-red-700' : 'text-emerald-700'
+                    }`}
+                  >
+                    {slaReviewState.label}
+                  </dd>
+                </div>
+              )}
           </dl>
 
           {isWorker &&
-            assignment.status === 'active' &&
-            assignment.supervisionStatus === 'pending_start' && (
+            !assignment.startedAt &&
+            (assignment.status === 'active' || assignment.supervisionStatus === 'pending_start') && (
               <button
                 type="button"
                 disabled={statusBusy}
-                onClick={() => void handleMarkInProgress()}
-                className="w-full mt-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-[#1265c8] hover:bg-[#0d54aa] text-white text-xs font-semibold"
+                onClick={() => void handleStartWork()}
+                className="w-full mt-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-[#1265c8] hover:bg-[#0d54aa] text-white text-xs font-semibold cursor-pointer"
               >
                 <Play className="w-3.5 h-3.5" />
-                {statusBusy ? 'Updating...' : 'Start Working (Mark In Progress)'}
+                {statusBusy ? 'Starting...' : 'Confirm & Start Work'}
               </button>
             )}
         </div>
@@ -581,7 +709,7 @@ export function TaskWorkspaceView({
       {/* Deliverable Upload & Submission Form (Worker) */}
       {canWorkerSubmit && (
         <div className="bg-white border border-[#dce4ef] rounded-lg p-4 space-y-4">
-          <div className="flex items-center justify-between gap-2 border-b border-[#edf2f8] pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#edf2f8] pb-2.5">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#18263a]">
               <FileCheck2 className="w-4 h-4 text-[#1265c8]" />
               <span>
@@ -589,9 +717,14 @@ export function TaskWorkspaceView({
                   ? 'Resubmit Corrected Deliverables'
                   : 'Upload & Submit Deliverables'}
               </span>
+              {!hasActivePendingSubmission && (
+                <span className="px-2 py-0.5 rounded bg-[#e9f2ff] text-[#1265c8] font-mono text-[11px] normal-case">
+                  Version v{nextSubmissionVersion}
+                </span>
+              )}
             </div>
             <span className="text-[11px] text-[#60728a]">
-              90-minute automated SLA timer starts upon submission
+              90-minute Administrative QA SLA timer activates upon submission/approval
             </span>
           </div>
 
@@ -600,10 +733,10 @@ export function TaskWorkspaceView({
             assignmentId={assignment.assignmentId}
             category="deliverable_submission"
             documents={deliverableDocs}
-            canUpload
-            canReplace
+            canUpload={!hasActivePendingSubmission}
+            canReplace={!hasActivePendingSubmission}
             title="Deliverable Files (Versioned)"
-            subtitle="Upload completed reports, spreadsheets, code archives, or visual deliverables directly to secure storage"
+            subtitle="Upload PDFs, Word documents, spreadsheets, images, or ZIP archives directly to secure storage"
             emptyLabel="Upload your deliverable files above before submitting."
             onDocumentUploaded={(doc) => {
               setPendingDeliverableDocs((prev) => [
@@ -614,49 +747,75 @@ export function TaskWorkspaceView({
             onDocumentsChange={() => void loadWorkspace()}
           />
 
-          <form onSubmit={(e) => void handleSubmitDeliverables(e)} className="space-y-3">
-            <div>
-              <label className="block text-xs font-semibold text-[#22334b] mb-1">
-                Delivery Summary & Handover Notes *
-              </label>
-              <textarea
-                rows={3}
-                required
-                value={submissionSummary}
-                onChange={(e) => setSubmissionSummary(e.target.value)}
-                placeholder="Summarize completed deliverables, methodology, and verification checks..."
-                className="w-full rounded border border-[#cfd9e6] px-3 py-2 text-xs text-[#18263a] focus:outline-none focus:border-[#1265c8]"
-              />
+          {hasActivePendingSubmission && latestSubmission ? (
+            <div className="p-3.5 rounded-lg border border-blue-200 bg-blue-50 text-xs text-blue-900 space-y-1">
+              <p className="font-semibold">
+                Submission v{latestSubmission.version || latestSubmission.revisionCount || 1} is
+                currently under review ({latestSubmission.status.replace(/_/g, ' ').toUpperCase()})
+              </p>
+              <p>
+                Duplicate concurrent submissions are locked while reviewers inspect your current
+                deliverable. If corrections are requested, resubmission unlocks automatically.
+              </p>
             </div>
+          ) : (
+            <form onSubmit={(e) => void handleSubmitDeliverables(e)} className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#22334b] mb-1">
+                  Deliverable Title
+                </label>
+                <input
+                  type="text"
+                  value={submissionTitle}
+                  onChange={(e) => setSubmissionTitle(e.target.value)}
+                  placeholder={`e.g. Completed Deliverable v${nextSubmissionVersion}`}
+                  className="w-full rounded border border-[#cfd9e6] px-3 py-2 text-xs text-[#18263a] focus:outline-none focus:border-[#1265c8]"
+                />
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#22334b] mb-1">
-                Optional External Reference URL (e.g. Figma, Repository, Live Preview)
-              </label>
-              <input
-                type="url"
-                value={deliverableUrl}
-                onChange={(e) => setDeliverableUrl(e.target.value)}
-                placeholder="https://..."
-                className="w-full rounded border border-[#cfd9e6] px-3 py-2 text-xs text-[#18263a] focus:outline-none focus:border-[#1265c8]"
-              />
-            </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#22334b] mb-1">
+                  Delivery Summary &amp; Handover Notes *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={submissionSummary}
+                  onChange={(e) => setSubmissionSummary(e.target.value)}
+                  placeholder="Summarize completed deliverables, methodology, and verification checks..."
+                  className="w-full rounded border border-[#cfd9e6] px-3 py-2 text-xs text-[#18263a] focus:outline-none focus:border-[#1265c8]"
+                />
+              </div>
 
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={submittingWork}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#1265c8] hover:bg-[#0d54aa] text-white text-xs font-semibold disabled:opacity-60"
-              >
-                <Send className="w-3.5 h-3.5" />
-                {submittingWork
-                  ? 'Submitting...'
-                  : assignment.status === 'revision_requested'
-                  ? 'Resubmit for Review'
-                  : 'Submit Work for Review'}
-              </button>
-            </div>
-          </form>
+              <div>
+                <label className="block text-xs font-semibold text-[#22334b] mb-1">
+                  Optional External Reference URL (e.g. Figma, Repository, Live Preview)
+                </label>
+                <input
+                  type="url"
+                  value={deliverableUrl}
+                  onChange={(e) => setDeliverableUrl(e.target.value)}
+                  placeholder="https://..."
+                  className="w-full rounded border border-[#cfd9e6] px-3 py-2 text-xs text-[#18263a] focus:outline-none focus:border-[#1265c8]"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={submittingWork}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded bg-[#1265c8] hover:bg-[#0d54aa] text-white text-xs font-semibold disabled:opacity-60 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  {submittingWork
+                    ? 'Submitting...'
+                    : assignment.status === 'revision_requested'
+                    ? `Resubmit v${nextSubmissionVersion} for Review`
+                    : `Submit v${nextSubmissionVersion} for Review`}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
       )}
 
@@ -667,7 +826,7 @@ export function TaskWorkspaceView({
           assignmentId={assignment.assignmentId}
           category="deliverable_submission"
           documents={deliverableDocs}
-          canUpload={role === 'super_admin' || role === 'staff'}
+          canUpload={isAdminViewer}
           canReplace={false}
           title="Submitted Deliverable Files"
           subtitle="All files uploaded by the assigned specialist for inspection and sign-off"
@@ -679,62 +838,87 @@ export function TaskWorkspaceView({
       {/* Deliverable Review Controls (Client & Authorized Admins) */}
       {canReviewDeliverables && (
         <div className="bg-white border border-[#dce4ef] rounded-lg p-4 space-y-3">
-          <div className="flex items-center justify-between gap-2 border-b border-[#edf2f8] pb-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#edf2f8] pb-2.5">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#18263a]">
               <ShieldCheck className="w-4 h-4 text-[#1265c8]" />
-              <span>Deliverable Review & Sign-Off</span>
+              <span>
+                {isAdminViewer
+                  ? 'Administrative Verification & Final Sign-Off'
+                  : 'Client Deliverable Review'}
+              </span>
             </div>
             <span className="text-[11px] text-[#60728a]">
-              Approvals trigger completion records; wallet payouts remain controlled in Finance Control
+              {isAdminViewer
+                ? 'Final admin approval marks the job completed and unlocks Finance Control payout release'
+                : 'Client approval routes the deliverable to 90-minute Administrative Verification before final payout'}
             </span>
           </div>
 
-          <textarea
-            rows={3}
-            value={reviewNotes}
-            onChange={(e) => setReviewNotes(e.target.value)}
-            placeholder="Enter review feedback, approval confirmation, or specific corrections required..."
-            className="w-full rounded border border-[#cfd9e6] px-3 py-2 text-xs text-[#18263a] focus:outline-none focus:border-[#1265c8]"
-          />
+          {!isAdminViewer && isClientApprovedAwaitingAdmin ? (
+            <div className="p-3.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs text-emerald-900 space-y-1">
+              <p className="font-semibold">
+                Client Approval Recorded — Under Administrative Verification (90-Min SLA)
+              </p>
+              <p>
+                Authorized SWAS TASKS administrators are reviewing the approved submission for final
+                quality verification and Finance Control payout release.
+                {slaReviewState ? ` (${slaReviewState.label})` : ''}
+              </p>
+            </div>
+          ) : (
+            <>
+              <textarea
+                rows={3}
+                value={reviewNotes}
+                onChange={(e) => setReviewNotes(e.target.value)}
+                placeholder="Enter review feedback, approval confirmation, or specific corrections required (required for corrections/rejection)..."
+                className="w-full rounded border border-[#cfd9e6] px-3 py-2 text-xs text-[#18263a] focus:outline-none focus:border-[#1265c8]"
+              />
 
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <button
-              type="button"
-              disabled={submittingReview}
-              onClick={() => void handleReviewDecision('corrections_requested')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold whitespace-nowrap shrink-0"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              Request Corrections
-            </button>
-            <button
-              type="button"
-              disabled={submittingReview}
-              onClick={() => void handleReviewDecision('reject')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold whitespace-nowrap shrink-0"
-            >
-              <XCircle className="w-3.5 h-3.5" />
-              Reject Deliverable
-            </button>
-            <button
-              type="button"
-              disabled={submittingReview}
-              onClick={() => void handleReviewDecision('approve')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              Approve Work
-            </button>
-            <button
-              type="button"
-              disabled={submittingReview}
-              onClick={() => void handleReviewDecision('mark_completed')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-[#1265c8] hover:bg-[#0d54aa] text-white text-xs font-semibold whitespace-nowrap shrink-0"
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              Mark Task Completed
-            </button>
-          </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={submittingReview}
+                  onClick={() => void handleReviewDecision('corrections_requested')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Request Corrections
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingReview}
+                  onClick={() => void handleReviewDecision('reject')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <XCircle className="w-3.5 h-3.5" />
+                  Reject Deliverable
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingReview}
+                  onClick={() => void handleReviewDecision('approve')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded border border-emerald-600 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {isAdminViewer
+                    ? 'Approve & Finalize'
+                    : 'Approve Work (Send to Admin Review)'}
+                </button>
+                {isAdminViewer && (
+                  <button
+                    type="button"
+                    disabled={submittingReview}
+                    onClick={() => void handleReviewDecision('mark_completed')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-[#1265c8] hover:bg-[#0d54aa] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    Mark Task Completed
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -742,19 +926,20 @@ export function TaskWorkspaceView({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="bg-white border border-[#dce4ef] rounded-lg overflow-hidden">
           <div className="px-4 py-3 border-b border-[#e5ecf5] bg-[#f9fbfd] text-xs font-bold uppercase tracking-wider text-[#556780]">
-            Submission History ({workspace.submissions.length})
+            Submission History ({sortedSubmissions.length})
           </div>
-          {workspace.submissions.length === 0 ? (
+          {sortedSubmissions.length === 0 ? (
             <div className="px-4 py-6 text-center text-xs text-[#697b93]">
               No work submissions recorded yet.
             </div>
           ) : (
             <div className="divide-y divide-[#edf2f8]">
-              {workspace.submissions.map((sub, idx) => (
+              {sortedSubmissions.map((sub, idx) => (
                 <div key={sub.submissionId} className="px-4 py-3 space-y-1.5">
-                  <div className="flex items-center justify-between gap-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-[#162538] tabular-nums">
-                      Submission v{sub.revisionCount || workspace.submissions.length - idx} ·{' '}
+                      {sub.title ? `${sub.title} · ` : ''}v
+                      {sub.revisionCount || sub.version || sortedSubmissions.length - idx} ·{' '}
                       {sub.status.replace(/_/g, ' ').toUpperCase()}
                     </span>
                     <span className="text-[11px] text-[#60728a] tabular-nums">
@@ -762,6 +947,15 @@ export function TaskWorkspaceView({
                     </span>
                   </div>
                   <p className="text-xs text-[#2b3c54] whitespace-pre-line">{sub.summary}</p>
+                  {sub.clientReviewStatus === 'approved' && (
+                    <p className="text-[11px] text-emerald-700 font-medium">
+                      Client Approved{' '}
+                      {sub.clientApprovedAt ? `on ${formatDateTime(sub.clientApprovedAt)}` : ''}
+                      {sub.adminApprovedAt
+                        ? ` · Admin Verified on ${formatDateTime(sub.adminApprovedAt)}`
+                        : ' · Awaiting Admin Verification'}
+                    </p>
+                  )}
                   {sub.deliverableUrl && (
                     <a
                       href={sub.deliverableUrl}

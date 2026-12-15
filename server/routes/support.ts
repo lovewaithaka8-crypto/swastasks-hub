@@ -13,6 +13,7 @@ import {
   type AuthenticatedRequest,
 } from '../middleware/auth.ts';
 import { normalizeInternationalPhone } from '../../src/lib/phone.ts';
+import { invalidateWhatsAppSupportFooterCache } from '../services/emailQueue.ts';
 import type {
   SupportAgentRosterEntry,
   SupportAvailabilityStatus,
@@ -226,6 +227,7 @@ supportRouter.patch(
         payload as unknown as Record<string, unknown>,
         req.admin!.idToken
       );
+      invalidateWhatsAppSupportFooterCache();
 
       const evtId = `evt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
       await firestoreSetDoc(
@@ -360,6 +362,7 @@ supportRouter.patch(
         updatedSupportDoc as unknown as Record<string, unknown>,
         req.admin!.idToken
       );
+      invalidateWhatsAppSupportFooterCache();
 
       const evtId = `evt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
       await firestoreSetDoc(

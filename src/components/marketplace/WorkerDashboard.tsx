@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowRightLeft,
   Award,
   Bell,
   Bookmark,
@@ -11,12 +12,11 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  Clock,
   Copy,
-  CreditCard,
   Edit3,
   ExternalLink,
   FileCheck2,
-  FileText,
   Gavel,
   HelpCircle,
   Home,
@@ -27,6 +27,8 @@ import {
   Menu,
   MessageSquare,
   Paperclip,
+  Play,
+  RefreshCw,
   Search,
   Send,
   Settings,
@@ -59,10 +61,12 @@ import {
   requestWorkerWithdrawal,
   respondToBid,
   sendMarketplaceMessage,
+  startAssignmentWork,
   submitAssignmentWork,
   submitMarketplaceTicket,
   submitStructuredProposal,
   subscribeFilteredCollection,
+  updateAssignmentWorkspaceStatus,
   updatePublicProfile,
   updateStructuredProposal,
 } from '../../services/firestoreService';
@@ -84,6 +88,7 @@ import type {
   WithdrawalRequest,
   WorkSubmission,
 } from '../../types/admin';
+import { NotificationPreferencesCard } from '../common/NotificationPreferencesCard';
 import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
 import { DocumentManagerPanel } from './DocumentManagerPanel';
@@ -94,8 +99,11 @@ export type WorkerTab =
   | 'find_tasks'
   | 'saved_tasks'
   | 'my_bids'
+  | 'accepted_proposals'
   | 'assignments'
+  | 'active_jobs'
   | 'submissions'
+  | 'revision_requests'
   | 'completed'
   | 'wallet'
   | 'messages'
@@ -149,45 +157,61 @@ const WORKER_SIDEBAR_GROUPS: Array<{
   {
     heading: 'WORKSPACE',
     items: [
-      { id: 'find_tasks', label: 'Browse Tasks', path: '/worker/tasks', icon: Search },
+      { id: 'find_tasks', label: 'Browse Jobs', path: '/worker/browse-jobs', icon: Search },
       { id: 'saved_tasks', label: 'Saved Tasks', path: '/worker/saved', icon: Bookmark },
-      { id: 'my_bids', label: 'My Bids', path: '/worker/bids', icon: Gavel },
+      { id: 'my_bids', label: 'My Proposals', path: '/worker/proposals', icon: Gavel },
+      {
+        id: 'accepted_proposals',
+        label: 'Accepted Proposals',
+        path: '/worker/accepted-proposals',
+        icon: CheckCircle2,
+      },
       { id: 'assignments', label: 'My Assignments', path: '/worker/assignments', icon: ClipboardList },
-      { id: 'submissions', label: 'Work Submissions', path: '/worker/submissions', icon: Upload },
-      { id: 'completed', label: 'Completed Work', path: '/worker/completed', icon: FileCheck2 },
+      { id: 'active_jobs', label: 'Active Jobs', path: '/worker/active-jobs', icon: Play },
+      { id: 'submissions', label: 'Submit Work', path: '/worker/submit-work', icon: Upload },
+      {
+        id: 'revision_requests',
+        label: 'Revision Requests',
+        path: '/worker/revision-requests',
+        icon: RefreshCw,
+      },
+      { id: 'completed', label: 'Completed Jobs', path: '/worker/completed-jobs', icon: FileCheck2 },
     ],
   },
   {
     heading: 'FINANCE',
-    items: [{ id: 'wallet', label: 'Financial Centre', path: '/worker/wallet', icon: Wallet }],
+    items: [{ id: 'wallet', label: 'Wallet & Transactions', path: '/worker/wallet', icon: Wallet }],
   },
   {
     heading: 'COMMUNICATION',
     items: [
-      { id: 'messages', label: 'Messages', path: '/worker/messages', icon: MessageSquare },
+      { id: 'messages', label: 'SWAS CONNECT', path: '/worker/swas-connect', icon: MessageSquare },
       { id: 'notifications', label: 'Notifications', path: '/worker/notifications', icon: Bell },
-      { id: 'support', label: 'Help & Support', path: '/worker/support', icon: HelpCircle },
+      { id: 'support', label: 'WhatsApp Support', path: '/worker/support', icon: HelpCircle },
     ],
   },
   {
     heading: 'ACCOUNT & POLICIES',
-    items: [{ id: 'portfolio', label: 'My Profile & Settings', path: '/worker/portfolio', icon: Settings }],
+    items: [{ id: 'portfolio', label: 'Settings & Profile', path: '/worker/settings', icon: Settings }],
   },
 ];
 
 const TAB_META: Record<WorkerTab, { section: string; title: string }> = {
   overview: { section: 'Dashboard', title: 'Worker Overview' },
-  find_tasks: { section: 'Workspace', title: 'Browse Tasks' },
+  find_tasks: { section: 'Workspace', title: 'Browse Jobs' },
   saved_tasks: { section: 'Workspace', title: 'Saved Tasks' },
-  my_bids: { section: 'Workspace', title: 'My Bids' },
+  my_bids: { section: 'Workspace', title: 'My Proposals' },
+  accepted_proposals: { section: 'Workspace', title: 'Accepted Proposals' },
   assignments: { section: 'Workspace', title: 'My Assignments' },
-  submissions: { section: 'Workspace', title: 'Work Submissions' },
-  completed: { section: 'Workspace', title: 'Completed Work' },
-  wallet: { section: 'Finance', title: 'Financial Centre' },
-  messages: { section: 'Communication', title: 'Messages' },
+  active_jobs: { section: 'Workspace', title: 'Active Jobs' },
+  submissions: { section: 'Workspace', title: 'Submit Work & Deliverables' },
+  revision_requests: { section: 'Workspace', title: 'Revision Requests' },
+  completed: { section: 'Workspace', title: 'Completed Jobs' },
+  wallet: { section: 'Finance', title: 'Wallet & Transactions' },
+  messages: { section: 'Communication', title: 'SWAS CONNECT' },
   notifications: { section: 'Communication', title: 'Notifications' },
-  support: { section: 'Communication', title: 'Help & Support' },
-  portfolio: { section: 'Account', title: 'My Profile & Settings' },
+  support: { section: 'Communication', title: 'WhatsApp Support' },
+  portfolio: { section: 'Account', title: 'Settings & Profile' },
 };
 
 function formatKes(amount: number | undefined | null): string {
@@ -272,6 +296,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   const {
     firebaseUser,
     userProfile,
+    isHybridAccount,
     refreshProfile,
     sendResetEmail,
     requestEmailChange,
@@ -284,8 +309,9 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
-  // Real-time Firestore state
+  // Real-time Firestore state + public API tasks
   const [publishedTasks, setPublishedTasks] = useState<TaskRecord[]>([]);
+  const [apiMarketplaceTasks, setApiMarketplaceTasks] = useState<TaskRecord[]>([]);
   const [categories, setCategories] = useState<TaskCategory[]>([]);
   const [bids, setBids] = useState<BidRecord[]>([]);
   const [leadAssignments, setLeadAssignments] = useState<AssignmentRecord[]>([]);
@@ -328,9 +354,10 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   const [copiedTaskId, setCopiedTaskId] = useState<string | null>(null);
   const [activeWorkspaceAssignmentId, setActiveWorkspaceAssignmentId] = useState<string | null>(null);
 
-  // Structured proposals
+  // Structured proposals & clarification replies
   const [structuredProposals, setStructuredProposals] = useState<TaskProposal[]>([]);
   const [proposalDocsMap, setProposalDocsMap] = useState<Record<string, TaskDocumentRecord[]>>({});
+  const [clarificationDrafts, setClarificationDrafts] = useState<Record<string, string>>({});
   const [bidTask, setBidTask] = useState<TaskRecord | null>(null);
   const [editingProposal, setEditingProposal] = useState<TaskProposal | null>(null);
   const [bidAmount, setBidAmount] = useState('');
@@ -340,10 +367,18 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   const [bidDeliveryTime, setBidDeliveryTime] = useState('3 days');
   const [bidComments, setBidComments] = useState('');
 
-  // Deliverable submit modal
+  // Deliverable submit state (both modal & dedicated Submit Work tab)
   const [submitAssignment, setSubmitAssignment] = useState<AssignmentRecord | null>(null);
+  const [selectedSubmitAssignmentId, setSelectedSubmitAssignmentId] = useState<string>('');
+  const [deliverableTitle, setDeliverableTitle] = useState('');
   const [deliverableSummary, setDeliverableSummary] = useState('');
   const [deliverableUrl, setDeliverableUrl] = useState('');
+  const [deliverableDocs, setDeliverableDocs] = useState<TaskDocumentRecord[]>([]);
+
+  // Active assignment live progress drafts
+  const [progressDrafts, setProgressDrafts] = useState<
+    Record<string, { percent: number; note: string }>
+  >({});
 
   // Dispute modal
   const [disputeAssignment, setDisputeAssignment] = useState<AssignmentRecord | null>(null);
@@ -450,13 +485,22 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
         if (d) setPublicConfig(d);
       })
       .catch(() => undefined);
+
+    fetch('/api/v1/public/tasks')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { tasks?: TaskRecord[] } | null) => {
+        if (d && Array.isArray(d.tasks)) {
+          setApiMarketplaceTasks(d.tasks);
+        }
+      })
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
     if (!uid) return;
     const warn = (col: string) => (err: Error) => console.warn(`Worker listener [${col}]:`, err.message);
     const unsubs = [
-      subscribeFilteredCollection<TaskRecord>('tasks', [{ field: 'status', op: '==', value: 'published' }], setPublishedTasks, warn('tasks')),
+      subscribeFilteredCollection<TaskRecord>('tasks', [{ field: 'status', op: 'in', value: ['published', 'open_for_proposals'] }], setPublishedTasks, warn('tasks')),
       subscribeFilteredCollection<TaskCategory>('task_categories', [{ field: 'active', op: '==', value: true }], setCategories, warn('task_categories')),
       subscribeFilteredCollection<BidRecord>('bids', [{ field: 'workerUid', op: '==', value: uid }], setBids, warn('bids')),
       subscribeFilteredCollection<AssignmentRecord>('assignments', [{ field: 'workerUid', op: '==', value: uid }], setLeadAssignments, warn('assignments')),
@@ -480,7 +524,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
 
   const reloadProposals = () => {
     if (!uid) return;
-    fetchMarketplaceProposals()
+    fetchMarketplaceProposals(undefined, 'worker')
       .then((list) => setStructuredProposals(list))
       .catch(() => undefined);
   };
@@ -561,12 +605,36 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
     [userProfile?.skills]
   );
 
+  const openMarketplaceTasks = useMemo(() => {
+    const map = new Map<string, TaskRecord>();
+    for (const t of [...apiMarketplaceTasks, ...publishedTasks]) {
+      if (
+        !t ||
+        t.applicationsPaused ||
+        t.applicationsClosed ||
+        t.status === 'paused' ||
+        t.status === 'closed_for_applications' ||
+        t.status === 'cancelled' ||
+        t.status === 'completed' ||
+        t.status === 'assigned'
+      ) {
+        continue;
+      }
+      if (t.deadline) {
+        const ms = Date.parse(t.deadline);
+        if (Number.isFinite(ms) && ms + 86400000 < Date.now()) continue;
+      }
+      map.set(t.taskId, t);
+    }
+    return Array.from(map.values());
+  }, [apiMarketplaceTasks, publishedTasks]);
+
   const filteredTasks = useMemo(() => {
     const q = taskSearch.trim().toLowerCase();
     const skillQ = skillFilter.trim().toLowerCase();
     const minB = minBudgetFilter ? Number(minBudgetFilter) : null;
     const maxB = maxBudgetFilter ? Number(maxBudgetFilter) : null;
-    return [...publishedTasks]
+    return [...openMarketplaceTasks]
       .filter((t) => {
         if (taskCategoryFilter && t.category.toLowerCase() !== taskCategoryFilter.toLowerCase()) {
           return false;
@@ -608,7 +676,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
         return b.createdAt.localeCompare(a.createdAt);
       });
   }, [
-    publishedTasks,
+    openMarketplaceTasks,
     taskSearch,
     taskCategoryFilter,
     minBudgetFilter,
@@ -621,8 +689,8 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   ]);
 
   const savedTasksList = useMemo(
-    () => publishedTasks.filter((t) => savedTaskIds.includes(t.taskId)),
-    [publishedTasks, savedTaskIds]
+    () => openMarketplaceTasks.filter((t) => savedTaskIds.includes(t.taskId)),
+    [openMarketplaceTasks, savedTaskIds]
   );
 
   const sortedBids = useMemo(
@@ -635,8 +703,43 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
     [assignments]
   );
 
+  const acceptedProposalsAwaitingStart = useMemo(
+    () =>
+      sortedAssignments.filter(
+        (a) =>
+          a.status !== 'completed' &&
+          a.status !== 'cancelled' &&
+          !a.startedAt &&
+          (a.status === 'active' || a.supervisionStatus === 'pending_start')
+      ),
+    [sortedAssignments]
+  );
+
+  const activeJobsList = useMemo(
+    () =>
+      sortedAssignments.filter(
+        (a) =>
+          a.status !== 'completed' &&
+          a.status !== 'cancelled' &&
+          (a.status === 'in_progress' ||
+            a.status === 'submitted' ||
+            a.status === 'revision_requested' ||
+            Boolean(a.startedAt))
+      ),
+    [sortedAssignments]
+  );
+
   const activeAssignments = useMemo(
-    () => sortedAssignments.filter((a) => a.status !== 'completed'),
+    () => sortedAssignments.filter((a) => a.status !== 'completed' && a.status !== 'cancelled'),
+    [sortedAssignments]
+  );
+
+  const revisionRequestsList = useMemo(
+    () =>
+      sortedAssignments.filter(
+        (a) =>
+          a.status === 'revision_requested' || a.supervisionStatus === 'corrections_requested'
+      ),
     [sortedAssignments]
   );
 
@@ -649,6 +752,45 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
     () => [...submissions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     [submissions]
   );
+
+  const submittableAssignments = useMemo(
+    () =>
+      sortedAssignments.filter((a) => {
+        if (['completed', 'cancelled', 'approved'].includes(a.status)) return false;
+        const latestForAsg = sortedSubmissions.find((s) => s.assignmentId === a.assignmentId);
+        const lockedByPending =
+          Boolean(
+            latestForAsg &&
+              ['submitted', 'under_admin_review'].includes(String(latestForAsg.status).toLowerCase())
+          ) &&
+          a.status !== 'revision_requested' &&
+          a.supervisionStatus !== 'corrections_requested';
+        return !lockedByPending;
+      }),
+    [sortedAssignments, sortedSubmissions]
+  );
+
+  useEffect(() => {
+    if (!selectedSubmitAssignmentId && submittableAssignments.length > 0) {
+      setSelectedSubmitAssignmentId(submittableAssignments[0].assignmentId);
+    }
+  }, [selectedSubmitAssignmentId, submittableAssignments]);
+
+  useEffect(() => {
+    if (!selectedSubmitAssignmentId) {
+      setDeliverableDocs([]);
+      return;
+    }
+    let active = true;
+    fetchMarketplaceDocuments({ assignmentId: selectedSubmitAssignmentId })
+      .then((docs) => {
+        if (active) setDeliverableDocs(docs.filter((d) => d.category !== 'task_reference'));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [selectedSubmitAssignmentId]);
 
   const sortedTransactions = useMemo(
     () => [...transactions].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
@@ -727,6 +869,10 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   const handleSubmitBid = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busyAction || (!bidTask && !editingProposal)) return;
+    if (bidTask && (bidTask.clientId === uid || bidTask.createdByUid === uid)) {
+      setFeedback({ type: 'err', text: 'You cannot submit a proposal to your own posted job.' });
+      return;
+    }
     const amountKes = Number(bidAmount);
     if (!Number.isFinite(amountKes) || amountKes < 50 || bidProposal.trim().length < 15) {
       setFeedback({
@@ -776,7 +922,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
         setBidTask(null);
         setFeedback({
           type: 'ok',
-          text: 'Structured proposal submitted! You can attach supporting files from My Bids.',
+          text: 'Structured proposal submitted! You can attach supporting files from My Proposals.',
         });
         void loadProposalDocs(res.proposal.proposalId);
       }
@@ -790,6 +936,77 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
       switchTab('my_bids');
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to save proposal.' });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleReplyClarification = async (proposalId: string) => {
+    const reply = (clarificationDrafts[proposalId] || '').trim();
+    if (reply.length < 2) {
+      setFeedback({ type: 'err', text: 'Enter your clarification response before sending.' });
+      return;
+    }
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await updateStructuredProposal(proposalId, { clarificationResponse: reply });
+      setClarificationDrafts((prev) => ({ ...prev, [proposalId]: '' }));
+      reloadProposals();
+      setFeedback({ type: 'ok', text: 'Clarification response sent to client/reviewer.' });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to send clarification response.',
+      });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleStartAssignmentWork = async (assignmentId: string) => {
+    if (busyAction) return;
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await startAssignmentWork(assignmentId);
+      setFeedback({
+        type: 'ok',
+        text: 'Work started! Assignment is now active and your start timestamp is recorded.',
+      });
+      switchTab('active_jobs');
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to start work on this assignment.',
+      });
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleSaveAssignmentProgress = async (assignment: AssignmentRecord) => {
+    if (busyAction) return;
+    const draft = progressDrafts[assignment.assignmentId] || {
+      percent: Number(assignment.progressPercent ?? 0),
+      note: assignment.progressNote || '',
+    };
+    setBusyAction(true);
+    setFeedback(null);
+    try {
+      await updateAssignmentWorkspaceStatus(
+        assignment.assignmentId,
+        'in_progress',
+        undefined,
+        draft.percent,
+        draft.note.trim() || undefined
+      );
+      setFeedback({ type: 'ok', text: `Progress updated to ${draft.percent}%.` });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update assignment progress.',
+      });
     } finally {
       setBusyAction(false);
     }
@@ -813,21 +1030,42 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
     }
   };
 
-  const handleSubmitDeliverable = async (e: React.FormEvent) => {
+  const handleSubmitDeliverable = async (e: React.FormEvent, explicitAssignment?: AssignmentRecord | null) => {
     e.preventDefault();
-    if (!submitAssignment || deliverableSummary.trim().length < 5) return;
+    const targetAssignment =
+      explicitAssignment ||
+      submitAssignment ||
+      assignments.find((a) => a.assignmentId === selectedSubmitAssignmentId) ||
+      null;
+    if (!targetAssignment || deliverableSummary.trim().length < 5) {
+      setFeedback({
+        type: 'err',
+        text: 'Select an active assignment and enter a work summary (at least 5 characters).',
+      });
+      return;
+    }
     setBusyAction(true);
     setFeedback(null);
     try {
+      const docIds = deliverableDocs
+        .filter((d) => d.assignmentId === targetAssignment.assignmentId && !d.isSuperseded)
+        .map((d) => d.docId);
       await submitAssignmentWork({
-        assignmentId: submitAssignment.assignmentId,
+        assignmentId: targetAssignment.assignmentId,
+        ...(deliverableTitle.trim() ? { title: deliverableTitle.trim() } : {}),
         summary: deliverableSummary.trim(),
-        deliverableUrl: deliverableUrl.trim() || undefined,
+        ...(deliverableUrl.trim() ? { deliverableUrl: deliverableUrl.trim() } : {}),
+        ...(docIds.length > 0 ? { documentIds: docIds } : {}),
       });
       setSubmitAssignment(null);
+      setDeliverableTitle('');
       setDeliverableSummary('');
       setDeliverableUrl('');
-      setFeedback({ type: 'ok', text: 'Deliverable submitted for client review.' });
+      setDeliverableDocs([]);
+      setFeedback({
+        type: 'ok',
+        text: 'Deliverable submitted cleanly! Client notification & review workflow triggered.',
+      });
       switchTab('submissions');
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Unable to submit work.' });
@@ -1018,7 +1256,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   const displayName = userProfile?.fullName || 'Worker';
   const avatarInitial = displayName.charAt(0).toUpperCase();
   const tabMeta = TAB_META[activeTab] || TAB_META.overview;
-  const revisionCount = activeAssignments.filter((a) => a.status === 'revision_requested').length;
+  const revisionCount = revisionRequestsList.length;
 
   const MOBILE_BOTTOM_NAV: Array<{
     id: WorkerTab;
@@ -1026,8 +1264,8 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { id: 'overview', label: 'Home', icon: Home },
-    { id: 'find_tasks', label: 'Tasks', icon: Search },
-    { id: 'assignments', label: 'My Work', icon: ClipboardList },
+    { id: 'find_tasks', label: 'Jobs', icon: Search },
+    { id: 'active_jobs', label: 'Active', icon: Play },
     { id: 'wallet', label: 'Wallet', icon: Wallet },
     { id: 'portfolio', label: 'Profile', icon: Settings },
   ];
@@ -1035,7 +1273,10 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
   const getBadgeCount = (id: WorkerTab): number => {
     if (id === 'messages') return unreadMessageCount;
     if (id === 'notifications') return unreadNotificationCount;
+    if (id === 'accepted_proposals') return acceptedProposalsAwaitingStart.length;
     if (id === 'assignments') return activeAssignments.length;
+    if (id === 'active_jobs') return activeJobsList.length;
+    if (id === 'revision_requests') return revisionRequestsList.length;
     if (id === 'saved_tasks') return savedTasksList.length;
     return 0;
   };
@@ -1093,6 +1334,20 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
       ))}
 
       <div className="pt-2 border-t border-white/10 space-y-1">
+        {isHybridAccount ? (
+          <button
+            type="button"
+            title={collapsed ? 'Switch to Client Workplace' : undefined}
+            onClick={() => onNavigate('/client/dashboard')}
+            className={`group w-full flex items-center rounded-[10px] text-[13px] lg:text-[14px] font-semibold bg-white/10 text-white hover:bg-[#1265c8] transition-colors cursor-pointer ${
+              collapsed ? 'justify-center p-2.5' : 'gap-3 px-3 py-2.5'
+            }`}
+          >
+            <ArrowRightLeft className="w-[19px] h-[19px] text-[#dce7f5] shrink-0" />
+            {!collapsed ? <span>Client Workplace</span> : null}
+          </button>
+        ) : null}
+
         <button
           type="button"
           title={collapsed ? 'Public Homepage' : undefined}
@@ -1290,8 +1545,19 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                 <div className="absolute right-0 mt-2 w-56 bg-white border border-[#dce5f0] rounded-[12px] shadow-[0_14px_32px_rgba(16,43,80,0.14)] py-1.5 z-40">
                   <div className="px-3.5 py-2 border-b border-[#e1e8f2]">
                     <p className="text-[13px] font-semibold text-[#172b46] truncate">{displayName}</p>
-                    <p className="swas-meta">Worker Account</p>
+                    <p className="swas-meta">
+                      {isHybridAccount ? 'Hybrid (Worker + Client)' : 'Worker Account'}
+                    </p>
                   </div>
+                  {isHybridAccount ? (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/client/dashboard')}
+                      className="w-full text-left px-3.5 py-2 text-[13px] font-semibold text-[#1265c8] hover:bg-[#e9f2ff] cursor-pointer"
+                    >
+                      Switch to Client Workplace
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => switchTab('portfolio')}
@@ -1304,7 +1570,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                     onClick={() => switchTab('wallet')}
                     className="w-full text-left px-3.5 py-2 text-[13px] font-medium text-[#42556f] hover:bg-[#e9f2ff] hover:text-[#1265c8] cursor-pointer"
                   >
-                    Financial Centre
+                    Wallet &amp; Transactions
                   </button>
                   <button
                     type="button"
@@ -1404,10 +1670,14 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                   </button>
                   <button
                     type="button"
-                    onClick={() => switchTab('assignments')}
+                    onClick={() =>
+                      switchTab(acceptedProposalsAwaitingStart.length > 0 ? 'accepted_proposals' : 'active_jobs')
+                    }
                     className="px-4 py-2.5 bg-[#e9f2ff] text-[#1265c8] hover:text-[#0d4fa5] swas-btn-text rounded-[9px] hover:bg-[#dcebff] whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    My Assignments ({activeAssignments.length})
+                    {acceptedProposalsAwaitingStart.length > 0
+                      ? `Accepted (${acceptedProposalsAwaitingStart.length} Ready to Start)`
+                      : `Active Jobs (${activeJobsList.length})`}
                   </button>
                 </div>
               </div>
@@ -1415,17 +1685,17 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                 {[
                   {
-                    label: 'Available Tasks',
-                    value: String(publishedTasks.length),
-                    sub: 'Open client briefs',
+                    label: 'Available Jobs',
+                    value: String(openMarketplaceTasks.length),
+                    sub: 'Open marketplace briefs',
                     icon: Briefcase,
                     tone: 'text-[#172b46]',
                     tab: 'find_tasks' as WorkerTab,
                   },
                   {
-                    label: 'Submitted Bids',
+                    label: 'Submitted Proposals',
                     value: String(bids.length),
-                    sub: `${bids.filter((b) => b.status === 'pending').length} pending review`,
+                    sub: `${bids.filter((b) => ['pending', 'submitted', 'under_review', 'clarification_requested'].includes(b.status)).length} active under review`,
                     icon: Gavel,
                     tone: 'text-[#172b46]',
                     tab: 'my_bids' as WorkerTab,
@@ -1433,10 +1703,10 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                   {
                     label: 'Active Assignments',
                     value: String(activeAssignments.length),
-                    sub: `${revisionCount} revision requests`,
+                    sub: `${activeJobsList.length} in progress · ${revisionRequestsList.length} revisions`,
                     icon: ClipboardList,
                     tone: 'text-[#2877d5]',
-                    tab: 'assignments' as WorkerTab,
+                    tab: (acceptedProposalsAwaitingStart.length > 0 ? 'accepted_proposals' : 'active_jobs') as WorkerTab,
                   },
                   {
                     label: 'Completed Tasks',
@@ -1457,7 +1727,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                   {
                     label: 'Pending Escrow',
                     value: formatKes(wallet?.pendingEscrowKes),
-                    sub: 'Awaiting client approval & settlement',
+                    sub: 'Awaiting client & admin verification',
                     icon: Award,
                     tone: 'text-[#d99527]',
                     tab: 'wallet' as WorkerTab,
@@ -1591,12 +1861,18 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
               <div className="grid md:grid-cols-2 gap-4">
                 {(activeTab === 'saved_tasks' ? savedTasksList : filteredTasks).map((task) => {
                   const alreadyBid = bids.some((b) => b.taskId === task.taskId && b.status !== 'withdrawn');
+                  const isOwnPostedJob = Boolean(uid && (task.clientId === uid || task.createdByUid === uid));
                   const isSaved = savedTaskIds.includes(task.taskId);
                   return (
                     <div key={task.taskId} className="swas-card rounded-[13px] p-5 flex flex-col justify-between">
                       <div>
                         <div className="flex items-start justify-between gap-3">
-                          <span className="text-[12px] font-semibold text-[#1265c8]">{task.category}</span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-[12px] font-semibold text-[#1265c8]">{task.category}</span>
+                            <span className={`px-2 py-0.5 rounded border text-[10px] font-semibold capitalize ${statusPillClass(task.status)}`}>
+                              {task.status.replace(/_/g, ' ')}
+                            </span>
+                          </div>
                           <div className="flex items-center gap-2">
                             <span className="font-mono text-[15px] font-bold text-[#102b50]">
                               {formatKes(task.budgetKes)}
@@ -1617,9 +1893,26 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                         </div>
                         <h3 className="swas-heading-card mt-1.5">{task.title}</h3>
                         <p className="swas-desc mt-2 line-clamp-3">{task.description}</p>
-                        {task.expectedDeliveryFormat ? (
-                          <p className="mt-2 text-[12px] text-[#42556f]">
-                            <strong className="text-[#172b46]">Format:</strong> {task.expectedDeliveryFormat}
+                        <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[#42556f]">
+                          {task.expectedCompletionPeriod ? (
+                            <span>
+                              <strong className="text-[#172b46]">Timeline:</strong> {task.expectedCompletionPeriod}
+                            </span>
+                          ) : null}
+                          {task.deadline ? (
+                            <span>
+                              <strong className="text-[#172b46]">Deadline:</strong> {formatDate(task.deadline)}
+                            </span>
+                          ) : null}
+                          {task.expectedDeliveryFormat ? (
+                            <span>
+                              <strong className="text-[#172b46]">Format:</strong> {task.expectedDeliveryFormat}
+                            </span>
+                          ) : null}
+                        </div>
+                        {task.requiredQualifications ? (
+                          <p className="mt-1.5 text-[12px] text-[#42556f]">
+                            <strong className="text-[#172b46]">Requirements:</strong> {task.requiredQualifications}
                           </p>
                         ) : null}
                         {task.skills && task.skills.length > 0 ? (
@@ -1651,7 +1944,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
 
                       <div className="mt-4 pt-3 border-t border-[#e1e8f2] flex flex-wrap items-center justify-between gap-2">
                         <span className="swas-meta">
-                          {task.clientName || 'Verified Client'} &middot; {formatDate(task.createdAt)}
+                          {task.clientName || 'Verified Client'} &middot; Published {formatDate(task.publishedAt || task.createdAt)}
                         </span>
                         <div className="flex flex-wrap items-center gap-2">
                           <button
@@ -1679,7 +1972,11 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                           {copiedTaskId === task.taskId ? (
                             <span className="text-[11px] text-[#15966b] font-semibold">Copied</span>
                           ) : null}
-                          {alreadyBid ? (
+                          {isOwnPostedJob ? (
+                            <span className="px-3 py-1.5 rounded-[8px] bg-[#f3f6fa] border border-[#dce5f0] text-[#5b6d85] text-[12px] font-semibold">
+                              Your Posted Job
+                            </span>
+                          ) : alreadyBid ? (
                             <span className="px-3 py-1.5 rounded-[8px] bg-[#eaf8f2] text-[#15966b] text-[12px] font-semibold">
                               Proposal Sent
                             </span>
@@ -1693,7 +1990,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                                 setBidProposal('');
                                 setBidExperience('');
                                 setBidSkillsText((task.skills || []).join(', '));
-                                setBidDeliveryTime('3 days');
+                                setBidDeliveryTime(task.expectedCompletionPeriod || '3 days');
                                 setBidComments('');
                               }}
                               className="px-3.5 py-1.5 swas-btn-primary swas-btn-text rounded-[8px] cursor-pointer"
@@ -1728,8 +2025,16 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                 sortedBids.map((b) => {
                   const meta = proposalMetaMap.get(b.bidId);
                   const proposalStatus = meta?.status || b.status;
-                  const canEditProposal = proposalStatus === 'pending' || proposalStatus === 'submitted';
+                  const canEditProposal = [
+                    'pending',
+                    'submitted',
+                    'under_review',
+                    'shortlisted',
+                    'clarification_requested',
+                  ].includes(proposalStatus);
                   const loadedDocs = proposalDocsMap[b.bidId];
+                  const showClarificationBox =
+                    Boolean(meta?.clarificationNote) || proposalStatus === 'clarification_requested';
                   return (
                     <div key={b.bidId} className="swas-card rounded-[13px] p-5 space-y-3">
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1754,6 +2059,37 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                       <p className="text-[14px] text-[#42556f] bg-[#f9fbfe] border border-[#e1e8f2] rounded-[9px] p-3.5 whitespace-pre-line">
                         {meta?.proposedApproach || b.proposal}
                       </p>
+                      {showClarificationBox ? (
+                        <div className="rounded-[10px] bg-[#fff8e6] border border-[#f0d590] p-3.5 space-y-2.5 text-[12px]">
+                          <p className="text-[#9a6700] font-semibold">
+                            Clarification Request: {meta?.clarificationNote || 'Please provide additional clarification details for your proposal.'}
+                          </p>
+                          {meta?.clarificationResponse ? (
+                            <p className="text-[#172b46] bg-white/80 border border-[#f0d590] rounded-[8px] p-2.5">
+                              <strong>Your Response:</strong> {meta.clarificationResponse}
+                            </p>
+                          ) : null}
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              value={clarificationDrafts[b.bidId] || ''}
+                              onChange={(e) =>
+                                setClarificationDrafts((prev) => ({ ...prev, [b.bidId]: e.target.value }))
+                              }
+                              placeholder="Type your clarification response to client/reviewer..."
+                              className="flex-1 px-3 py-2 bg-white border border-[#d7e2ef] rounded-[8px] text-[13px] text-[#172b46]"
+                            />
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => void handleReplyClarification(b.bidId)}
+                              className="px-3.5 py-2 swas-btn-primary text-[12px] font-semibold rounded-[8px] whitespace-nowrap cursor-pointer"
+                            >
+                              Send Clarification
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
                       {meta?.adminNote ? (
                         <p className="text-[12px] text-[#9a6700] bg-[#fff8e6] border border-[#f0d590] rounded-[8px] p-2.5">
                           <strong>Reviewer Note:</strong> {meta.adminNote}
@@ -1832,6 +2168,258 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
             </div>
           ) : null}
 
+          {/* 3B. ACCEPTED PROPOSALS (AWAITING START WORK HANDSHAKE) */}
+          {activeTab === 'accepted_proposals' ? (
+            <div className="space-y-4">
+              {acceptedProposalsAwaitingStart.length === 0 ? (
+                <div className="swas-card rounded-[13px] p-10 text-center space-y-3">
+                  <p className="swas-desc">
+                    No accepted proposals waiting to start. Once a client or administrator accepts your proposal, it appears here for you to confirm and start work.
+                  </p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => switchTab('active_jobs')}
+                      className="px-4 py-2 bg-[#e9f2ff] text-[#1265c8] rounded-[9px] text-[13px] font-semibold cursor-pointer"
+                    >
+                      View Active Jobs ({activeJobsList.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => switchTab('find_tasks')}
+                      className="px-4 py-2 swas-btn-primary text-[13px] font-semibold rounded-[9px] cursor-pointer"
+                    >
+                      Browse Open Jobs
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                acceptedProposalsAwaitingStart.map((a) => {
+                  const brief =
+                    openMarketplaceTasks.find((t) => t.taskId === a.taskId) ||
+                    publishedTasks.find((t) => t.taskId === a.taskId);
+                  return (
+                    <div key={a.assignmentId} className="swas-card rounded-[13px] p-5 space-y-3.5 border-l-4 border-l-[#15966b]">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="swas-heading-section">{a.taskTitle}</h3>
+                            <span className="px-2 py-0.5 rounded border text-[11px] font-semibold text-[#15966b] bg-[#eaf8f2] border-[#bce8d4]">
+                              Proposal Accepted · Ready to Start
+                            </span>
+                          </div>
+                          <p className="swas-meta mt-1">
+                            Client: <strong className="text-[#172b46]">{a.clientName || brief?.clientName || 'SWAS TASKS Client'}</strong>
+                            {' · '}Agreed: <strong className="font-mono text-[#102b50]">{formatKes(a.agreedAmountKes)}</strong>
+                            {a.deadline ? ` · Due ${formatDate(a.deadline)}` : ''}
+                            {' · '}Accepted {formatDateTime(a.allocatedAt || a.createdAt)}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={busyAction}
+                            onClick={() => void handleStartAssignmentWork(a.assignmentId)}
+                            className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Play className="w-4 h-4" />
+                            <span>Confirm &amp; Start Work</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveWorkspaceAssignmentId(a.assignmentId)}
+                            className="px-3.5 py-2 rounded-[9px] border border-[#dce5f0] text-[#172b46] text-[12px] font-semibold hover:bg-[#f3f6fa] cursor-pointer"
+                          >
+                            Open Workspace
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAssignmentId(a.assignmentId);
+                              switchTab('messages');
+                            }}
+                            className="px-3.5 py-2 rounded-[9px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold cursor-pointer"
+                          >
+                            SWAS CONNECT
+                          </button>
+                        </div>
+                      </div>
+                      {brief?.description ? (
+                        <p className="text-[13px] text-[#42556f] bg-[#f9fbfe] border border-[#e1e8f2] rounded-[9px] p-3">
+                          {brief.description}
+                        </p>
+                      ) : null}
+                      <div className="grid sm:grid-cols-3 gap-3 text-[12px] bg-[#f9fbfe] border border-[#dce5f0] rounded-[9px] p-3">
+                        <div>
+                          <p className="text-[#5b6d85]">Payment Terms</p>
+                          <p className="font-semibold text-[#172b46]">{formatPaymentArrangement(a.paymentArrangement)}</p>
+                        </div>
+                        <div>
+                          <p className="text-[#5b6d85]">Delivery Format</p>
+                          <p className="font-semibold text-[#172b46]">{brief?.expectedDeliveryFormat || 'Standard Deliverables'}</p>
+                        </div>
+                        <div>
+                          <p className="text-[#5b6d85]">Requirements</p>
+                          <p className="font-semibold text-[#172b46]">{brief?.requiredQualifications || 'As agreed in proposal'}</p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : null}
+
+          {/* 3C. ACTIVE JOBS (EXECUTION, PROGRESS UPDATES, DEADLINE COUNTDOWN) */}
+          {activeTab === 'active_jobs' ? (
+            <div className="space-y-4">
+              {activeJobsList.length === 0 ? (
+                <div className="swas-card rounded-[13px] p-10 text-center space-y-3">
+                  <p className="swas-desc">No jobs currently in active execution.</p>
+                  {acceptedProposalsAwaitingStart.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => switchTab('accepted_proposals')}
+                      className="px-4 py-2 swas-btn-primary text-[13px] font-semibold rounded-[9px] cursor-pointer"
+                    >
+                      Start Accepted Proposals ({acceptedProposalsAwaitingStart.length})
+                    </button>
+                  ) : null}
+                </div>
+              ) : (
+                activeJobsList.map((a) => {
+                  const draft = progressDrafts[a.assignmentId] || {
+                    percent: Number(a.progressPercent ?? 0),
+                    note: a.progressNote || '',
+                  };
+                  const deadlineMs = a.deadline ? new Date(a.deadline).getTime() : NaN;
+                  const diffMs = Number.isFinite(deadlineMs) ? deadlineMs - Date.now() : NaN;
+                  const countdownLabel = Number.isNaN(diffMs)
+                    ? 'Flexible deadline'
+                    : diffMs <= 0
+                    ? 'Past deadline'
+                    : diffMs < 86400000
+                    ? `${Math.max(1, Math.ceil(diffMs / 3600000))}h remaining`
+                    : `${Math.ceil(diffMs / 86400000)}d remaining`;
+                  const isSubmitBlocked = !submittableAssignments.some((s) => s.assignmentId === a.assignmentId);
+                  return (
+                    <div key={a.assignmentId} className="swas-card rounded-[13px] p-5 space-y-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="swas-heading-section">{a.taskTitle}</h3>
+                            <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(a.status)}`}>
+                              {a.status.replace(/_/g, ' ')}
+                            </span>
+                            <span className={`px-2 py-0.5 rounded border text-[11px] font-semibold inline-flex items-center gap-1 ${Number.isFinite(diffMs) && diffMs <= 0 ? 'text-[#d34552] bg-[#fff0f0] border-[#f1c7c7]' : 'text-[#1265c8] bg-[#e9f2ff] border-[#b7cff0]'}`}>
+                              <Clock className="w-3 h-3" />
+                              {countdownLabel}
+                            </span>
+                          </div>
+                          <p className="swas-meta mt-1">
+                            Client: <strong className="text-[#172b46]">{a.clientName || 'SWAS TASKS Client'}</strong>
+                            {' · '}Agreed <strong className="font-mono text-[#102b50]">{formatKes(a.agreedAmountKes)}</strong>
+                            {a.startedAt ? ` · Started ${formatDateTime(a.startedAt)}` : ''}
+                            {a.deadline ? ` · Due ${formatDate(a.deadline)}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setActiveWorkspaceAssignmentId(a.assignmentId)}
+                            className="px-3.5 py-1.5 rounded-[8px] swas-btn-primary text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <ClipboardList className="w-3.5 h-3.5" />
+                            <span>Open Task Workspace</span>
+                          </button>
+                          {!isSubmitBlocked ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedSubmitAssignmentId(a.assignmentId);
+                                switchTab('submissions');
+                              }}
+                              className="px-3.5 py-1.5 rounded-[8px] bg-[#eaf8f2] border border-[#bce8d4] text-[#15966b] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>Submit Work</span>
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedAssignmentId(a.assignmentId);
+                              switchTab('messages');
+                            }}
+                            className="px-3.5 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            <span>SWAS CONNECT</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-4 space-y-3">
+                        <div className="flex items-center justify-between text-[12px]">
+                          <span className="font-semibold text-[#172b46]">Working Progress</span>
+                          <span className="font-mono font-bold text-[#1265c8]">{draft.percent}%</span>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-[#e3eaf3] overflow-hidden">
+                          <div
+                            className="h-full bg-[#1265c8] transition-all"
+                            style={{ width: `${Math.min(100, Math.max(0, draft.percent))}%` }}
+                          />
+                        </div>
+                        <div className="grid sm:grid-cols-12 gap-3 items-center pt-1">
+                          <div className="sm:col-span-4">
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              step={5}
+                              value={draft.percent}
+                              onChange={(e) =>
+                                setProgressDrafts((prev) => ({
+                                  ...prev,
+                                  [a.assignmentId]: { ...draft, percent: Number(e.target.value) },
+                                }))
+                              }
+                              className="w-full accent-[#1265c8] cursor-pointer"
+                            />
+                          </div>
+                          <div className="sm:col-span-5">
+                            <input
+                              type="text"
+                              value={draft.note}
+                              onChange={(e) =>
+                                setProgressDrafts((prev) => ({
+                                  ...prev,
+                                  [a.assignmentId]: { ...draft, note: e.target.value },
+                                }))
+                              }
+                              placeholder="Milestone update or working note..."
+                              className="w-full px-3 py-1.5 bg-white border border-[#d7e2ef] rounded-[8px] text-[12px] text-[#172b46]"
+                            />
+                          </div>
+                          <div className="sm:col-span-3 flex justify-end">
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => void handleSaveAssignmentProgress(a)}
+                              className="w-full sm:w-auto px-3.5 py-1.5 rounded-[8px] bg-[#e9f2ff] text-[#1265c8] text-[12px] font-semibold hover:bg-[#dcebff] cursor-pointer"
+                            >
+                              Update Progress
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          ) : null}
+
           {/* 4. ASSIGNMENTS & COMPLETED WORK */}
           {activeTab === 'assignments' || activeTab === 'completed' ? (
             <div className="space-y-4">
@@ -1850,6 +2438,8 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                     a.clientName ||
                     publishedTasks.find((t) => t.taskId === a.taskId)?.clientName ||
                     'SWAS TASKS Client';
+                  const canStart = !a.startedAt && a.status !== 'completed' && a.status !== 'cancelled';
+                  const canSubmitNow = submittableAssignments.some((s) => s.assignmentId === a.assignmentId);
                   return (
                     <div key={a.assignmentId} className="swas-card rounded-[13px] p-5 space-y-3.5">
                       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1886,6 +2476,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                             Client: <strong className="text-[#172b46]">{clientDisplay}</strong> &middot; Agreed{' '}
                             <strong className="font-mono text-[#172b46]">{formatKes(a.agreedAmountKes)}</strong>
                             {a.deadline ? ` · Due ${formatDate(a.deadline)}` : ''}
+                            {a.startedAt ? ` · Started ${formatDate(a.startedAt)}` : ''}
                             {a.allocationType === 'team' ? (
                               <>
                                 {' '}
@@ -1897,6 +2488,17 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                           </p>
                         </div>
                         <div className="flex flex-wrap gap-2">
+                          {canStart ? (
+                            <button
+                              type="button"
+                              disabled={busyAction}
+                              onClick={() => void handleStartAssignmentWork(a.assignmentId)}
+                              className="px-3.5 py-1.5 rounded-[8px] bg-[#eaf8f2] border border-[#bce8d4] text-[#15966b] text-[12px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+                            >
+                              <Play className="w-3.5 h-3.5" />
+                              <span>Start Work</span>
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => setActiveWorkspaceAssignmentId(a.assignmentId)}
@@ -1916,10 +2518,13 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                             <MessageSquare className="w-3.5 h-3.5" />
                             <span>Message Client</span>
                           </button>
-                          {(a.status === 'active' || a.status === 'revision_requested') ? (
+                          {canSubmitNow ? (
                             <button
                               type="button"
-                              onClick={() => setSubmitAssignment(a)}
+                              onClick={() => {
+                                setSelectedSubmitAssignmentId(a.assignmentId);
+                                switchTab('submissions');
+                              }}
                               className="px-3.5 py-1.5 rounded-[8px] swas-btn-primary text-[12px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                             >
                               <Upload className="w-3.5 h-3.5" />
@@ -1938,6 +2543,21 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                           ) : null}
                         </div>
                       </div>
+
+                      {typeof a.progressPercent === 'number' ? (
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between text-[11px] text-[#5b6d85]">
+                            <span>Execution Progress{a.progressNote ? ` · ${a.progressNote}` : ''}</span>
+                            <span className="font-mono font-semibold text-[#1265c8]">{a.progressPercent}%</span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-[#e3eaf3] overflow-hidden">
+                            <div
+                              className="h-full bg-[#1265c8]"
+                              style={{ width: `${Math.min(100, Math.max(0, a.progressPercent))}%` }}
+                            />
+                          </div>
+                        </div>
+                      ) : null}
 
                       <div className="rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] p-3.5 grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[12px]">
                         <div>
@@ -1999,45 +2619,236 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
             </div>
           ) : null}
 
-          {/* 5. WORK SUBMISSIONS */}
+          {/* 5. SUBMIT WORK & DELIVERABLE HISTORY */}
           {activeTab === 'submissions' ? (
+            <div className="space-y-6">
+              {submittableAssignments.length > 0 ? (
+                (() => {
+                  const selectedAsg =
+                    submittableAssignments.find((a) => a.assignmentId === selectedSubmitAssignmentId) ||
+                    submittableAssignments[0];
+                  const priorSubsCount = sortedSubmissions.filter(
+                    (s) => s.assignmentId === selectedAsg.assignmentId
+                  ).length;
+                  const nextVersion = priorSubsCount + 1;
+                  return (
+                    <form
+                      onSubmit={(e) => void handleSubmitDeliverable(e, selectedAsg)}
+                      className="swas-card rounded-[14px] p-5 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e1e8f2] pb-3">
+                        <div>
+                          <h3 className="swas-heading-section">Submit Completed Work</h3>
+                          <p className="swas-meta">
+                            Upload final files or deliverable links for client review and 90-minute administrative quality verification.
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-[7px] bg-[#e9f2ff] border border-[#b7cff0] font-mono text-[12px] font-bold text-[#1265c8]">
+                          Version v{nextVersion}
+                        </span>
+                      </div>
+
+                      <div className="grid sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block swas-label mb-1">Assignment *</label>
+                          <select
+                            value={selectedAsg.assignmentId}
+                            onChange={(e) => setSelectedSubmitAssignmentId(e.target.value)}
+                            className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                          >
+                            {submittableAssignments.map((a) => (
+                              <option key={a.assignmentId} value={a.assignmentId}>
+                                {a.taskTitle} ({formatKes(a.agreedAmountKes)})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block swas-label mb-1">Deliverable Title</label>
+                          <input
+                            type="text"
+                            value={deliverableTitle}
+                            onChange={(e) => setDeliverableTitle(e.target.value)}
+                            placeholder={`e.g. Final Deliverable Package v${nextVersion}`}
+                            className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className="block swas-label mb-1">Work Summary &amp; Notes *</label>
+                        <textarea
+                          rows={4}
+                          required
+                          value={deliverableSummary}
+                          onChange={(e) => setDeliverableSummary(e.target.value)}
+                          placeholder="Summarize deliverables, methods used, and what files are attached..."
+                          className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block swas-label mb-1">External Deliverable Link (Optional)</label>
+                        <input
+                          type="url"
+                          value={deliverableUrl}
+                          onChange={(e) => setDeliverableUrl(e.target.value)}
+                          placeholder="https://..."
+                          className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                        />
+                      </div>
+
+                      <DocumentManagerPanel
+                        taskId={selectedAsg.taskId}
+                        assignmentId={selectedAsg.assignmentId}
+                        category="deliverable_submission"
+                        documents={deliverableDocs}
+                        canUpload
+                        canReplace
+                        title="Upload Deliverable Files (PDF, DOCX, XLSX, PPTX, ZIP, Images)"
+                        subtitle="Files are securely uploaded to SWAS TASKS Storage and attached to this submission"
+                        emptyLabel="No files uploaded yet. Add attachments above or paste an external URL."
+                        onDocumentsChange={setDeliverableDocs}
+                      />
+
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={busyAction}
+                          className="px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center gap-2 cursor-pointer"
+                        >
+                          <Upload className="w-4 h-4" />
+                          <span>{busyAction ? 'Submitting...' : `Submit Deliverable v${nextVersion} for Review`}</span>
+                        </button>
+                      </div>
+                    </form>
+                  );
+                })()
+              ) : activeAssignments.length > 0 ? (
+                <div className="swas-card rounded-[13px] p-4 bg-[#f7faff] border-[#b7cff0] text-[13px] text-[#1265c8]">
+                  Your active deliverables are currently awaiting client or administrative review. New submissions unlock automatically if revisions are requested.
+                </div>
+              ) : null}
+
+              <div className="space-y-4">
+                <h3 className="swas-heading-section">Submission History</h3>
+                {sortedSubmissions.length === 0 ? (
+                  <div className="swas-card rounded-[13px] p-10 text-center swas-desc">
+                    No deliverables submitted yet.
+                  </div>
+                ) : (
+                  sortedSubmissions.map((s) => (
+                    <div key={s.submissionId} className="swas-card rounded-[13px] p-5 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="swas-heading-card">{s.title || s.taskTitle}</h4>
+                          <span className="px-2 py-0.5 rounded bg-[#f3f6fa] border border-[#dce5f0] font-mono text-[11px] font-bold text-[#172b46]">
+                            v{s.version || s.revisionCount || 1}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
+                              s.status
+                            )}`}
+                          >
+                            {s.status.replace(/_/g, ' ')}
+                          </span>
+                          {s.clientApprovedAt ? (
+                            <span className="px-2 py-0.5 rounded border text-[11px] font-semibold text-[#15966b] bg-[#eaf8f2] border-[#bce8d4]">
+                              Client Approved {formatDate(s.clientApprovedAt)}
+                            </span>
+                          ) : null}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveWorkspaceAssignmentId(s.assignmentId)}
+                          className="px-3 py-1 rounded-[8px] border border-[#dce5f0] text-[#1265c8] text-[12px] font-semibold hover:bg-[#f3f6fa] cursor-pointer"
+                        >
+                          Open Workspace
+                        </button>
+                      </div>
+                      <p className="swas-meta">
+                        Task: {s.taskTitle} &middot; Submitted {formatDateTime(s.createdAt)}
+                        {s.status === 'under_admin_review' && s.reviewDeadlineAt
+                          ? ` · Admin QA SLA Target: ${formatDateTime(s.reviewDeadlineAt)}`
+                          : ''}
+                      </p>
+                      <p className="text-[14px] text-[#42556f] whitespace-pre-line">{s.summary}</p>
+                      {s.deliverableUrl ? (
+                        <a
+                          href={s.deliverableUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1265c8] hover:underline"
+                        >
+                          <span>View Deliverable Link</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      ) : null}
+                      {s.reviewerNote ? (
+                        <p className="text-[12px] text-[#9a6700] bg-[#fff8e6] border border-[#f0d590] rounded-[8px] p-2.5">
+                          <strong>Reviewer Feedback:</strong> {s.reviewerNote}
+                        </p>
+                      ) : null}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          ) : null}
+
+          {/* 5B. REVISION REQUESTS */}
+          {activeTab === 'revision_requests' ? (
             <div className="space-y-4">
-              {sortedSubmissions.length === 0 ? (
+              {revisionRequestsList.length === 0 ? (
                 <div className="swas-card rounded-[13px] p-10 text-center swas-desc">
-                  No deliverables submitted yet.
+                  No active revision requests. Any corrections requested by clients or administrators will appear here.
                 </div>
               ) : (
-                sortedSubmissions.map((s) => (
-                  <div key={s.submissionId} className="swas-card rounded-[13px] p-5 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="swas-heading-card">{s.taskTitle}</h3>
-                      <span
-                        className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
-                          s.status
-                        )}`}
-                      >
-                        {s.status.replace(/_/g, ' ')}
-                      </span>
+                revisionRequestsList.map((a) => {
+                  const latestSub = sortedSubmissions.find((s) => s.assignmentId === a.assignmentId);
+                  return (
+                    <div key={a.assignmentId} className="swas-card rounded-[13px] p-5 space-y-3 border-l-4 border-l-[#d99527]">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="swas-heading-section">{a.taskTitle}</h3>
+                            <span className="px-2 py-0.5 rounded border text-[11px] font-semibold text-[#9a6700] bg-[#fff8e6] border-[#f0d590]">
+                              Corrections Requested
+                            </span>
+                          </div>
+                          <p className="swas-meta mt-1">
+                            Client: {a.clientName || 'SWAS TASKS Client'} &middot; Agreed {formatKes(a.agreedAmountKes)}
+                            {a.deadline ? ` · Due ${formatDate(a.deadline)}` : ''}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSubmitAssignmentId(a.assignmentId);
+                              switchTab('submissions');
+                            }}
+                            className="px-4 py-2 swas-btn-primary text-[12px] font-semibold rounded-[8px] inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <RefreshCw className="w-3.5 h-3.5" />
+                            <span>Resubmit Updated Version</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveWorkspaceAssignmentId(a.assignmentId)}
+                            className="px-3.5 py-2 rounded-[8px] border border-[#dce5f0] text-[#172b46] text-[12px] font-semibold hover:bg-[#f3f6fa] cursor-pointer"
+                          >
+                            Open Workspace
+                          </button>
+                        </div>
+                      </div>
+                      <div className="rounded-[9px] bg-[#fff8e6] border border-[#f0d590] p-3.5 text-[13px] text-[#9a6700] space-y-1">
+                        <p className="font-semibold">Requested Changes / Notes:</p>
+                        <p>{a.correctionNotes || latestSub?.reviewerNote || 'Please review feedback in the workspace and upload a revised version.'}</p>
+                      </div>
                     </div>
-                    <p className="text-[14px] text-[#42556f]">{s.summary}</p>
-                    {s.deliverableUrl ? (
-                      <a
-                        href={s.deliverableUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[12px] font-semibold text-[#1265c8] hover:underline"
-                      >
-                        <span>View Deliverable Link</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    ) : null}
-                    {s.reviewerNote ? (
-                      <p className="text-[12px] text-[#9a6700] bg-[#fff8e6] border border-[#f0d590] rounded-[8px] p-2.5">
-                        Client feedback: {s.reviewerNote}
-                      </p>
-                    ) : null}
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           ) : null}
@@ -2535,6 +3346,8 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                   </form>
                 </div>
 
+                <NotificationPreferencesCard role="worker" />
+
                 <div className="swas-card rounded-[13px] p-6 space-y-3">
                   <h3 className="swas-heading-card">Governance &amp; Policies</h3>
                   <div className="flex flex-wrap gap-2">
@@ -2717,10 +3530,14 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid sm:grid-cols-3 gap-3 text-[12px] bg-[#f9fbfe] border border-[#dce5f0] rounded-[10px] p-3">
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-[12px] bg-[#f9fbfe] border border-[#dce5f0] rounded-[10px] p-3">
               <div>
                 <p className="text-[#5b6d85]">Budget</p>
                 <p className="font-mono font-bold text-[#102b50]">{formatKes(detailTask.budgetKes)}</p>
+              </div>
+              <div>
+                <p className="text-[#5b6d85]">Expected Timeline</p>
+                <p className="font-semibold text-[#172b46]">{detailTask.expectedCompletionPeriod || 'As agreed'}</p>
               </div>
               <div>
                 <p className="text-[#5b6d85]">Deadline</p>
@@ -2732,6 +3549,11 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
               </div>
             </div>
             <p className="text-[14px] text-[#42556f] whitespace-pre-line">{detailTask.description}</p>
+            {detailTask.requiredQualifications ? (
+              <div className="rounded-[9px] bg-[#f9fbfe] border border-[#dce5f0] p-3 text-[12px] text-[#42556f]">
+                <strong className="text-[#172b46]">Required Qualifications:</strong> {detailTask.requiredQualifications}
+              </div>
+            ) : null}
             {detailTask.additionalInstructions ? (
               <div className="rounded-[9px] bg-[#f7faff] border border-[#dce5f0] p-3 text-[12px] text-[#42556f]">
                 <strong className="text-[#172b46]">Additional Instructions:</strong> {detailTask.additionalInstructions}
@@ -2745,6 +3567,39 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
               title="Task Reference Attachments"
               emptyLabel="No reference files attached to this brief."
             />
+            <div className="flex justify-end gap-2.5 pt-2 border-t border-[#e1e8f2]">
+              <button
+                type="button"
+                onClick={() => setDetailTask(null)}
+                className="px-4 py-2 bg-white border border-[#dce5f0] text-[#42556f] rounded-[9px] text-[13px] font-semibold cursor-pointer"
+              >
+                Close
+              </button>
+              {uid && (detailTask.clientId === uid || detailTask.createdByUid === uid) ? (
+                <span className="px-3.5 py-2 rounded-[9px] bg-[#f3f6fa] border border-[#dce5f0] text-[#5b6d85] text-[12px] font-semibold">
+                  Your Posted Job
+                </span>
+              ) : !bids.some((b) => b.taskId === detailTask.taskId && b.status !== 'withdrawn') ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = detailTask;
+                    setDetailTask(null);
+                    setEditingProposal(null);
+                    setBidTask(target);
+                    setBidAmount(String(target.budgetKes));
+                    setBidProposal('');
+                    setBidExperience('');
+                    setBidSkillsText((target.skills || []).join(', '));
+                    setBidDeliveryTime(target.expectedCompletionPeriod || '3 days');
+                    setBidComments('');
+                  }}
+                  className="px-4 py-2 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
+                >
+                  Submit Proposal
+                </button>
+              ) : null}
+            </div>
           </div>
         </div>
       ) : null}
@@ -2760,6 +3615,16 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
               </button>
             </div>
             <form onSubmit={handleSubmitDeliverable} className="space-y-4">
+              <div>
+                <label className="block swas-label mb-1">Deliverable Title</label>
+                <input
+                  type="text"
+                  value={deliverableTitle}
+                  onChange={(e) => setDeliverableTitle(e.target.value)}
+                  placeholder="e.g. Completed Report & Source Files"
+                  className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px]"
+                />
+              </div>
               <div>
                 <label className="block swas-label mb-1">Work Summary *</label>
                 <textarea

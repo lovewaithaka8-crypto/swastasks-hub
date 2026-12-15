@@ -58,14 +58,16 @@ export const GRANULAR_PERMISSIONS: { id: AdminAction; label: string; description
 ];
 
 export const EMAIL_CENTRE_SUBDEPARTMENTS: SubDepartmentItem[] = [
-  { id: 'dashboard', label: 'Email Dashboard' },
+  { id: 'dashboard', label: 'SWAS MAIL Dashboard' },
+  { id: 'queue', label: 'Delivery Queue & Retries' },
+  { id: 'announcements', label: 'System Announcements' },
   { id: 'compose', label: 'Compose Email' },
   { id: 'recipients', label: 'Recipients' },
   { id: 'templates', label: 'Email Templates' },
   { id: 'campaigns', label: 'Bulk Campaigns' },
   { id: 'scheduled', label: 'Scheduled Emails' },
   { id: 'sent', label: 'Sent History' },
-  { id: 'failed', label: 'Failed & Retries' },
+  { id: 'failed', label: 'Failed & Dead Letters' },
   { id: 'drafts', label: 'Drafts' },
   { id: 'reports', label: 'Analytics & Reports' },
   { id: 'settings', label: 'Email Settings' },
@@ -222,6 +224,7 @@ export const EIGHT_DEPARTMENTS: DepartmentNavConfig[] = [
       { id: 'assignment_management', label: 'Assignment Management' },
       { id: 'active_assignments', label: 'Active Assignments' },
       { id: 'work_submissions', label: 'Work Submissions' },
+      { id: 'admin_reviews', label: 'Administrative Reviews' },
       { id: 'revision_requests', label: 'Revision Requests' },
       { id: 'assignment_approvals', label: 'Assignment Approvals' },
       { id: 'dispute_management', label: 'Dispute Management' },

@@ -43,25 +43,32 @@ import { useAuth } from '../../context/AuthContext';
 import { buildCorporateEmailPlainText } from '../../lib/swasEmailBuilder';
 import {
   apiFetch,
+  broadcastSwasMailAnnouncement,
   buildEmailPreviewSrcDoc,
   cancelEmailCampaign,
   cancelScheduledEmail,
+  cancelSwasMailQueueJob,
   deleteEmailDraft,
   deleteEmailTemplate,
   dispatchPlatformEmail,
   exportRecordsToCsv,
   fetchEmailRecipients,
   fetchEmailReports,
+  fetchSwasMailQueueData,
   processDueScheduledEmailsNow,
+  processSwasMailQueue,
   retryEmailCampaign,
   retryEmailLog,
+  retrySwasMailQueueJob,
   sanitizeClientHtml,
   saveEmailDraft,
   saveEmailTemplate,
   schedulePlatformEmail,
   sendBulkEmailCampaign,
+  triggerDeadlineReminderSweep,
   uploadEmailAttachment,
   type EmailReportsResponse,
+  type SwasMailQueueResponse,
 } from '../../services/firestoreService';
 import { useGmailConnection } from '../../services/gmailOAuth';
 import type {
@@ -242,6 +249,28 @@ export function EmailCentreView({
   const [logInspectorMode, setLogInspectorMode] = useState<'html' | 'text'>('html');
   const [retryingLogId, setRetryingLogId] = useState<string | null>(null);
 
+  // SWAS MAIL Queue, Dead Letters & System Announcements state
+  const [queueData, setQueueData] = useState<SwasMailQueueResponse | null>(null);
+  const [loadingQueue, setLoadingQueue] = useState(false);
+  const [queueStatusFilter, setQueueStatusFilter] = useState<
+    'all' | 'pending' | 'retry_scheduled' | 'sent' | 'dead_letter' | 'cancelled' | 'skipped'
+  >('all');
+  const [processingQueue, setProcessingQueue] = useState(false);
+  const [retryingQueueId, setRetryingQueueId] = useState<string | null>(null);
+  const [runningDeadlineSweep, setRunningDeadlineSweep] = useState(false);
+
+  const [annAudience, setAnnAudience] = useState<
+    'all_users' | 'all_clients' | 'all_workers' | 'all_staff' | 'super_admins'
+  >('all_users');
+  const [annMandatory, setAnnMandatory] = useState(false);
+  const [annSubject, setAnnSubject] = useState('');
+  const [annTitle, setAnnTitle] = useState('');
+  const [annBody, setAnnBody] = useState('');
+  const [annCtaLabel, setAnnCtaLabel] = useState('Open SWAS TASKS');
+  const [annCtaUrl, setAnnCtaUrl] = useState(OFFICIAL_PLATFORM_URL);
+  const [annBusy, setAnnBusy] = useState(false);
+  const [annPreviewViewport, setAnnPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+
   // Confirm action modal
   const [confirmModal, setConfirmModal] = useState<{
     title: string;
@@ -250,6 +279,21 @@ export function EmailCentreView({
     danger?: boolean;
     onConfirm: () => Promise<void>;
   } | null>(null);
+
+  const loadQueueData = useCallback(async () => {
+    setLoadingQueue(true);
+    try {
+      const data = await fetchSwasMailQueueData();
+      setQueueData(data);
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to load SWAS MAIL queue data.',
+      });
+    } finally {
+      setLoadingQueue(false);
+    }
+  }, []);
 
   const loadStatusAndRecipients = useCallback(async () => {
     setLoadingRecipients(true);
@@ -294,7 +338,10 @@ export function EmailCentreView({
     if (subId === 'dashboard' || subId === 'reports') {
       void loadReports();
     }
-  }, [subId, loadReports]);
+    if (subId === 'dashboard' || subId === 'queue' || subId === 'failed') {
+      void loadQueueData();
+    }
+  }, [subId, loadReports, loadQueueData]);
 
   useEffect(() => {
     setComposerDept(effectiveDepartment);
@@ -961,14 +1008,154 @@ export function EmailCentreView({
 
   const visibleSubTabs = EMAIL_CENTRE_SUBDEPARTMENTS.filter((t) => {
     if (t.id === 'compose' && !canCompose) return false;
-    if (t.id === 'campaigns' && !canSendBulk) return false;
+    if ((t.id === 'campaigns' || t.id === 'announcements') && !canSendBulk && !isSuperAdmin) return false;
     if (t.id === 'reports' && !canViewReports) return false;
     if (t.id === 'settings' && !canManageSettings) return false;
     return true;
   });
 
+  const handleProcessQueueNow = async () => {
+    setProcessingQueue(true);
+    setFeedback(null);
+    try {
+      const res = await processSwasMailQueue();
+      setFeedback({
+        type: res.deadLettered > 0 || res.retrying > 0 ? 'warn' : 'ok',
+        text: `Queue processed: ${res.claimed} claimed, ${res.sent} sent, ${res.retrying} retry scheduled, ${res.deadLettered} dead-lettered, ${res.skipped} opted-out, ${res.scheduledProcessed} scheduled dispatched.`,
+      });
+      await loadQueueData();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to process queue.',
+      });
+    } finally {
+      setProcessingQueue(false);
+    }
+  };
+
+  const handleRunDeadlineSweep = async () => {
+    setRunningDeadlineSweep(true);
+    setFeedback(null);
+    try {
+      const res = await triggerDeadlineReminderSweep(24);
+      setFeedback({
+        type: 'ok',
+        text: `24-hour deadline sweep checked ${res.checkedAssignments} active assignment(s) and queued ${res.dispatched} reminder(s).`,
+      });
+      await loadQueueData();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Deadline reminder sweep failed.',
+      });
+    } finally {
+      setRunningDeadlineSweep(false);
+    }
+  };
+
+  const handleRetryQueueItem = async (queueId: string) => {
+    setRetryingQueueId(queueId);
+    setFeedback(null);
+    try {
+      const res = await retrySwasMailQueueJob(queueId);
+      setFeedback({
+        type: res.status === 'sent' ? 'ok' : res.status === 'dead_letter' ? 'err' : 'warn',
+        text: `Queue job ${queueId}: ${res.status} — ${res.detail}`,
+      });
+      await loadQueueData();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Queue retry failed.',
+      });
+    } finally {
+      setRetryingQueueId(null);
+    }
+  };
+
+  const handleCancelQueueItem = async (queueId: string) => {
+    setFeedback(null);
+    try {
+      await cancelSwasMailQueueJob(queueId);
+      setFeedback({ type: 'ok', text: `Queue job ${queueId} cancelled.` });
+      await loadQueueData();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to cancel queue job.',
+      });
+    }
+  };
+
+  const handleSubmitAnnouncement = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!annSubject.trim() || !annTitle.trim() || annBody.trim().length < 10) {
+      setFeedback({
+        type: 'err',
+        text: 'Enter a subject, title, and message body (at least 10 characters).',
+      });
+      return;
+    }
+    setConfirmModal({
+      title: annMandatory ? 'Confirm Mandatory Operational Notice' : 'Confirm Platform Announcement',
+      description: `Dispatch "${annSubject.trim()}" to audience "${annAudience.replace(/_/g, ' ')}" via SWAS MAIL (${OFFICIAL_PLATFORM_EMAIL})?`,
+      confirmLabel: 'Confirm & Broadcast',
+      danger: false,
+      onConfirm: async () => {
+        setAnnBusy(true);
+        setFeedback(null);
+        try {
+          const res = await broadcastSwasMailAnnouncement({
+            audience: annAudience,
+            mandatory: annMandatory,
+            subject: annSubject.trim(),
+            title: annTitle.trim(),
+            bodyText: annBody.trim(),
+            ctaLabel: annCtaLabel.trim() || undefined,
+            ctaUrl: annCtaUrl.trim() || undefined,
+          });
+          setFeedback({
+            type: res.failedCount > 0 ? 'warn' : 'ok',
+            text: `Announcement ${res.broadcastId} targeted ${res.targetedCount} account(s): ${res.sentCount} sent, ${res.queuedOrRetryingCount} queued/retrying, ${res.skippedOptOutCount} opted-out.`,
+          });
+          setAnnSubject('');
+          setAnnTitle('');
+          setAnnBody('');
+          await loadQueueData();
+        } catch (err) {
+          setFeedback({
+            type: 'err',
+            text: err instanceof Error ? err.message : 'Announcement broadcast failed.',
+          });
+        } finally {
+          setAnnBusy(false);
+          setConfirmModal(null);
+        }
+      },
+    });
+  };
+
+  const queueJobs = useMemo(() => queueData?.queue || [], [queueData]);
+  const filteredQueueJobs = useMemo(
+    () =>
+      queueStatusFilter === 'all'
+        ? queueJobs
+        : queueJobs.filter((j) => j.status === queueStatusFilter),
+    [queueJobs, queueStatusFilter]
+  );
+  const deadLetterFailures = useMemo(() => queueData?.failures || [], [queueData]);
+  const queueMetrics = useMemo(() => {
+    const pendingOrRetry = queueJobs.filter((j) =>
+      ['pending', 'retry_scheduled', 'processing'].includes(j.status)
+    ).length;
+    const deadLetters = queueJobs.filter((j) => j.status === 'dead_letter').length;
+    const sent = queueJobs.filter((j) => j.status === 'sent').length;
+    return { pendingOrRetry, deadLetters, sent, failuresTotal: deadLetterFailures.length };
+  }, [queueJobs, deadLetterFailures]);
+
   const activeTabLabel =
-    EMAIL_CENTRE_SUBDEPARTMENTS.find((s) => s.id === subId)?.label || 'Email Dashboard';
+    EMAIL_CENTRE_SUBDEPARTMENTS.find((s) => s.id === subId)?.label || 'SWAS MAIL Dashboard';
 
   const composerPreviewSrcDoc = buildEmailPreviewSrcDoc({
     subject: subject || '(No Subject)',
@@ -1012,8 +1199,8 @@ export function EmailCentreView({
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="typo-page-heading text-[#172B46]">
                 {scopedDepartment
-                  ? `${EIGHT_DEPARTMENTS.find((d) => d.id === scopedDepartment)?.label || scopedDepartment} Email Centre`
-                  : 'SWAS TASKS Email Communication Centre'}
+                  ? `${EIGHT_DEPARTMENTS.find((d) => d.id === scopedDepartment)?.label || scopedDepartment} SWAS MAIL`
+                  : 'SWAS MAIL — Automated Notification System'}
               </h1>
               <StatusText
                 status={effectiveEmailConfigured ? 'connected' : 'not_configured'}
@@ -1021,7 +1208,7 @@ export function EmailCentreView({
               />
             </div>
             <p className="typo-meta text-[#75869D] mt-0.5">
-              Unified platform messaging via{' '}
+              Automated transactional &amp; platform alerts via{' '}
               <span className="font-mono text-[#172B46]">
                 {OFFICIAL_SENDER_DISPLAY_NAME} &lt;{OFFICIAL_PLATFORM_EMAIL}&gt;
               </span>{' '}
@@ -1225,16 +1412,407 @@ export function EmailCentreView({
                 </button>
                 <button
                   type="button"
+                  onClick={() => onSelectSub('queue')}
+                  className="w-full px-3 py-2.5 text-left rounded-md border border-slate-200 hover:border-[#1265C8] hover:bg-[#E9F2FF]/40 typo-meta font-medium text-[#172B46]"
+                >
+                  Durable Delivery Queue ({queueMetrics.pendingOrRetry} pending · {queueMetrics.deadLetters} dead-letter)
+                </button>
+                <button
+                  type="button"
                   onClick={() => onSelectSub('failed')}
                   className="w-full px-3 py-2.5 text-left rounded-md border border-slate-200 hover:border-[#1265C8] hover:bg-[#E9F2FF]/40 typo-meta font-medium text-[#172B46]"
                 >
-                  Inspect Failed & Retries ({dashboardMetrics.failed})
+                  Inspect Failed &amp; Retries ({dashboardMetrics.failed})
                 </button>
               </div>
               <div className="p-3 rounded-md bg-[#F3F6FA] border border-slate-200 typo-small text-[#75869D]">
                 Live eligible recipients in scope:{' '}
                 <strong className="text-[#172B46]">{recipients.length}</strong>
               </div>
+            </div>
+          </div>
+        </div>
+      ) : subId === 'queue' ? (
+        /* 1B. DELIVERY QUEUE, RETRIES & DEAD-LETTER DIAGNOSTICS */
+        <div className="space-y-5">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Pending / Retry Scheduled</p>
+              <p className="typo-page-heading text-[#1265C8] tabular-nums mt-1">
+                {queueMetrics.pendingOrRetry}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Delivered via Queue</p>
+              <p className="typo-page-heading text-[#15966B] tabular-nums mt-1">
+                {queueMetrics.sent}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Dead-Letter Exhausted</p>
+              <p className="typo-page-heading text-[#D34552] tabular-nums mt-1">
+                {queueMetrics.deadLetters}
+              </p>
+            </div>
+            <div className="bg-white border border-slate-200 rounded-lg p-4">
+              <p className="typo-meta text-[#75869D]">Max Retries / Backoff</p>
+              <p className="typo-page-heading text-[#172B46] tabular-nums mt-1">
+                {queueData?.runtimeSettings?.maxRetries ?? 4}× / {queueData?.runtimeSettings?.backoffBaseSeconds ?? 60}s
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="typo-card-heading text-[#172B46]">
+                  Durable Notification Queue (<span className="font-mono">emailQueue</span>)
+                </h2>
+                <p className="typo-meta text-[#75869D]">
+                  Atomic lease-locked queue with SHA-256 idempotency deduplication and exponential retry backoff.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={queueStatusFilter}
+                  onChange={(e) => setQueueStatusFilter(e.target.value as typeof queueStatusFilter)}
+                  className="px-2.5 py-1.5 typo-meta border border-slate-300 rounded-md bg-white"
+                >
+                  <option value="all">All Statuses ({queueJobs.length})</option>
+                  <option value="pending">Pending</option>
+                  <option value="retry_scheduled">Retry Scheduled</option>
+                  <option value="sent">Sent</option>
+                  <option value="dead_letter">Dead Letter</option>
+                  <option value="skipped">Opted-Out Skipped</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void loadQueueData()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 typo-meta font-medium text-[#172B46] bg-[#F3F6FA] border border-slate-200 rounded-md"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingQueue ? 'animate-spin' : ''}`} />
+                  Refresh
+                </button>
+                {canSchedule || canSend ? (
+                  <button
+                    type="button"
+                    disabled={runningDeadlineSweep}
+                    onClick={() => void handleRunDeadlineSweep()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 typo-meta font-medium text-[#1265C8] bg-[#E9F2FF] border border-[#1265C8]/30 rounded-md disabled:opacity-50"
+                  >
+                    <CalendarClock className="w-3.5 h-3.5" />
+                    {runningDeadlineSweep ? 'Sweeping Deadlines...' : 'Run 24h Deadline Sweep'}
+                  </button>
+                ) : null}
+                {canSend || canRetryFailed || canSchedule ? (
+                  <button
+                    type="button"
+                    disabled={processingQueue}
+                    onClick={() => void handleProcessQueueNow()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 typo-meta font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-50"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {processingQueue ? 'Processing Queue...' : 'Process Due Queue Now'}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {filteredQueueJobs.length === 0 ? (
+              <EmptyState
+                title="No Queued Notification Jobs"
+                description="Automated workflow emails and retries appear here in real time."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full typo-table">
+                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Event &amp; Queue ID</th>
+                      <th className="px-4 py-3 font-medium">Recipient &amp; Subject</th>
+                      <th className="px-4 py-3 font-medium">Attempts</th>
+                      <th className="px-4 py-3 font-medium">Status</th>
+                      <th className="px-4 py-3 font-medium">Next Retry / Error</th>
+                      <th className="px-4 py-3 font-medium text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredQueueJobs.slice(0, 60).map((job) => (
+                      <tr key={job.queueId} className="hover:bg-[#F3F6FA]/60">
+                        <td className="px-4 py-3">
+                          <p className="font-mono typo-small font-semibold text-[#1265C8]">{job.eventType}</p>
+                          <p className="font-mono typo-small text-[#75869D] truncate max-w-[160px]">{job.queueId}</p>
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#172B46]">{job.recipientEmail}</p>
+                          <p className="typo-small text-[#75869D] truncate max-w-xs">{job.subject}</p>
+                        </td>
+                        <td className="px-4 py-3 font-mono typo-meta text-[#172B46] tabular-nums">
+                          {job.attempts}/{job.maxRetries}
+                        </td>
+                        <td className="px-4 py-3">
+                          <StatusText status={job.status} />
+                        </td>
+                        <td className="px-4 py-3 max-w-xs">
+                          {job.nextRetryAt && job.status === 'retry_scheduled' ? (
+                            <p className="typo-small text-[#1265C8]">
+                              Retry at {new Date(job.nextRetryAt).toLocaleTimeString()}
+                            </p>
+                          ) : null}
+                          {job.lastError ? (
+                            <p className="typo-small text-[#D34552] line-clamp-2" title={job.lastError}>
+                              {job.lastError}
+                            </p>
+                          ) : (
+                            <span className="typo-small text-[#75869D]">
+                              {job.sentAt ? new Date(job.sentAt).toLocaleString() : '—'}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                          {['pending', 'retry_scheduled', 'dead_letter'].includes(job.status) && canRetryFailed ? (
+                            <button
+                              type="button"
+                              disabled={retryingQueueId === job.queueId}
+                              onClick={() => void handleRetryQueueItem(job.queueId)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              {retryingQueueId === job.queueId ? 'Retrying...' : 'Retry Now'}
+                            </button>
+                          ) : null}
+                          {['pending', 'retry_scheduled'].includes(job.status) &&
+                          (canSchedule || canManageSettings) ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleCancelQueueItem(job.queueId)}
+                              className="text-xs font-medium text-[#D34552] hover:underline"
+                            >
+                              Cancel
+                            </button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200">
+              <h2 className="typo-card-heading text-[#172B46]">
+                Dead-Letter Failure Diagnostics (<span className="font-mono">notificationFailures</span>)
+              </h2>
+              <p className="typo-meta text-[#75869D]">
+                Permanently failed notifications escalated after exhausting retry backoff limits.
+              </p>
+            </div>
+            {deadLetterFailures.length === 0 ? (
+              <EmptyState
+                title="No Dead-Letter Failures"
+                description="All processed notifications succeeded or are awaiting scheduled retry."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full typo-table">
+                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Failure ID</th>
+                      <th className="px-4 py-3 font-medium">Event &amp; Recipient</th>
+                      <th className="px-4 py-3 font-medium">Error Diagnostic</th>
+                      <th className="px-4 py-3 font-medium">Recorded</th>
+                      <th className="px-4 py-3 font-medium text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {deadLetterFailures.slice(0, 40).map((f) => (
+                      <tr key={f.failureId} className="hover:bg-[#F3F6FA]/60">
+                        <td className="px-4 py-3 font-mono typo-small text-[#172B46]">{f.failureId}</td>
+                        <td className="px-4 py-3">
+                          <p className="font-medium text-[#172B46]">{f.recipientEmail}</p>
+                          <p className="font-mono typo-small text-[#75869D]">{f.eventType}</p>
+                        </td>
+                        <td className="px-4 py-3 text-[#D34552] typo-small max-w-md">{f.errorMessage}</td>
+                        <td className="px-4 py-3 typo-small tabular-nums text-[#75869D]">
+                          {new Date(f.createdAt).toLocaleString()}
+                        </td>
+                        <td className="px-4 py-3 text-right">
+                          {canRetryFailed ? (
+                            <button
+                              type="button"
+                              disabled={retryingQueueId === f.queueId}
+                              onClick={() => void handleRetryQueueItem(f.queueId)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Re-Dispatch
+                            </button>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : subId === 'announcements' ? (
+        /* 1C. SYSTEM ANNOUNCEMENTS BROADCASTER */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form
+            onSubmit={handleSubmitAnnouncement}
+            className="lg:col-span-6 bg-white border border-slate-200 rounded-lg p-6 space-y-4 h-fit"
+          >
+            <div>
+              <h2 className="typo-card-heading text-[#172B46]">SWAS MAIL System Announcements</h2>
+              <p className="typo-meta text-[#75869D]">
+                Send verified official notices via <span className="font-mono">{OFFICIAL_PLATFORM_EMAIL}</span> with
+                preference enforcement and deduplicated queue tracking.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block typo-label text-[#172B46] mb-1">Target Audience</label>
+                <select
+                  value={annAudience}
+                  onChange={(e) => setAnnAudience(e.target.value as typeof annAudience)}
+                  className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+                >
+                  <option value="all_users">All Active Users (Clients &amp; Workers)</option>
+                  <option value="all_clients">Clients Only</option>
+                  <option value="all_workers">Workers Only</option>
+                  <option value="all_staff">Active Control Centre Staff</option>
+                  <option value="super_admins">Super Administrators Only</option>
+                </select>
+              </div>
+              <div className="flex items-end">
+                <label className="w-full flex items-center gap-2 px-3 py-2 rounded-md border border-slate-200 bg-[#F3F6FA] cursor-pointer typo-meta text-[#172B46]">
+                  <input
+                    type="checkbox"
+                    checked={annMandatory}
+                    onChange={(e) => setAnnMandatory(e.target.checked)}
+                  />
+                  <span>Mandatory Operational Notice (bypasses opt-out)</span>
+                </label>
+              </div>
+            </div>
+
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Email Subject</label>
+              <input
+                type="text"
+                required
+                value={annSubject}
+                onChange={(e) => setAnnSubject(e.target.value)}
+                placeholder="SWAS TASKS — Important Platform Notice"
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Header Title</label>
+              <input
+                type="text"
+                required
+                value={annTitle}
+                onChange={(e) => setAnnTitle(e.target.value)}
+                placeholder="Scheduled Service Update & Payout Notice"
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block typo-label text-[#172B46] mb-1">Announcement Message</label>
+              <textarea
+                rows={5}
+                required
+                value={annBody}
+                onChange={(e) => setAnnBody(e.target.value)}
+                placeholder="Write the official SWAS TASKS announcement details here..."
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block typo-label text-[#172B46] mb-1">CTA Label (Optional)</label>
+                <input
+                  type="text"
+                  value={annCtaLabel}
+                  onChange={(e) => setAnnCtaLabel(e.target.value)}
+                  className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block typo-label text-[#172B46] mb-1">CTA URL (Optional)</label>
+                <input
+                  type="url"
+                  value={annCtaUrl}
+                  onChange={(e) => setAnnCtaUrl(e.target.value)}
+                  className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={annBusy || (!isSuperAdmin && !canSendBulk)}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-50"
+            >
+              <Send className="w-4 h-4" />
+              {annBusy ? 'Broadcasting...' : 'Queue & Broadcast Announcement'}
+            </button>
+          </form>
+
+          <div className="lg:col-span-6 bg-white border border-slate-200 rounded-lg overflow-hidden flex flex-col">
+            <div className="px-4 py-3 bg-[#F8FAFC] border-b border-slate-200 flex items-center justify-between">
+              <span className="typo-small font-semibold text-[#172B46]">
+                Branded SWAS MAIL Preview
+              </span>
+              <div className="inline-flex rounded border border-slate-200 bg-white p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setAnnPreviewViewport('desktop')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-medium ${
+                    annPreviewViewport === 'desktop' ? 'bg-[#102B50] text-white' : 'text-[#75869D]'
+                  }`}
+                >
+                  <Monitor className="w-3 h-3" />
+                  Desktop
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAnnPreviewViewport('mobile')}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-medium ${
+                    annPreviewViewport === 'mobile' ? 'bg-[#102B50] text-white' : 'text-[#75869D]'
+                  }`}
+                >
+                  <Smartphone className="w-3 h-3" />
+                  Mobile
+                </button>
+              </div>
+            </div>
+            <div className="bg-[#EEF2F6] p-4 flex justify-center flex-1 overflow-x-auto">
+              <iframe
+                title="SWAS MAIL Announcement Preview"
+                sandbox=""
+                srcDoc={buildEmailPreviewSrcDoc({
+                  subject: annSubject || 'SWAS TASKS — Platform Announcement',
+                  bodyHtml: `<p>${(annBody || 'Your official SWAS TASKS announcement preview renders here.').replace(/\n/g, '<br />')}</p>`,
+                  ctaLabel: annCtaLabel,
+                  ctaUrl: annCtaUrl,
+                  signatureHtml,
+                  footerText,
+                  includeSignature: true,
+                })}
+                style={{ width: annPreviewViewport === 'mobile' ? '375px' : '100%' }}
+                className="h-[480px] bg-white border border-slate-200 rounded"
+              />
             </div>
           </div>
         </div>

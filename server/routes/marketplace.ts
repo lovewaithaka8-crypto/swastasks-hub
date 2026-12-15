@@ -37,6 +37,8 @@ import {
   isTrustedFirebaseStorageUrl,
   logTaskActivity,
   lookupUserEmailAndName,
+  notifyDisputeOpenedWorkflow,
+  notifyPortalStateChangedWorkflow,
   notifyTaskPublishedWorkflow,
   pushTaskNotification,
   queryRelatedTaskDocs,
@@ -573,6 +575,37 @@ marketplaceRouter.patch('/marketplace/tasks/:taskId', async (req, res: Response)
         clientUid: caller.uid,
         clientEmail: caller.email,
         clientName: caller.fullName,
+        idToken: caller.idToken,
+      }).catch(() => undefined);
+    }
+
+    // Trigger portal paused / closed / opened notifications when portal flags or portal status change
+    const prevPaused = existing.applicationsPaused === true || currentStatus === 'paused';
+    const prevClosed = existing.applicationsClosed === true || currentStatus === 'closed_for_applications';
+    const nextPaused = updated.applicationsPaused === true || updatedStatus === 'paused';
+    const nextClosed = updated.applicationsClosed === true || updatedStatus === 'closed_for_applications';
+    if (nextClosed && !prevClosed) {
+      void notifyPortalStateChangedWorkflow({
+        task: updated,
+        portalState: 'closed',
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        idToken: caller.idToken,
+      }).catch(() => undefined);
+    } else if (nextPaused && !prevPaused) {
+      void notifyPortalStateChangedWorkflow({
+        task: updated,
+        portalState: 'paused',
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        idToken: caller.idToken,
+      }).catch(() => undefined);
+    } else if (!nextPaused && !nextClosed && (prevPaused || prevClosed) && (updatedStatus === 'published' || updatedStatus === 'open_for_proposals')) {
+      void notifyPortalStateChangedWorkflow({
+        task: updated,
+        portalState: 'opened',
+        actorUid: caller.uid,
+        actorEmail: caller.email,
         idToken: caller.idToken,
       }).catch(() => undefined);
     }
@@ -2360,6 +2393,17 @@ marketplaceRouter.patch('/marketplace/assignments/:assignmentId/status', async (
         createdByUid: caller.uid,
         idToken: caller.idToken,
       }).catch(() => undefined);
+      void notifyDisputeOpenedWorkflow({
+        disputeId,
+        taskId: String(asg.taskId || ''),
+        taskTitle: String(asg.taskTitle || assignmentId),
+        reason: parsed.data.note,
+        clientUid: typeof asg.clientId === 'string' ? asg.clientId : undefined,
+        workerUid: typeof asg.workerUid === 'string' ? asg.workerUid : undefined,
+        openedByUid: caller.uid,
+        openedByEmail: caller.email,
+        idToken: caller.idToken,
+      }).catch(() => undefined);
     } else if (target === 'cancelled') {
       if (caller.role !== 'client' && !caller.isAdmin) {
         res.status(403).json({ error: 'Only the client or an administrator can cancel an assignment.' });
@@ -2733,7 +2777,9 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
       const workerInfo = await lookupUserEmailAndName(workerUid, adminToken);
       if (workerInfo.email) {
         const emailEventType =
-          decision === 'mark_completed'
+          isClientApprovalOnly
+            ? 'work_approved'
+            : decision === 'mark_completed'
             ? 'task_completed'
             : decision === 'approve'
             ? 'work_approved'
@@ -2745,15 +2791,20 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
           recipientType: 'worker',
           department: 'bids_assignments',
           eventType: emailEventType,
-          subject: `SWAS TASKS – ${decision === 'mark_completed' ? 'Task Completed' : decision === 'approve' ? 'Deliverable Approved' : 'Revision Requested'}: ${taskTitle}`,
-          title:
-            decision === 'mark_completed'
-              ? 'Task Completed'
-              : decision === 'approve'
-              ? 'Deliverables Approved'
-              : 'Corrections Requested',
+          subject: isClientApprovalOnly
+            ? `SWAS TASKS – Client Approved (Pending Admin Verification): ${taskTitle}`
+            : `SWAS TASKS – ${decision === 'mark_completed' ? 'Task Completed' : decision === 'approve' ? 'Deliverables Verified by Administration' : 'Revision Requested'}: ${taskTitle}`,
+          title: isClientApprovalOnly
+            ? 'Client Approved — Pending Admin Verification'
+            : decision === 'mark_completed'
+            ? 'Task Completed & Verified'
+            : decision === 'approve'
+            ? 'Deliverables Verified by Administration'
+            : 'Corrections Requested',
           greeting: `Hello ${workerInfo.name},`,
-          bodyText: `${caller.fullName} reviewed deliverables for "${taskTitle}" and marked it '${decision.replace(/_/g, ' ')}'.${notes ? ` Feedback: ${notes}` : ''}`,
+          bodyText: isClientApprovalOnly
+            ? `${caller.fullName} approved your deliverables for "${taskTitle}". The submission is now under SWAS TASKS administrative verification before payout eligibility.${notes ? ` Feedback: ${notes}` : ''}`
+            : `${caller.fullName} reviewed deliverables for "${taskTitle}" and marked it '${decision.replace(/_/g, ' ')}'.${notes ? ` Feedback: ${notes}` : ''}`,
           ctaLabel: 'Open Delivery Workspace →',
           ctaUrl: workspaceUrl,
           vars: {
@@ -2783,7 +2834,7 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
       actorRole: caller.role,
       action: `DELIVERABLE_REVIEW_${decision.toUpperCase()}`,
       summary: `${caller.fullName} marked deliverables as ${decision.replace(/_/g, ' ')}.`,
-      metadata: { decision, reviewId },
+      metadata: { decision, reviewId, pendingAdminReview: isClientApprovalOnly },
       idToken: caller.idToken,
     });
 
@@ -2791,7 +2842,9 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
       ok: true,
       review: reviewRecord,
       assignmentStatus: nextAsgStatus,
+      supervisionStatus: nextSupervisionStatus,
       taskStatus: nextTaskStatus,
+      pendingAdminReview: isClientApprovalOnly,
     });
   } catch (err) {
     res.status(500).json({

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   ClipboardList,
+  Clock,
   Download,
   ExternalLink,
   FileBarChart2,
@@ -17,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   Trash2,
   UserPlus,
   Users,
@@ -36,6 +38,7 @@ import {
   resolveDisputeRecord,
   reviewBidDecision,
   reviewWorkSubmission,
+  submitWorkspaceReview,
   superviseAdminAssignment,
   triggerDeadlineRemindersApi,
   updateAssignmentStatus,
@@ -174,6 +177,12 @@ export function BidsAssignmentsView({
   const [inspectProposalDocs, setInspectProposalDocs] = useState<TaskDocumentRecord[]>([]);
   const [workspaceAssignmentId, setWorkspaceAssignmentId] = useState<string | null>(null);
   const [reminderBusy, setReminderBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const activeWorkers = useMemo(
     () =>
@@ -567,7 +576,7 @@ export function BidsAssignmentsView({
       const st = (p.status || '').toLowerCase();
       if (
         subId === 'pending_bids' &&
-        !['submitted', 'pending', 'under_review', 'shortlisted'].includes(st)
+        !['submitted', 'pending', 'under_review', 'shortlisted', 'clarification_requested'].includes(st)
       ) {
         return false;
       }
@@ -583,10 +592,78 @@ export function BidsAssignmentsView({
     });
   }, [structuredProposals, subId, search]);
 
+  const adminReviewQueue = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const seenAsgIds = new Set<string>();
+    const items: Array<{
+      submission: WorkSubmission | null;
+      assignment: AssignmentRecord | undefined;
+      assignmentId: string;
+      taskTitle: string;
+      workerName: string;
+      clientApprovedAt?: string;
+      reviewDeadlineAt?: string;
+    }> = [];
+
+    for (const s of workSubmissions) {
+      if (s.status !== 'under_admin_review') continue;
+      const asg = assignments.find((a) => a.assignmentId === s.assignmentId);
+      if (asg?.status === 'completed' || asg?.status === 'approved') continue;
+      seenAsgIds.add(s.assignmentId);
+      const deadlineAt =
+        s.reviewDeadlineAt ||
+        (s.clientApprovedAt
+          ? new Date(new Date(s.clientApprovedAt).getTime() + 90 * 60 * 1000).toISOString()
+          : undefined);
+      items.push({
+        submission: s,
+        assignment: asg,
+        assignmentId: s.assignmentId,
+        taskTitle: s.taskTitle || asg?.taskTitle || s.assignmentId,
+        workerName: s.workerName || asg?.workerName || s.workerUid,
+        clientApprovedAt: s.clientApprovedAt || asg?.clientApprovedAt,
+        reviewDeadlineAt: deadlineAt,
+      });
+    }
+
+    for (const a of assignments) {
+      if (seenAsgIds.has(a.assignmentId)) continue;
+      if (a.supervisionStatus !== 'client_approved' && a.status !== 'under_admin_review') continue;
+      if (a.status === 'completed' || a.status === 'approved') continue;
+      const latestSub = [...workSubmissions]
+        .filter((s) => s.assignmentId === a.assignmentId)
+        .sort((x, y) => y.createdAt.localeCompare(x.createdAt))[0] || null;
+      const approvedAt = a.clientApprovedAt || latestSub?.clientApprovedAt;
+      const deadlineAt =
+        latestSub?.reviewDeadlineAt ||
+        (approvedAt ? new Date(new Date(approvedAt).getTime() + 90 * 60 * 1000).toISOString() : undefined);
+      items.push({
+        submission: latestSub,
+        assignment: a,
+        assignmentId: a.assignmentId,
+        taskTitle: a.taskTitle || a.assignmentId,
+        workerName: a.workerName || a.workerUid,
+        clientApprovedAt: approvedAt,
+        reviewDeadlineAt: deadlineAt,
+      });
+    }
+
+    return items
+      .filter((item) => {
+        if (!q) return true;
+        return (
+          item.taskTitle.toLowerCase().includes(q) ||
+          item.workerName.toLowerCase().includes(q) ||
+          item.assignmentId.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => (a.reviewDeadlineAt || '9999').localeCompare(b.reviewDeadlineAt || '9999'));
+  }, [workSubmissions, assignments, search]);
+
   const filteredAssignments = useMemo(() => {
     const q = search.trim().toLowerCase();
     return assignments.filter((a) => {
-      if (subId === 'active_assignments' && a.status !== 'active') return false;
+      if (subId === 'active_assignments' && !['active', 'in_progress'].includes(a.status)) return false;
       if (subId === 'work_submissions' && a.status !== 'submitted') return false;
       if (subId === 'revision_requests' && a.status !== 'revision_requested') return false;
       if (subId === 'assignment_approvals' && a.status !== 'approved' && a.status !== 'completed') {
@@ -731,6 +808,51 @@ export function BidsAssignmentsView({
     });
   };
 
+  const handleAdminReviewDecision = (
+    assignmentId: string,
+    submissionId: string | undefined,
+    taskTitle: string,
+    decision: 'approve' | 'corrections_requested' | 'reject',
+    label: string
+  ) => {
+    const requireReason = decision !== 'approve';
+    setConfirmState({
+      open: true,
+      title: `${label} · ${taskTitle}`,
+      description:
+        decision === 'approve'
+          ? 'Confirm final Administrative QA approval. This marks the assignment & job Completed/Approved, triggers any referral bonus, and unlocks Finance Control payout release.'
+          : 'Provide clear quality notes for the worker and client before returning this submission.',
+      danger: decision === 'reject',
+      requireReason,
+      onConfirm: async (reason) => {
+        setFeedback(null);
+        try {
+          const res = await submitWorkspaceReview({
+            assignmentId,
+            submissionId,
+            decision,
+            notes: reason.trim() || undefined,
+          });
+          setFeedback({
+            type: 'ok',
+            text:
+              decision === 'approve'
+                ? `Final Admin QA approved (${res.assignmentStatus}). Job completed and payout unlocked in Finance Control.`
+                : `Admin review recorded (${res.assignmentStatus.replace(/_/g, ' ')}).`,
+          });
+        } catch (err) {
+          setFeedback({
+            type: 'err',
+            text: err instanceof Error ? err.message : 'Administrative review action failed.',
+          });
+        } finally {
+          setConfirmState(null);
+        }
+      },
+    });
+  };
+
   const handleDisputeDecision = (
     dispute: DisputeRecord,
     nextStatus: 'under_review' | 'resolved_client' | 'resolved_worker' | 'dismissed',
@@ -865,23 +987,19 @@ export function BidsAssignmentsView({
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <p className="typo-meta text-[#75869D]">Total Bids</p>
+          <p className="typo-meta text-[#75869D]">Total Bids &amp; Proposals</p>
           <p className="mt-1 tabular-nums text-xl font-semibold text-[#172B46]">{bids.length}</p>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
           <p className="typo-meta text-[#75869D]">Active Assignments</p>
           <p className="mt-1 tabular-nums text-xl font-semibold text-[#1265C8]">
-            {assignments.filter((a) => a.status === 'active').length}
+            {assignments.filter((a) => ['active', 'in_progress'].includes(a.status)).length}
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
-          <p className="typo-meta text-[#75869D]">Awaiting Supervision</p>
+          <p className="typo-meta text-[#75869D]">Admin QA Queue (90m SLA)</p>
           <p className="mt-1 tabular-nums text-xl font-semibold text-[#E6A23C]">
-            {
-              assignments.filter(
-                (a) => a.status === 'submitted' || a.status === 'revision_requested'
-              ).length
-            }
+            {adminReviewQueue.length}
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-4">
@@ -1415,9 +1533,15 @@ export function BidsAssignmentsView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {[
                 {
+                  id: 'admin_reviews',
+                  label: 'Administrative Reviews (90m SLA)',
+                  count: adminReviewQueue.length,
+                  icon: ShieldCheck,
+                },
+                {
                   id: 'allocate_reassign',
                   label: 'Allocate & Reassign Jobs',
-                  count: assignments.filter((a) => a.status === 'active').length,
+                  count: assignments.filter((a) => ['active', 'in_progress'].includes(a.status)).length,
                   icon: UserPlus,
                 },
                 {
@@ -1428,8 +1552,10 @@ export function BidsAssignmentsView({
                 },
                 {
                   id: 'pending_bids',
-                  label: 'Pending Bids',
-                  count: bids.filter((b) => b.status === 'pending').length,
+                  label: 'Pending Bids & Proposals',
+                  count: structuredProposals.filter((p) =>
+                    ['submitted', 'pending', 'under_review', 'shortlisted', 'clarification_requested'].includes((p.status || '').toLowerCase())
+                  ).length || bids.filter((b) => b.status === 'pending').length,
                   icon: Briefcase,
                 },
                 {
@@ -1744,6 +1870,176 @@ export function BidsAssignmentsView({
                 />
               </div>
             )
+          ) : subId === 'admin_reviews' ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-lg bg-[#F3F6FA] border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <ShieldCheck className="w-5 h-5 text-[#1265C8] shrink-0 mt-0.5" />
+                  <div>
+                    <h2 className="typo-card-heading text-[#172B46]">
+                      Administrative Quality Assurance Queue (90-Minute SLA)
+                    </h2>
+                    <p className="typo-meta text-[#75869D]">
+                      Submissions approved by clients enter this gate for administrative verification. Finalizing approval marks the job Completed and unlocks Finance Control payout release.
+                    </p>
+                  </div>
+                </div>
+                <span className="px-3 py-1 rounded bg-white border border-slate-200 font-mono text-xs font-semibold text-[#172B46]">
+                  {adminReviewQueue.length} awaiting review
+                </span>
+              </div>
+
+              {adminReviewQueue.length === 0 ? (
+                <EmptyState
+                  title="No Submissions Pending Administrative Review"
+                  description="Client-approved deliverables awaiting the 90-minute administrative quality gate appear here automatically."
+                />
+              ) : (
+                <div className="space-y-3">
+                  {adminReviewQueue.map((item) => {
+                    const deadlineMs = item.reviewDeadlineAt
+                      ? new Date(item.reviewDeadlineAt).getTime()
+                      : NaN;
+                    const diffMin = Number.isFinite(deadlineMs)
+                      ? Math.round((deadlineMs - nowMs) / 60000)
+                      : null;
+                    const isOverdue = diffMin !== null && diffMin <= 0;
+                    const isUrgent = diffMin !== null && diffMin > 0 && diffMin <= 20;
+                    const slaLabel =
+                      diffMin === null
+                        ? '90m SLA active'
+                        : isOverdue
+                        ? `SLA overdue by ${Math.abs(diffMin)}m`
+                        : `${diffMin}m remaining in 90m SLA`;
+
+                    return (
+                      <div
+                        key={item.assignmentId}
+                        className={`bg-white border rounded-lg p-5 space-y-3 ${
+                          isOverdue ? 'border-red-300' : isUrgent ? 'border-amber-300' : 'border-slate-200'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="typo-section-heading text-[#172B46]">
+                                {item.submission?.title || item.taskTitle}
+                              </h3>
+                              {item.submission?.version ? (
+                                <span className="px-2 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-xs font-semibold text-[#172B46]">
+                                  v{item.submission.version}
+                                </span>
+                              ) : null}
+                              <span
+                                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded border text-xs font-semibold ${
+                                  isOverdue
+                                    ? 'bg-red-50 border-red-200 text-[#D34552]'
+                                    : isUrgent
+                                    ? 'bg-amber-50 border-amber-200 text-[#B7791F]'
+                                    : 'bg-blue-50 border-blue-200 text-[#1265C8]'
+                                }`}
+                              >
+                                <Clock className="w-3 h-3" />
+                                {slaLabel}
+                              </span>
+                            </div>
+                            <p className="typo-meta text-[#75869D] mt-1">
+                              Task: <strong className="text-[#172B46]">{item.taskTitle}</strong> &middot; Worker:{' '}
+                              <strong className="text-[#172B46]">{item.workerName}</strong> &middot; Value:{' '}
+                              <strong className="font-mono text-[#172B46]">
+                                KES {Number(item.assignment?.agreedAmountKes || 0).toLocaleString()}
+                              </strong>
+                              {item.clientApprovedAt
+                                ? ` · Client Approved ${new Date(item.clientApprovedAt).toLocaleString()}`
+                                : ''}
+                            </p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setWorkspaceAssignmentId(item.assignmentId)}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 typo-button text-[#172B46] bg-[#F3F6FA] border border-slate-200 hover:bg-[#E9F2FF] rounded-md"
+                            >
+                              <ClipboardList className="w-3.5 h-3.5 text-[#1265C8]" />
+                              Inspect Workspace
+                            </button>
+                            {(canApprove || hasAction('approve')) ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleAdminReviewDecision(
+                                    item.assignmentId,
+                                    item.submission?.submissionId,
+                                    item.taskTitle,
+                                    'approve',
+                                    'Final Admin Approve & Complete'
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-3 py-1.5 typo-button text-white bg-[#15966B] hover:bg-emerald-700 rounded-md"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Final Approve &amp; Complete
+                              </button>
+                            ) : null}
+                            {(canSupervise || canApprove) ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleAdminReviewDecision(
+                                      item.assignmentId,
+                                      item.submission?.submissionId,
+                                      item.taskTitle,
+                                      'corrections_requested',
+                                      'Request Corrections'
+                                    )
+                                  }
+                                  className="px-3 py-1.5 typo-button text-[#B7791F] bg-amber-50 border border-amber-200 hover:bg-amber-100 rounded-md"
+                                >
+                                  Request Corrections
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleAdminReviewDecision(
+                                      item.assignmentId,
+                                      item.submission?.submissionId,
+                                      item.taskTitle,
+                                      'reject',
+                                      'Reject Deliverable'
+                                    )
+                                  }
+                                  className="px-3 py-1.5 typo-button text-[#D34552] bg-red-50 border border-red-200 hover:bg-red-100 rounded-md"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        {item.submission?.summary ? (
+                          <p className="typo-meta text-[#172B46] bg-[#F3F6FA] border border-slate-200 rounded p-3 whitespace-pre-line">
+                            {item.submission.summary}
+                          </p>
+                        ) : null}
+                        {item.submission?.deliverableUrl ? (
+                          <a
+                            href={item.submission.deliverableUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-mono text-[#1265C8] hover:underline"
+                          >
+                            Open External Deliverable URL <ExternalLink className="w-3 h-3" />
+                          </a>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           ) : subId === 'dispute_management' ? (
             filteredDisputes.length === 0 && filteredAssignments.length === 0 ? (
               <EmptyState
@@ -1905,7 +2201,7 @@ export function BidsAssignmentsView({
                       <tbody className="divide-y divide-slate-100">
                         {filteredStructuredProposals.map((p) => {
                           const pst = (p.status || '').toLowerCase();
-                          const isActionable = ['submitted', 'pending', 'under_review', 'shortlisted'].includes(pst);
+                          const isActionable = ['submitted', 'pending', 'under_review', 'shortlisted', 'clarification_requested'].includes(pst);
                           return (
                             <tr key={p.proposalId} className="hover:bg-slate-50">
                               <td className="px-4 py-3 max-w-xs">
@@ -2575,6 +2871,17 @@ export function BidsAssignmentsView({
                   <p className="text-[#75869D] whitespace-pre-wrap mt-0.5">
                     {inspectProposal.comments}
                   </p>
+                </div>
+              ) : null}
+              {inspectProposal.clarificationNote ? (
+                <div className="p-3 rounded bg-amber-50 border border-amber-200 space-y-1">
+                  <p className="font-semibold text-[#B7791F]">Clarification Requested</p>
+                  <p className="text-[#172B46] whitespace-pre-wrap">{inspectProposal.clarificationNote}</p>
+                  {inspectProposal.clarificationResponse ? (
+                    <p className="text-[#15966B] pt-1 border-t border-amber-200">
+                      <strong>Worker Response:</strong> {inspectProposal.clarificationResponse}
+                    </p>
+                  ) : null}
                 </div>
               ) : null}
             </div>

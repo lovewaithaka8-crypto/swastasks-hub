@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import nodemailer from 'nodemailer';
 import {
+  OFFICIAL_SENDER_DISPLAY_NAME,
   findEmailEventDefinition,
   normalizeCanonicalUrl,
   OFFICIAL_PLATFORM_URL,
@@ -20,6 +21,16 @@ import {
   firestoreQueryByField,
   firestoreSetDoc,
 } from '../firestoreRest.ts';
+import {
+  enqueueEmailJob,
+  executeQueuedEmailJob,
+  loadEmailDeliverySettings,
+  loadWhatsAppSupportFooterConfig,
+  processDueEmailQueueBatch,
+  resolveServerGmailAccessToken,
+  type EmailQueueJobRecord,
+  type QueueDispatchExecutorResult,
+} from './emailQueue.ts';
 
 export type EmailDeliveryStatus =
   | 'sent'
@@ -602,12 +613,12 @@ export async function loadEmailConfigSettings(idToken?: string): Promise<{
     val.replace(/swastaskorg@gmail\.com/gi, 'sswastasksorg@gmail.com');
 
   const defaults = {
-    senderDisplayName: serverConfig.emailSenderName || 'SWAS TASKS Organization',
+    senderDisplayName: serverConfig.emailSenderName || OFFICIAL_SENDER_DISPLAY_NAME,
     officialEmail: normalizeLegacyEmailRefs(serverConfig.officialPlatformEmail || 'sswastasksorg@gmail.com'),
     replyToEmail: normalizeLegacyEmailRefs(serverConfig.emailReplyTo || 'sswastasksorg@gmail.com'),
     signatureHtml:
-      '<p>Regards,<br /><strong>SWAS TASKS Organization</strong><br />sswastasksorg@gmail.com</p>',
-    footerText: 'SWAS TASKS Central Control Centre · Private Platform Administration',
+      '<p>Regards,<br /><strong>SWAS TASKS | Automated Notifications</strong><br />sswastasksorg@gmail.com</p>',
+    footerText: 'SWAS TASKS Automated Notification System · Private Platform Communications',
     logoUrl: '',
     hourlyLimit: 500,
     dailyLimit: 2500,
@@ -879,13 +890,18 @@ export async function sendPlatformEmail(params: {
   useTemplateOverride?: boolean;
 }): Promise<{ delivery: DeliveryResult; emailLog: EmailLogEntry | null }> {
   const status = getMessagingStatus();
-  const cfg = await loadEmailConfigSettings(params.idToken);
+  const [cfg, whatsappSupport, effectiveGmailToken] = await Promise.all([
+    loadEmailConfigSettings(params.idToken),
+    loadWhatsAppSupportFooterConfig(params.idToken),
+    resolveServerGmailAccessToken(params.gmailAccessToken),
+  ]);
 
-  const safeSenderName = sanitizeHeaderValue(cfg.senderDisplayName || 'SWAS TASKS Organization');
+  const safeSenderName = sanitizeHeaderValue(cfg.senderDisplayName || OFFICIAL_SENDER_DISPLAY_NAME);
   const officialEmail = normalizeEmailAddress(cfg.officialEmail || 'sswastasksorg@gmail.com');
   const replyToEmail = normalizeEmailAddress(cfg.replyToEmail || officialEmail);
 
-  const hasGmailOAuth = Boolean(params.gmailAccessToken && params.gmailAccessToken.trim());
+  const hasGmailOAuth = Boolean(effectiveGmailToken && effectiveGmailToken.trim());
+  const effectiveParamsGmailToken = effectiveGmailToken;
   const rawFromEmail = hasGmailOAuth
     ? officialEmail
     : status.emailProviderType === 'gmail_smtp'
@@ -1076,6 +1092,7 @@ export async function sendPlatformEmail(params: {
     signatureHtml: params.includeSignature !== false ? cfg.signatureHtml : undefined,
     includeSignature: params.includeSignature,
     vars: resolvedVars,
+    whatsappSupport,
   };
 
   const effectivePlainText = buildCorporateEmailPlainText(corporateTemplateInput);
@@ -1113,7 +1130,7 @@ export async function sendPlatformEmail(params: {
       error: attachmentError,
     };
   } else if (hasGmailOAuth) {
-    const tokenCheck = await inspectGmailOAuthToken(params.gmailAccessToken);
+    const tokenCheck = await inspectGmailOAuthToken(effectiveParamsGmailToken);
     if (!tokenCheck.authorized || !tokenCheck.hasGmailSendScope || !tokenCheck.matchesOfficialEmail) {
       const errMsg =
         tokenCheck.error ||
@@ -1161,7 +1178,7 @@ export async function sendPlatformEmail(params: {
         const gmailRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${params.gmailAccessToken!.trim()}`,
+            Authorization: `Bearer ${effectiveParamsGmailToken!.trim()}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({ raw: rawEncoded }),
@@ -1645,12 +1662,94 @@ export async function processDueScheduledEmails(
   return { processed, sent, failed };
 }
 
+export async function deliverQueueJobViaMessaging(
+  job: EmailQueueJobRecord,
+  idToken: string,
+  effectiveGmailToken?: string
+): Promise<QueueDispatchExecutorResult> {
+  const { delivery, emailLog } = await sendPlatformEmail({
+    toEmail: job.toEmail,
+    recipientName: job.recipientName,
+    recipientUid: job.recipientUid,
+    recipientType: job.recipientType,
+    ccEmails: job.ccEmails,
+    bccEmails: job.bccEmails,
+    subject: job.subject,
+    title: job.title,
+    greeting: job.greeting,
+    bodyText: job.bodyText,
+    bodyHtml: job.bodyHtml,
+    ctaLabel: job.ctaLabel,
+    ctaUrl: job.ctaUrl,
+    scope: job.scope,
+    department: job.department,
+    kind: job.kind,
+    eventType: job.eventType,
+    campaignId: job.campaignId,
+    batchId: job.batchId,
+    sourceRecord: job.sourceRecord,
+    triggeredByUid: job.triggeredByUid,
+    triggeredByEmail: job.triggeredByEmail,
+    idToken,
+    gmailAccessToken: effectiveGmailToken,
+    vars: job.vars,
+    categoryLabel: job.categoryLabel,
+    securityNote: job.securityNote,
+    footerText: job.footerText,
+    detailRows: job.detailRows,
+    persistLog: true,
+    skipDuplicateGuard: true,
+  });
+  return {
+    sent: delivery.sent,
+    status: delivery.status,
+    provider: delivery.provider,
+    providerMessageId: delivery.providerMessageId,
+    detail: delivery.detail,
+    error: delivery.error,
+    sentAt: delivery.sentAt,
+    emailLogId: emailLog?.emailLogId,
+  };
+}
+
+export async function processSwasMailQueueNow(params: {
+  idToken?: string;
+  gmailAccessToken?: string;
+  limit?: number;
+}): Promise<{ processed: number; sent: number; retried: number; deadLettered: number; skipped: number }> {
+  const execToken = params.idToken || latestAdminToken?.idToken;
+  if (!execToken) {
+    return { processed: 0, sent: 0, retried: 0, deadLettered: 0, skipped: 0 };
+  }
+  return processDueEmailQueueBatch({
+    idToken: execToken,
+    gmailAccessToken: params.gmailAccessToken,
+    limit: params.limit,
+    transportFn: (job, token) => deliverQueueJobViaMessaging(job, execToken, token),
+  });
+}
+
+export async function retrySwasMailQueueItem(params: {
+  queueId: string;
+  idToken: string;
+  gmailAccessToken?: string;
+}) {
+  return executeQueuedEmailJob({
+    queueId: params.queueId,
+    idToken: params.idToken,
+    gmailAccessToken: params.gmailAccessToken,
+    ignoreScheduleWait: true,
+    transportFn: (job, token) => deliverQueueJobViaMessaging(job, params.idToken, token),
+  });
+}
+
 let schedulerInterval: ReturnType<typeof setInterval> | null = null;
 
 export function startEmailSchedulerLoop(intervalMs = 30_000): void {
   if (schedulerInterval) return;
   schedulerInterval = setInterval(() => {
     void processDueScheduledEmails().catch(() => undefined);
+    void processSwasMailQueueNow({}).catch(() => undefined);
   }, intervalMs);
 }
 
@@ -1870,6 +1969,13 @@ export async function syncBufferedWebhookEvents(idToken: string): Promise<number
   return updatedCount;
 }
 
+export interface TriggerWorkflowEmailResult {
+  sent: boolean;
+  skipped: boolean;
+  queued: boolean;
+  status: string;
+}
+
 export async function triggerAutomaticWorkflowEmail(params: {
   toEmail?: string;
   recipientName?: string;
@@ -1877,12 +1983,17 @@ export async function triggerAutomaticWorkflowEmail(params: {
   recipientType?: 'user' | 'worker' | 'client' | 'admin';
   department: string;
   eventType: string;
-  subject: string;
-  title: string;
+  subject?: string;
+  title?: string;
   greeting?: string;
-  bodyText: string;
+  bodyText?: string;
   ctaLabel?: string;
   ctaUrl?: string;
+  subjectOverride?: string;
+  titleOverride?: string;
+  bodyOverride?: string;
+  ctaLabelOverride?: string;
+  ctaUrlOverride?: string;
   sourceRecord: string;
   idempotencyKey: string;
   triggeredByUid: string;
@@ -1893,8 +2004,17 @@ export async function triggerAutomaticWorkflowEmail(params: {
   categoryLabel?: string;
   securityNote?: string;
   detailRows?: EmailSummaryDetailRow[];
-}): Promise<void> {
-  if (!params.toEmail || !params.toEmail.includes('@')) return;
+  queueOnly?: boolean;
+}): Promise<TriggerWorkflowEmailResult> {
+  if (!params.toEmail || !params.toEmail.includes('@')) {
+    return { sent: false, skipped: true, queued: false, status: 'invalid_email' };
+  }
+  const effectiveSubject = params.subjectOverride || params.subject || 'SWAS TASKS Notification';
+  const effectiveTitle = params.titleOverride || params.title || effectiveSubject;
+  const effectiveBodyText = params.bodyOverride || params.bodyText || '';
+  const effectiveCtaLabel = params.ctaLabelOverride || params.ctaLabel;
+  const effectiveCtaUrl = params.ctaUrlOverride || params.ctaUrl;
+
   try {
     const cfg = await loadEmailConfigSettings(params.idToken);
     const eventDef = findEmailEventDefinition(params.eventType);
@@ -1902,24 +2022,75 @@ export async function triggerAutomaticWorkflowEmail(params: {
       cfg.notificationRules[params.eventType] === false ||
       (eventDef && cfg.notificationRules[eventDef.id] === false)
     ) {
-      return;
+      return { sent: false, skipped: true, queued: false, status: 'rule_disabled' };
     }
-    await sendPlatformEmail({
+    const scope =
+      eventDef?.scope ||
+      (params.department === 'api_management' || params.department === 'activity_logs'
+        ? 'control_centre'
+        : 'public_website');
+
+    const execToken = params.idToken || latestAdminToken?.idToken;
+    if (execToken) {
+      const enqueued = await enqueueEmailJob({
+        toEmail: params.toEmail,
+        recipientName: params.recipientName,
+        recipientUid: params.recipientUid,
+        recipientType: params.recipientType,
+        scope,
+        department: params.department,
+        kind: 'automatic',
+        eventType: params.eventType,
+        subject: effectiveSubject,
+        title: effectiveTitle,
+        greeting: params.greeting,
+        bodyText: effectiveBodyText,
+        ctaLabel: effectiveCtaLabel,
+        ctaUrl: effectiveCtaUrl,
+        categoryLabel: params.categoryLabel,
+        securityNote: params.securityNote,
+        detailRows: params.detailRows,
+        vars: params.vars,
+        sourceRecord: params.sourceRecord,
+        idempotencyKey: params.idempotencyKey,
+        triggeredByUid: params.triggeredByUid,
+        triggeredByEmail: params.triggeredByEmail,
+        idToken: execToken,
+      });
+
+      if (enqueued.deduplicated) {
+        return { sent: false, skipped: true, queued: false, status: 'duplicate_blocked' };
+      }
+      if (params.queueOnly) {
+        return { sent: false, skipped: false, queued: true, status: 'pending' };
+      }
+
+      const execRes = await executeQueuedEmailJob({
+        queueId: enqueued.job.queueId,
+        idToken: execToken,
+        gmailAccessToken: params.gmailAccessToken,
+        transportFn: (job, resolvedGmail) => deliverQueueJobViaMessaging(job, execToken, resolvedGmail),
+      });
+      return {
+        sent: execRes.outcome === 'sent',
+        skipped: execRes.outcome === 'skipped_by_preference',
+        queued: execRes.outcome === 'retry_scheduled' || execRes.outcome === 'locked_or_unavailable',
+        status: execRes.outcome,
+      };
+    }
+
+    const { delivery } = await sendPlatformEmail({
       toEmail: params.toEmail,
       recipientName: params.recipientName,
       recipientUid: params.recipientUid,
       recipientType: params.recipientType,
-      subject: params.subject,
-      title: params.title,
+      subject: effectiveSubject,
+      title: effectiveTitle,
       greeting: params.greeting,
-      bodyText: params.bodyText,
-      ctaLabel: params.ctaLabel,
-      ctaUrl: params.ctaUrl,
-      scope:
-        eventDef?.scope ||
-        (params.department === 'api_management' || params.department === 'activity_logs'
-          ? 'control_centre'
-          : 'public_website'),
+      bodyText: effectiveBodyText,
+      ctaLabel: effectiveCtaLabel,
+      ctaUrl: effectiveCtaUrl,
+      scope,
       department: params.department,
       kind: 'automatic',
       eventType: params.eventType,
@@ -1936,10 +2107,19 @@ export async function triggerAutomaticWorkflowEmail(params: {
       persistLog: true,
       skipDuplicateGuard: false,
     });
+    return {
+      sent: delivery.sent,
+      skipped: delivery.status === 'duplicate_blocked',
+      queued: false,
+      status: delivery.status,
+    };
   } catch (err) {
     console.error(`Workflow email failed (${params.eventType}):`, err);
+    return { sent: false, skipped: false, queued: false, status: 'failed' };
   }
 }
+
+export { loadEmailDeliverySettings };
 
 export async function sendInvitationEmail(params: {
   toEmail: string;

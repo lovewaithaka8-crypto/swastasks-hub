@@ -42,7 +42,9 @@ import {
 import {
   apiFetch,
   buildEmailPreviewSrcDoc,
+  fetchSwasMailQueueData,
   savePlatformSettingsSection,
+  saveSwasMailRuntimeSettings,
   sendMaintenanceNoticeEmail,
   sendTemplateTestEmail,
 } from '../../services/firestoreService';
@@ -169,6 +171,13 @@ export function CentralEmailSettingsPanel({
   const [loadingStatus, setLoadingStatus] = useState(true);
   const [savingSettings, setSavingSettings] = useState(false);
 
+  // SWAS MAIL Runtime Queue & Retry Controls
+  const [maxRetries, setMaxRetries] = useState(4);
+  const [backoffBaseSeconds, setBackoffBaseSeconds] = useState(60);
+  const [lockTtlSeconds, setLockTtlSeconds] = useState(180);
+  const [queueBatchSize, setQueueBatchSize] = useState(25);
+  const [savingRuntime, setSavingRuntime] = useState(false);
+
   // Test email state
   const [testRecipient, setTestRecipient] = useState(adminProfile?.email || '');
   const [testSubject, setTestSubject] = useState(
@@ -294,8 +303,17 @@ export function CentralEmailSettingsPanel({
   const fetchEmailStatus = useCallback(async () => {
     setLoadingStatus(true);
     try {
-      const res = await apiFetch<EmailStatusApiResponse>('/api/v1/admin/email/status');
+      const [res, qData] = await Promise.all([
+        apiFetch<EmailStatusApiResponse>('/api/v1/admin/email/status'),
+        fetchSwasMailQueueData().catch(() => null),
+      ]);
       setStatusData(res);
+      if (qData?.runtimeSettings) {
+        setMaxRetries(qData.runtimeSettings.maxRetries);
+        setBackoffBaseSeconds(qData.runtimeSettings.backoffBaseSeconds);
+        setLockTtlSeconds(qData.runtimeSettings.lockTtlSeconds);
+        setQueueBatchSize(qData.runtimeSettings.queueBatchSize);
+      }
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -309,6 +327,36 @@ export function CentralEmailSettingsPanel({
   useEffect(() => {
     void fetchEmailStatus();
   }, [fetchEmailStatus, gmailConn.connected]);
+
+  const handleSaveRuntimeSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingRuntime(true);
+    setFeedback(null);
+    try {
+      await saveSwasMailRuntimeSettings({
+        senderDisplayName: senderDisplayName.trim() || OFFICIAL_SENDER_DISPLAY_NAME,
+        replyToEmail: replyToEmail.trim().toLowerCase() || OFFICIAL_REPLY_TO_EMAIL,
+        maxRetries: Math.min(10, Math.max(1, Number(maxRetries) || 4)),
+        backoffBaseSeconds: Math.min(3600, Math.max(10, Number(backoffBaseSeconds) || 60)),
+        lockTtlSeconds: Math.min(1800, Math.max(30, Number(lockTtlSeconds) || 180)),
+        queueBatchSize: Math.min(100, Math.max(1, Number(queueBatchSize) || 25)),
+        hourlyLimit: Math.max(10, Number(hourlyLimit) || 120),
+        dailyLimit: Math.max(50, Number(dailyLimit) || 1000),
+      });
+      setFeedback({
+        type: 'ok',
+        text: 'SWAS MAIL runtime retry, backoff, lock TTL, and batch settings saved to Firestore emailSettings/default.',
+      });
+      void fetchEmailStatus();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save runtime settings.',
+      });
+    } finally {
+      setSavingRuntime(false);
+    }
+  };
 
   const activeScopeEvents = useMemo(() => {
     const base =
@@ -1286,6 +1334,79 @@ export function CentralEmailSettingsPanel({
           </div>
         </div>
       </div>
+
+      {/* SWAS MAIL Queue Retry, Backoff & Concurrency Settings */}
+      <form
+        onSubmit={handleSaveRuntimeSettings}
+        className="bg-white border border-slate-200 rounded-lg p-6 space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="typo-card-heading text-[#172B46]">
+              SWAS MAIL Queue, Retry &amp; Concurrency Engine
+            </h2>
+            <p className="typo-meta text-[#75869D]">
+              Persisted in <span className="font-mono">emailSettings/default</span>. Governs atomic lease locking,
+              exponential retry backoff, and dead-letter escalation.
+            </p>
+          </div>
+          <button
+            type="submit"
+            disabled={!canEdit || savingRuntime}
+            className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-50 whitespace-nowrap"
+          >
+            <Save className="w-4 h-4" />
+            {savingRuntime ? 'Saving Engine Config...' : 'Save Queue & Retry Config'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label className="block typo-label text-[#172B46] mb-1">Max Retries Before Dead Letter</label>
+            <input
+              type="number"
+              min={1}
+              max={10}
+              value={maxRetries}
+              onChange={(e) => setMaxRetries(Number(e.target.value) || 4)}
+              className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
+            />
+          </div>
+          <div>
+            <label className="block typo-label text-[#172B46] mb-1">Backoff Base Delay (Seconds)</label>
+            <input
+              type="number"
+              min={10}
+              max={3600}
+              value={backoffBaseSeconds}
+              onChange={(e) => setBackoffBaseSeconds(Number(e.target.value) || 60)}
+              className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
+            />
+          </div>
+          <div>
+            <label className="block typo-label text-[#172B46] mb-1">Worker Lease Lock TTL (Seconds)</label>
+            <input
+              type="number"
+              min={30}
+              max={1800}
+              value={lockTtlSeconds}
+              onChange={(e) => setLockTtlSeconds(Number(e.target.value) || 180)}
+              className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
+            />
+          </div>
+          <div>
+            <label className="block typo-label text-[#172B46] mb-1">Batch Size per Sweep</label>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={queueBatchSize}
+              onChange={(e) => setQueueBatchSize(Number(e.target.value) || 25)}
+              className="w-full px-3 py-2 typo-input tabular-nums border border-slate-300 rounded-md"
+            />
+          </div>
+        </div>
+      </form>
 
       {/* Quick Operational Dispatchers: Test Email & Maintenance Notice Broadcast */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

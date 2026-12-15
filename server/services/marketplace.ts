@@ -21,6 +21,7 @@ import {
   getCachedAdminIdToken,
   triggerAutomaticWorkflowEmail,
 } from './messaging.ts';
+import { OFFICIAL_PLATFORM_EMAIL } from '../../src/config/platformIdentity.ts';
 import {
   ensureEntityUniversalLink,
   resolveEntityTargetAndCanonicalUrl,
@@ -593,6 +594,225 @@ export async function notifyTaskPublishedWorkflow(params: {
     idempotencyKey: `task_pub_${taskId}_${params.task.updatedAt || ''}`,
     triggeredByUid: params.clientUid,
     triggeredByEmail: params.clientEmail,
+    idToken: params.idToken,
+  }).catch(() => undefined);
+
+  // Dispatch optional task_created_recommendation alerts to opted-in active workers (bounded batch)
+  const taskSkills = Array.isArray(params.task.skills)
+    ? params.task.skills.map((s) => String(s).toLowerCase()).filter(Boolean)
+    : [];
+  const taskCat = String(params.task.category || '').toLowerCase();
+  const users = await firestoreListCollection('users', params.idToken, 150).catch(() => []);
+  const matchingWorkers = users
+    .filter((u) => {
+      if (u.status !== 'active' || typeof u.email !== 'string' || !u.email.includes('@')) return false;
+      const uid = String(u.uid || u.id || '');
+      if (!uid || uid === params.clientUid) return false;
+      const acct = String(u.accountType || '');
+      if (acct !== 'worker' && acct !== 'hybrid') return false;
+      if (taskSkills.length === 0) return true;
+      const wSkills = Array.isArray(u.skills) ? u.skills.map((s) => String(s).toLowerCase()) : [];
+      const wSpec = String(u.specialization || u.professionalTitle || '').toLowerCase();
+      return (
+        wSkills.some((ws) => taskSkills.some((ts) => ws.includes(ts) || ts.includes(ws))) ||
+        (taskCat && wSpec.includes(taskCat)) ||
+        wSkills.length === 0
+      );
+    })
+    .slice(0, 35);
+
+  for (const w of matchingWorkers) {
+    const wUid = String(w.uid || w.id || '');
+    const wEmail = String(w.email).trim().toLowerCase();
+    const wName = String(w.fullName || 'Specialist');
+    void triggerAutomaticWorkflowEmail({
+      toEmail: wEmail,
+      recipientName: wName,
+      recipientUid: wUid,
+      recipientType: 'worker',
+      department: 'task_monitoring',
+      eventType: 'task_created_recommendation',
+      subject: `SWAS TASKS – New Matching Job: ${taskTitle} (KES ${budgetKes.toLocaleString()})`,
+      title: 'New Matching Job Published',
+      greeting: `Hello ${wName},`,
+      bodyText: `A new task "${taskTitle}" (ID: ${taskId}, Budget: KES ${budgetKes.toLocaleString()}) matching your profile is open for proposals. Submission deadline: ${deadline}.`,
+      ctaLabel: 'View Job & Apply →',
+      ctaUrl: taskUrl,
+      vars: {
+        DISPLAY_NAME: wName,
+        WORKER_NAME: wName,
+        TASK_TITLE: taskTitle,
+        TASK_ID: taskId,
+        AMOUNT: budgetKes.toLocaleString(),
+        CURRENCY: 'KES',
+        SUBMISSION_DEADLINE: deadline,
+        LINK: taskUrl,
+      },
+      sourceRecord: `tasks/${taskId}`,
+      idempotencyKey: `task_rec_${taskId}_${wUid}`,
+      triggeredByUid: params.clientUid,
+      triggeredByEmail: params.clientEmail,
+      idToken: params.idToken,
+    }).catch(() => undefined);
+  }
+}
+
+export async function notifyPortalStateChangedWorkflow(params: {
+  task: Record<string, unknown>;
+  portalState: 'opened' | 'paused' | 'closed';
+  actorUid: string;
+  actorEmail: string;
+  idToken: string;
+}): Promise<void> {
+  const taskId = String(params.task.taskId || params.task.id || '');
+  if (!taskId) return;
+  const taskTitle = String(params.task.title || taskId);
+  const taskUrl = buildPublicTaskUrl(taskId);
+  const eventType =
+    params.portalState === 'opened'
+      ? 'application_portal_opened'
+      : params.portalState === 'paused'
+      ? 'application_portal_paused'
+      : 'application_portal_closed';
+  const stateLabel =
+    params.portalState === 'opened' ? 'OPEN' : params.portalState === 'paused' ? 'PAUSED' : 'CLOSED';
+  const timeBucket = String(params.task.updatedAt || new Date().toISOString()).slice(0, 19);
+
+  const clientId = String(params.task.clientId || '');
+  if (clientId && clientId !== 'platform_swas' && clientId !== 'platform_admin') {
+    const clientInfo = await lookupUserEmailAndName(clientId, params.idToken);
+    if (clientInfo.email) {
+      void triggerAutomaticWorkflowEmail({
+        toEmail: clientInfo.email,
+        recipientName: clientInfo.name,
+        recipientUid: clientId,
+        recipientType: 'client',
+        department: 'task_monitoring',
+        eventType,
+        subject: `SWAS TASKS – Applications ${stateLabel}: ${taskTitle}`,
+        title: `Application Portal ${stateLabel}`,
+        greeting: `Hello ${clientInfo.name},`,
+        bodyText: `The application portal for your task "${taskTitle}" (${taskId}) is now ${stateLabel}.`,
+        ctaLabel: 'Manage Task →',
+        ctaUrl: taskUrl,
+        vars: {
+          DISPLAY_NAME: clientInfo.name,
+          TASK_TITLE: taskTitle,
+          TASK_ID: taskId,
+          LINK: taskUrl,
+        },
+        sourceRecord: `tasks/${taskId}`,
+        idempotencyKey: `portal_${taskId}_${params.portalState}_client_${timeBucket}`,
+        triggeredByUid: params.actorUid,
+        triggeredByEmail: params.actorEmail,
+        idToken: params.idToken,
+      }).catch(() => undefined);
+    }
+  }
+
+  // Notify pending / shortlisted applicants if applications are paused, closed, or reopened
+  const [proposals, bids] = await Promise.all([
+    firestoreQueryByField('task_proposals', 'taskId', 'EQUAL', taskId, params.idToken, 100).catch(() => []),
+    firestoreQueryByField('bids', 'taskId', 'EQUAL', taskId, params.idToken, 100).catch(() => []),
+  ]);
+  const seenUids = new Set<string>();
+  for (const p of [...proposals, ...bids]) {
+    const wUid = String(p.workerUid || '');
+    const st = String(p.status || '').toLowerCase();
+    if (!wUid || seenUids.has(wUid) || st === 'withdrawn' || st === 'rejected') continue;
+    seenUids.add(wUid);
+    const wInfo = await lookupUserEmailAndName(wUid, params.idToken);
+    if (!wInfo.email) continue;
+    void triggerAutomaticWorkflowEmail({
+      toEmail: wInfo.email,
+      recipientName: wInfo.name,
+      recipientUid: wUid,
+      recipientType: 'worker',
+      department: 'task_monitoring',
+      eventType,
+      subject: `SWAS TASKS – Applications ${stateLabel}: ${taskTitle}`,
+      title: `Task Application Portal ${stateLabel}`,
+      greeting: `Hello ${wInfo.name},`,
+      bodyText: `The application portal for "${taskTitle}" (${taskId}), where you submitted a proposal, is now ${stateLabel}.`,
+      ctaLabel: 'Open Proposal Status →',
+      ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/bids`,
+      vars: {
+        DISPLAY_NAME: wInfo.name,
+        WORKER_NAME: wInfo.name,
+        TASK_TITLE: taskTitle,
+        TASK_ID: taskId,
+        LINK: `${OFFICIAL_PLATFORM_URL}/worker/bids`,
+      },
+      sourceRecord: `tasks/${taskId}`,
+      idempotencyKey: `portal_${taskId}_${params.portalState}_${wUid}_${timeBucket}`,
+      triggeredByUid: params.actorUid,
+      triggeredByEmail: params.actorEmail,
+      idToken: params.idToken,
+    }).catch(() => undefined);
+  }
+}
+
+export async function notifyDisputeOpenedWorkflow(params: {
+  disputeId: string;
+  taskId: string;
+  taskTitle: string;
+  reason: string;
+  clientUid?: string;
+  workerUid?: string;
+  openedByUid: string;
+  openedByEmail: string;
+  idToken: string;
+}): Promise<void> {
+  const uids = Array.from(
+    new Set([params.clientUid || '', params.workerUid || ''].filter((u) => u && u !== 'platform_swas' && u !== 'platform_admin'))
+  );
+  for (const uid of uids) {
+    const info = await lookupUserEmailAndName(uid, params.idToken);
+    if (!info.email) continue;
+    void triggerAutomaticWorkflowEmail({
+      toEmail: info.email,
+      recipientName: info.name,
+      recipientUid: uid,
+      recipientType: uid === params.clientUid ? 'client' : 'worker',
+      department: 'bids_assignments',
+      eventType: 'dispute_opened',
+      subject: `SWAS TASKS – Formal Dispute Opened: ${params.taskTitle}`,
+      title: 'Formal Task Dispute Opened',
+      greeting: `Hello ${info.name},`,
+      bodyText: `Dispute ${params.disputeId} was opened on "${params.taskTitle}". Reason: ${params.reason}. Funds remain safely safeguarded while SWAS TASKS Arbitration reviews the record.`,
+      ctaLabel: 'Review Dispute →',
+      ctaUrl: `${OFFICIAL_PLATFORM_URL}/disputes/${params.disputeId}`,
+      vars: {
+        DISPLAY_NAME: info.name,
+        TASK_TITLE: params.taskTitle,
+        TASK_ID: params.taskId,
+        LINK: `${OFFICIAL_PLATFORM_URL}/disputes/${params.disputeId}`,
+      },
+      sourceRecord: `disputes/${params.disputeId}`,
+      idempotencyKey: `dispute_open_${params.disputeId}_${uid}`,
+      triggeredByUid: params.openedByUid,
+      triggeredByEmail: params.openedByEmail,
+      idToken: params.idToken,
+    }).catch(() => undefined);
+  }
+
+  // Notify platform operations desk if configured
+  void triggerAutomaticWorkflowEmail({
+    toEmail: OFFICIAL_PLATFORM_EMAIL,
+    recipientName: 'SWAS TASKS Arbitration Desk',
+    recipientType: 'admin',
+    department: 'bids_assignments',
+    eventType: 'dispute_opened',
+    subject: `SWAS TASKS Operations – Dispute Opened (${params.disputeId})`,
+    title: 'New Dispute Escalated for Arbitration',
+    greeting: 'Hello Arbitration Team,',
+    bodyText: `Dispute ${params.disputeId} opened on "${params.taskTitle}" (${params.taskId}) by ${params.openedByEmail}. Reason: ${params.reason}`,
+    ctaLabel: 'Open Control Centre →',
+    ctaUrl: `${OFFICIAL_PLATFORM_URL}/control-centre#/bids_assignments/dispute_management`,
+    sourceRecord: `disputes/${params.disputeId}`,
+    idempotencyKey: `dispute_open_${params.disputeId}_ops`,
+    triggeredByUid: params.openedByUid,
+    triggeredByEmail: params.openedByEmail,
     idToken: params.idToken,
   }).catch(() => undefined);
 }

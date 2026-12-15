@@ -70,6 +70,7 @@ interface AuthContextValue {
   clientProfile: ClientAccount | null;
   accountStatusInfo: AccountStatusInfo | null;
   isSuperAdmin: boolean;
+  isHybridAccount: boolean;
   canManageStaff: boolean;
   primaryDepartment: EightDepartmentId | null;
   loading: boolean;
@@ -266,7 +267,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               }
               setAdminProfile(null);
               setUserProfile(syncedUser);
-              if (role === 'client') {
+              if (role === 'client' || userData.accountType === 'hybrid') {
                 const clientSnap = await getDoc(doc(db, 'clients', user.uid)).catch(() => null);
                 setClientProfile(clientSnap?.exists() ? (clientSnap.data() as ClientAccount) : null);
               }
@@ -855,6 +856,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         adminProfile.actions?.includes('manage'))
   );
 
+  const isHybridAccount = Boolean(userProfile?.accountType === 'hybrid');
+
   return (
     <AuthContext.Provider
       value={{
@@ -866,6 +869,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         clientProfile,
         accountStatusInfo,
         isSuperAdmin,
+        isHybridAccount,
         canManageStaff,
         primaryDepartment,
         loading,

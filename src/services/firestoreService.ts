@@ -470,7 +470,9 @@ export async function updateAssignmentStatus(
   assignmentId: string,
   status:
     | 'active'
+    | 'in_progress'
     | 'submitted'
+    | 'under_admin_review'
     | 'revision_requested'
     | 'approved'
     | 'completed'
@@ -510,10 +512,10 @@ export async function reviewBidDecision(
 export async function reviewWorkSubmission(
   actor: AdminUser,
   submissionId: string,
-  status: 'submitted' | 'revision_requested' | 'approved' | 'rejected',
+  status: 'submitted' | 'under_admin_review' | 'revision_requested' | 'approved' | 'rejected',
   reviewerNote?: string
 ): Promise<void> {
-  if (status === 'submitted') {
+  if (status === 'submitted' || status === 'under_admin_review') {
     const path = `work_submissions/${submissionId}`;
     try {
       await updateDoc(doc(db, 'work_submissions', submissionId), {
@@ -1282,6 +1284,120 @@ export async function retryEmailLog(emailLogId: string): Promise<{
   return apiFetch(`/api/v1/admin/email/logs/${emailLogId}/retry`, { method: 'POST' });
 }
 
+export interface SwasMailQueueResponse {
+  queue: import('../types/admin').EmailQueueRecord[];
+  failures: import('../types/admin').EmailFailureRecord[];
+  events: import('../types/admin').EmailEventRecord[];
+  reports: import('../types/admin').EmailDeliveryReportRecord[];
+  runtimeSettings: import('../types/admin').EmailRuntimeSettingsRecord;
+}
+
+export async function fetchSwasMailQueueData(): Promise<SwasMailQueueResponse> {
+  return apiFetch<SwasMailQueueResponse>('/api/v1/admin/email/queue');
+}
+
+export async function processSwasMailQueue(batchSize?: number): Promise<{
+  claimed: number;
+  sent: number;
+  retrying: number;
+  deadLettered: number;
+  skipped: number;
+  scheduledProcessed: number;
+}> {
+  return apiFetch('/api/v1/admin/email/queue/process', {
+    method: 'POST',
+    body: JSON.stringify(batchSize ? { batchSize } : {}),
+  });
+}
+
+export async function retrySwasMailQueueJob(queueId: string): Promise<{
+  status: string;
+  detail: string;
+  failureId?: string;
+}> {
+  return apiFetch(`/api/v1/admin/email/queue/${encodeURIComponent(queueId)}/retry`, {
+    method: 'POST',
+  });
+}
+
+export async function cancelSwasMailQueueJob(queueId: string): Promise<{
+  job: import('../types/admin').EmailQueueRecord;
+}> {
+  return apiFetch(`/api/v1/admin/email/queue/${encodeURIComponent(queueId)}/cancel`, {
+    method: 'POST',
+  });
+}
+
+export async function saveSwasMailRuntimeSettings(payload: {
+  senderDisplayName?: string;
+  replyToEmail?: string;
+  maxRetries?: number;
+  backoffBaseSeconds?: number;
+  lockTtlSeconds?: number;
+  queueBatchSize?: number;
+  hourlyLimit?: number;
+  dailyLimit?: number;
+}): Promise<{ runtimeSettings: import('../types/admin').EmailRuntimeSettingsRecord }> {
+  return apiFetch('/api/v1/admin/email/settings/runtime', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function broadcastSwasMailAnnouncement(payload: {
+  audience: 'all_users' | 'all_clients' | 'all_workers' | 'all_staff' | 'super_admins';
+  mandatory: boolean;
+  subject: string;
+  title: string;
+  bodyText: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+}): Promise<{
+  broadcastId: string;
+  audience: string;
+  mandatory: boolean;
+  eventType: string;
+  targetedCount: number;
+  sentCount: number;
+  queuedOrRetryingCount: number;
+  skippedOptOutCount: number;
+  failedCount: number;
+}> {
+  return apiFetch('/api/v1/admin/email/announcements', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function triggerDeadlineReminderSweep(withinHours = 24): Promise<{
+  checkedAssignments: number;
+  dispatched: number;
+}> {
+  return apiFetch('/api/v1/admin/email/deadlines/sweep', {
+    method: 'POST',
+    body: JSON.stringify({ withinHours }),
+  });
+}
+
+export async function fetchUserEmailPreferences(): Promise<{
+  preferences: import('../types/admin').EmailPreferenceRecord;
+}> {
+  return apiFetch('/api/v1/public/email/preferences');
+}
+
+export async function updateUserEmailPreferences(payload: {
+  taskRecommendations?: boolean;
+  platformAnnouncements?: boolean;
+  promotionalEmails?: boolean;
+}): Promise<{
+  preferences: import('../types/admin').EmailPreferenceRecord;
+}> {
+  return apiFetch('/api/v1/public/email/preferences', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
 // --- Unified Marketplace & Public Website Services ---
 
 export interface FilterClause {
@@ -1542,6 +1658,11 @@ export async function createClientTask(payload: {
   skills: string[];
   budgetKes: number;
   deadline?: string;
+  expectedCompletionPeriod?: string;
+  requiredQualifications?: string | string[];
+  paymentArrangement?: PaymentArrangement;
+  advanceAmountKes?: number;
+  paymentConditions?: string;
   saveAsDraft?: boolean;
   expectedDeliveryFormat?: string;
   additionalInstructions?: string;
@@ -1576,6 +1697,7 @@ export async function respondToBid(
 
 export async function submitAssignmentWork(payload: {
   assignmentId: string;
+  title?: string;
   summary: string;
   deliverableUrl?: string;
   documentIds?: string[];
@@ -1667,7 +1789,11 @@ export async function createAdminJob(payload: {
   clientId?: string;
   clientName?: string;
   deadline?: string;
-  status?: 'draft' | 'pending' | 'published' | 'active';
+  expectedCompletionPeriod?: string;
+  requiredQualifications?: string | string[];
+  expectedDeliveryFormat?: string;
+  additionalInstructions?: string;
+  status?: 'draft' | 'pending' | 'published' | 'open_for_proposals' | 'active';
   paymentArrangement: PaymentArrangement;
   advanceAmountKes?: number;
   paymentConditions?: string;
@@ -1700,6 +1826,12 @@ export async function updateAdminJob(
     clientId?: string;
     clientName?: string;
     deadline?: string;
+    expectedCompletionPeriod?: string;
+    requiredQualifications?: string | string[];
+    expectedDeliveryFormat?: string;
+    additionalInstructions?: string;
+    applicationsPaused?: boolean;
+    applicationsClosed?: boolean;
     status?: TaskRecord['status'];
     paymentArrangement?: PaymentArrangement;
     advanceAmountKes?: number;
@@ -2437,10 +2569,23 @@ export async function updateClientTask(
     skills?: string[];
     budgetKes?: number;
     deadline?: string;
+    expectedCompletionPeriod?: string;
+    requiredQualifications?: string | string[];
+    paymentArrangement?: PaymentArrangement;
+    advanceAmountKes?: number;
+    paymentConditions?: string;
+    applicationsPaused?: boolean;
+    applicationsClosed?: boolean;
     expectedDeliveryFormat?: string;
     additionalInstructions?: string;
     referenceAttachments?: TaskAttachmentMeta[];
-    status?: 'draft' | 'published' | 'open_for_proposals' | 'cancelled';
+    status?:
+      | 'draft'
+      | 'published'
+      | 'open_for_proposals'
+      | 'paused'
+      | 'closed_for_applications'
+      | 'cancelled';
   }
 ): Promise<{ task: TaskRecord; universalLink?: UniversalLinkRecord | null }> {
   return apiFetch(`/api/v1/marketplace/tasks/${encodeURIComponent(taskId)}`, {
@@ -2458,8 +2603,14 @@ export async function fetchMarketplaceTaskDetail(taskId: string): Promise<{
   return apiFetch(`/api/v1/marketplace/tasks/${encodeURIComponent(taskId)}/detail`);
 }
 
-export async function fetchMarketplaceProposals(taskId?: string): Promise<TaskProposal[]> {
-  const qs = taskId ? `?taskId=${encodeURIComponent(taskId)}` : '';
+export async function fetchMarketplaceProposals(
+  taskId?: string,
+  scope?: 'client' | 'worker'
+): Promise<TaskProposal[]> {
+  const params = new URLSearchParams();
+  if (taskId) params.set('taskId', taskId);
+  if (scope) params.set('scope', scope);
+  const qs = params.toString() ? `?${params.toString()}` : '';
   const data = await apiFetch<{ proposals: TaskProposal[] }>(`/api/v1/marketplace/proposals${qs}`);
   return Array.isArray(data.proposals) ? data.proposals : [];
 }
@@ -2491,12 +2642,38 @@ export async function updateStructuredProposal(
     estimatedDeliveryTime?: string;
     estimatedDeliveryDays?: number;
     comments?: string;
+    clarificationResponse?: string;
     attachmentIds?: string[];
     withdraw?: boolean;
   }
 ): Promise<{ proposal: TaskProposal }> {
   return apiFetch(`/api/v1/marketplace/proposals/${encodeURIComponent(proposalId)}`, {
     method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function respondToProposal(
+  proposalId: string,
+  payload: {
+    action: 'accept' | 'reject' | 'shortlist' | 'request_clarification';
+    reason?: string;
+    clarificationMessage?: string;
+    agreedAmountKes?: number;
+    deadline?: string;
+    paymentArrangement?: PaymentArrangement;
+    advanceAmountKes?: number;
+    paymentConditions?: string;
+  }
+): Promise<{
+  ok: boolean;
+  status?: string;
+  proposal?: TaskProposal;
+  assignment?: AssignmentRecord | null;
+  rejectedCount?: number;
+}> {
+  return apiFetch(`/api/v1/marketplace/proposals/${encodeURIComponent(proposalId)}/respond`, {
+    method: 'POST',
     body: JSON.stringify(payload),
   });
 }
@@ -2567,14 +2744,29 @@ export async function fetchAssignmentWorkspace(
   return apiFetch(`/api/v1/marketplace/assignments/${encodeURIComponent(assignmentId)}/workspace`);
 }
 
+export async function startAssignmentWork(
+  assignmentId: string
+): Promise<{ ok: boolean; assignment: AssignmentRecord }> {
+  return apiFetch(`/api/v1/marketplace/assignments/${encodeURIComponent(assignmentId)}/start`, {
+    method: 'POST',
+  });
+}
+
 export async function updateAssignmentWorkspaceStatus(
   assignmentId: string,
   status: 'in_progress' | 'disputed' | 'cancelled',
-  note?: string
-): Promise<{ ok: boolean; status: string }> {
+  note?: string,
+  progressPercent?: number,
+  progressNote?: string
+): Promise<{ ok: boolean; status: string; progressPercent?: number }> {
   return apiFetch(`/api/v1/marketplace/assignments/${encodeURIComponent(assignmentId)}/status`, {
     method: 'PATCH',
-    body: JSON.stringify({ status, ...(note ? { note } : {}) }),
+    body: JSON.stringify({
+      status,
+      ...(note ? { note } : {}),
+      ...(progressPercent !== undefined ? { progressPercent } : {}),
+      ...(progressNote !== undefined ? { progressNote } : {}),
+    }),
   });
 }
 
@@ -2599,7 +2791,9 @@ export async function submitWorkspaceReview(payload: {
   ok: boolean;
   review: TaskReviewRecord;
   assignmentStatus: string;
+  supervisionStatus?: string;
   taskStatus: string;
+  pendingAdminReview?: boolean;
 }> {
   return apiFetch('/api/v1/marketplace/reviews', {
     method: 'POST',
