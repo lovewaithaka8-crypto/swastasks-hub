@@ -6,6 +6,7 @@ import type { WorkerTab } from './components/marketplace/WorkerDashboard';
 import { PublicHomepage } from './components/public/PublicHomepage';
 import type { PublicRouteKey } from './components/public/PublicHeader';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { PlatformConfigProvider } from './context/PlatformConfigContext';
 import { SupportConfigProvider } from './context/SupportConfigContext';
 import { applyRouteSeo } from './lib/seo';
 import { extractNextPathFromSearch } from './lib/universalLinks';
@@ -181,7 +182,9 @@ function parsePublicRoute(pathname: string): {
       taskId: rawId ? decodeURIComponent(rawId) : null,
     };
   }
-  if (clean === '/contact' || clean === '/support') return { route: 'contact', policySlug: null, taskId: null };
+  if (clean === '/contact' || clean === '/support' || clean === '/support-portal') {
+    return { route: 'contact', policySlug: null, taskId: null };
+  }
   if (clean === '/policies') return { route: 'policies', policySlug: null, taskId: null };
   if (clean.startsWith('/policies/')) {
     return {
@@ -541,10 +544,12 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <SupportConfigProvider>
-          <NetworkStatusBanner />
-          <UnifiedRouter />
-        </SupportConfigProvider>
+        <PlatformConfigProvider>
+          <SupportConfigProvider>
+            <NetworkStatusBanner />
+            <UnifiedRouter />
+          </SupportConfigProvider>
+        </PlatformConfigProvider>
       </AuthProvider>
     </ErrorBoundary>
   );

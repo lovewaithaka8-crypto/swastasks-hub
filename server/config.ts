@@ -108,6 +108,17 @@ export const serverConfig = {
   mixxYasBaseUrl: process.env.MIXX_YAS_BASE_URL || '',
   bankPayoutApiKey: process.env.BANK_PAYOUT_API_KEY || '',
   bankPayoutBaseUrl: process.env.BANK_PAYOUT_BASE_URL || '',
+  githubRepo: (
+    process.env.GITHUB_REPO ||
+    (process.env.VERCEL_GIT_REPO_OWNER && process.env.VERCEL_GIT_REPO_SLUG
+      ? `${process.env.VERCEL_GIT_REPO_OWNER}/${process.env.VERCEL_GIT_REPO_SLUG}`
+      : '')
+  ).trim(),
+  githubToken: (process.env.GITHUB_TOKEN || '').trim(),
+  githubProductionBranch: (process.env.GITHUB_PRODUCTION_BRANCH || 'main').trim() || 'main',
+  vercelToken: (process.env.VERCEL_TOKEN || '').trim(),
+  vercelProjectId: (process.env.VERCEL_PROJECT_ID || process.env.VERCEL_PROJECT_NAME || '').trim(),
+  vercelTeamId: (process.env.VERCEL_TEAM_ID || process.env.VERCEL_ORG_ID || '').trim(),
 };
 
 export interface GatewayCredentialCapabilities {

@@ -1432,6 +1432,175 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "mandatoryEnabled", "taskRecommendations", "platformAnnouncements", "promotionalEmails", "updatedAt"]
+    },
+    "SupportPortalSetting": {
+      "title": "SupportPortalSetting",
+      "description": "Centralized customizable SWAS TASKS Customer Support Portal settings, contact numbers, theme, and auto-responses.",
+      "type": "object",
+      "properties": {
+        "settingId": { "type": "string" },
+        "businessName": { "type": "string" },
+        "country": { "type": "string" },
+        "supportPhone": { "type": "string" },
+        "supportPhoneInternational": { "type": "string" },
+        "whatsappEnabled": { "type": "boolean" },
+        "whatsappNumber": { "type": "string" },
+        "countryCode": { "type": "string" },
+        "whatsappLink": { "type": "string" },
+        "supportEmail": { "type": "string" },
+        "portalHeading": { "type": "string" },
+        "portalDescription": { "type": "string" },
+        "logoUrl": { "type": "string" },
+        "backgroundImageUrl": { "type": "string" },
+        "themePrimaryColor": { "type": "string" },
+        "themeAccentColor": { "type": "string" },
+        "availabilityStatus": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["settingId", "whatsappEnabled", "whatsappNumber", "countryCode", "availabilityStatus", "updatedAt"]
+    },
+    "SupportMessage": {
+      "title": "SupportMessage",
+      "description": "Threaded support ticket messages and automated confirmations.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string" },
+        "ticketId": { "type": "string" },
+        "senderUid": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderRole": { "type": "string" },
+        "body": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "ticketId", "senderUid", "senderName", "senderRole", "body", "createdAt"]
+    },
+    "SupportFaq": {
+      "title": "SupportFaq",
+      "description": "Categorized Help Centre FAQ entries managed from Control Centre.",
+      "type": "object",
+      "properties": {
+        "faqId": { "type": "string" },
+        "question": { "type": "string" },
+        "answer": { "type": "string" },
+        "category": { "type": "string" },
+        "order": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["faqId", "question", "answer", "category", "active", "createdAt", "updatedAt"]
+    },
+    "SupportAnnouncement": {
+      "title": "SupportAnnouncement",
+      "description": "Support Portal notices and emergency banners.",
+      "type": "object",
+      "properties": {
+        "announcementId": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "severity": { "type": "string" },
+        "audience": { "type": "string" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["announcementId", "title", "message", "severity", "audience", "active", "createdAt", "updatedAt"]
+    },
+    "SupportStaffMember": {
+      "title": "SupportStaffMember",
+      "description": "Designated support officers with explicit global contact edit permissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "displayName": { "type": "string" },
+        "active": { "type": "boolean" },
+        "canEditGlobalContact": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "active", "canEditGlobalContact", "updatedAt"]
+    },
+    "MailAccount": {
+      "title": "MailAccount",
+      "description": "Connected Google OAuth 2.0 mailbox metadata and department routing (tokens never stored).",
+      "type": "object",
+      "properties": {
+        "accountId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 254 },
+        "displayName": { "type": "string", "maxLength": 160 },
+        "label": { "type": "string", "maxLength": 80 },
+        "provider": { "type": "string", "enum": ["google_oauth"] },
+        "status": { "type": "string", "enum": ["connected", "expired", "revoked", "disconnected"] },
+        "isDefault": { "type": "boolean" },
+        "isOfficialDefault": { "type": "boolean" },
+        "departments": { "type": "array", "items": { "type": "string" } },
+        "scopes": { "type": "array", "items": { "type": "string" } },
+        "inboxSyncEnabled": { "type": "boolean" },
+        "connectedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["accountId", "email", "displayName", "label", "provider", "status", "isDefault", "departments", "scopes", "inboxSyncEnabled", "connectedByUid", "createdAt", "updatedAt"]
+    },
+    "MailSettings": {
+      "title": "MailSettings",
+      "description": "Global SWAS MAIL multi-account routing, default sender, and inbox sync preferences.",
+      "type": "object",
+      "properties": {
+        "settingId": { "type": "string", "maxLength": 64 },
+        "defaultSenderAccountId": { "type": "string", "maxLength": 128 },
+        "defaultSenderEmail": { "type": "string", "maxLength": 254 },
+        "departmentDefaultAccountMap": { "type": "object" },
+        "autoSyncInbox": { "type": "boolean" },
+        "syncIntervalMinutes": { "type": "number" },
+        "updatedByUid": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["settingId", "departmentDefaultAccountMap", "autoSyncInbox", "syncIntervalMinutes", "updatedAt"]
+    },
+    "MailInboxMessage": {
+      "title": "MailInboxMessage",
+      "description": "Synced Gmail inbox metadata and sanitized preview for connected SWAS MAIL accounts.",
+      "type": "object",
+      "properties": {
+        "inboxId": { "type": "string", "maxLength": 128 },
+        "accountId": { "type": "string", "maxLength": 128 },
+        "accountEmail": { "type": "string", "maxLength": 254 },
+        "gmailMessageId": { "type": "string", "maxLength": 128 },
+        "threadId": { "type": "string", "maxLength": 128 },
+        "from": { "type": "string", "maxLength": 300 },
+        "fromEmail": { "type": "string", "maxLength": 254 },
+        "fromName": { "type": "string", "maxLength": 200 },
+        "to": { "type": "array", "items": { "type": "string" } },
+        "subject": { "type": "string", "maxLength": 300 },
+        "snippet": { "type": "string", "maxLength": 400 },
+        "internalDateMs": { "type": "number" },
+        "labelIds": { "type": "array", "items": { "type": "string" } },
+        "isUnread": { "type": "boolean" },
+        "isStarred": { "type": "boolean" },
+        "isSent": { "type": "boolean" },
+        "isTrash": { "type": "boolean" },
+        "hasAttachments": { "type": "boolean" },
+        "syncedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inboxId", "accountId", "accountEmail", "gmailMessageId", "threadId", "from", "to", "subject", "internalDateMs", "labelIds", "isUnread", "isStarred", "isSent", "isTrash", "hasAttachments", "syncedAt", "updatedAt"]
+    },
+    "MailAuditLog": {
+      "title": "MailAuditLog",
+      "description": "Immutable SWAS MAIL OAuth connection, routing, sync, and inbox action audit log.",
+      "type": "object",
+      "properties": {
+        "auditId": { "type": "string", "maxLength": 128 },
+        "action": { "type": "string", "maxLength": 64 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "accountId": { "type": "string", "maxLength": 128 },
+        "accountEmail": { "type": "string", "maxLength": 254 },
+        "targetMessageId": { "type": "string", "maxLength": 128 },
+        "detail": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["auditId", "action", "actorUid", "actorEmail", "detail", "createdAt"]
     }
   },
   "firestore": {
@@ -1694,6 +1863,62 @@
     "/emailPreferences/{uid}": {
       "schema": { "$ref": "#/entities/EmailPreference" },
       "description": "User-level SWAS MAIL notification preferences."
+    },
+    "/support_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SupportPortalSetting" },
+      "description": "Global customizable Support Portal branding, contact info, hours, and auto-response settings."
+    },
+    "/support_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportMessage" },
+      "description": "Threaded support ticket conversations."
+    },
+    "/support_faqs/{faqId}": {
+      "schema": { "$ref": "#/entities/SupportFaq" },
+      "description": "Searchable Help Centre FAQs managed by Support Management."
+    },
+    "/support_announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/SupportAnnouncement" },
+      "description": "Support Portal notices and emergency alerts."
+    },
+    "/support_staff/{uid}": {
+      "schema": { "$ref": "#/entities/SupportStaffMember" },
+      "description": "Support Desk officer roster and global contact edit permissions."
+    },
+    "/mail_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/MailAccount" },
+      "description": "Connected Google OAuth 2.0 mailbox metadata and routing without stored tokens."
+    },
+    "/mail_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/MailSettings" },
+      "description": "Default SWAS MAIL sender and department mailbox mapping."
+    },
+    "/mail_sent/{sentId}": {
+      "schema": { "$ref": "#/entities/EmailLogRecord" },
+      "description": "Canonical mirrored record of delivered outbound SWAS MAIL messages."
+    },
+    "/mail_inbox/{inboxId}": {
+      "schema": { "$ref": "#/entities/MailInboxMessage" },
+      "description": "Synced Gmail inbox message headers and thread metadata."
+    },
+    "/mail_drafts/{draftId}": {
+      "schema": { "$ref": "#/entities/EmailDraft" },
+      "description": "Canonical mirrored SWAS MAIL composer drafts."
+    },
+    "/mail_templates/{templateId}": {
+      "schema": { "$ref": "#/entities/EmailTemplate" },
+      "description": "Canonical mirrored SWAS MAIL email templates."
+    },
+    "/mail_queue/{queueId}": {
+      "schema": { "$ref": "#/entities/EmailQueueItem" },
+      "description": "Canonical SWAS MAIL outbound queue jobs."
+    },
+    "/mail_logs/{logId}": {
+      "schema": { "$ref": "#/entities/EmailLogRecord" },
+      "description": "Canonical mirrored SWAS MAIL delivery and dispatch logs."
+    },
+    "/mail_audit_logs/{auditId}": {
+      "schema": { "$ref": "#/entities/MailAuditLog" },
+      "description": "Immutable SWAS MAIL account, routing, and inbox audit events."
     }
   }
 }

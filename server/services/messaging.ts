@@ -71,10 +71,14 @@ export interface DeliveryResult {
 export interface GmailAuthCheckResult {
   authorized: boolean;
   connectedEmail: string;
+  displayName?: string;
+  photoUrl?: string;
   officialEmail: string;
   matchesOfficialEmail: boolean;
   hasGmailSendScope: boolean;
+  hasGmailModifyScope?: boolean;
   inboxReadSupported?: boolean;
+  historyId?: string;
   scopes: string[];
   expiresInSeconds?: number;
   messagesTotal?: number;
@@ -205,7 +209,7 @@ export function escapeHtml(raw: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function sanitizeHeaderValue(value: string): string {
+export function sanitizeHeaderValue(value: string): string {
   return value.replace(/[\r\n]/g, ' ').trim();
 }
 
@@ -278,12 +282,14 @@ export async function inspectGmailOAuthToken(accessToken?: string): Promise<Gmai
       officialEmail,
       matchesOfficialEmail: false,
       hasGmailSendScope: false,
+      hasGmailModifyScope: false,
+      inboxReadSupported: false,
       scopes: [],
       smtpConfigured: status.emailConfigured,
       smtpProvider: status.emailProvider,
       error: status.emailConfigured
         ? undefined
-        : 'No active browser Gmail OAuth token. Click Connect Gmail Account (sswastasksorg@gmail.com) to authorize sending.',
+        : 'No active browser Google OAuth session. Click Connect Google Account in SWAS MAIL to authorize.',
       checkedAt,
     };
   }
@@ -311,10 +317,12 @@ export async function inspectGmailOAuthToken(accessToken?: string): Promise<Gmai
         officialEmail,
         matchesOfficialEmail: false,
         hasGmailSendScope: false,
+        hasGmailModifyScope: false,
+        inboxReadSupported: false,
         scopes: [],
         smtpConfigured: status.emailConfigured,
         smtpProvider: status.emailProvider,
-        error: `Gmail authorization token invalid or expired: ${reason}`,
+        error: `Google OAuth session expired or invalid: ${reason}`,
         checkedAt,
       };
     }
@@ -323,45 +331,55 @@ export async function inspectGmailOAuthToken(accessToken?: string): Promise<Gmai
       .split(/\s+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    const hasGmailSendScope =
-      scopes.includes('https://www.googleapis.com/auth/gmail.send') ||
+    const hasGmailModifyScope =
+      scopes.includes('https://www.googleapis.com/auth/gmail.modify') ||
       scopes.includes('https://mail.google.com/');
-    const hasProfileScope =
-      scopes.includes('https://mail.google.com/') ||
+    const hasGmailSendScope =
+      hasGmailModifyScope ||
+      scopes.includes('https://www.googleapis.com/auth/gmail.send');
+    const hasInboxReadScope =
+      hasGmailModifyScope ||
       scopes.includes('https://www.googleapis.com/auth/gmail.readonly') ||
-      scopes.includes('https://www.googleapis.com/auth/gmail.metadata') ||
-      scopes.includes('https://www.googleapis.com/auth/gmail.modify');
+      scopes.includes('https://www.googleapis.com/auth/gmail.metadata');
 
     let connectedEmail = tokenInfo.email ? normalizeEmailAddress(tokenInfo.email) : '';
+    let displayName: string | undefined;
+    let photoUrl: string | undefined;
     let messagesTotal: number | undefined;
     let threadsTotal: number | undefined;
+    let historyId: string | undefined;
 
-    if (!connectedEmail) {
-      const userinfoRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (userinfoRes.ok) {
-        const uinfo = (await userinfoRes.json().catch(() => ({}))) as { email?: string };
-        if (uinfo.email) connectedEmail = normalizeEmailAddress(uinfo.email);
-      }
+    const userinfoRes = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+      headers: { Authorization: `Bearer ${token}` },
+    }).catch(() => null);
+    if (userinfoRes && userinfoRes.ok) {
+      const uinfo = (await userinfoRes.json().catch(() => ({}))) as {
+        email?: string;
+        name?: string;
+        picture?: string;
+      };
+      if (uinfo.email && !connectedEmail) connectedEmail = normalizeEmailAddress(uinfo.email);
+      if (uinfo.name) displayName = uinfo.name.trim();
+      if (uinfo.picture) photoUrl = uinfo.picture.trim();
     }
 
-    // Gmail REST /users/me/profile requires readonly/metadata/modify/mail scopes and returns 403 for gmail.send-only tokens.
-    if (hasProfileScope) {
+    if (hasInboxReadScope) {
       const profileRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', {
         headers: { Authorization: `Bearer ${token}` },
-      });
-      if (profileRes.ok) {
+      }).catch(() => null);
+      if (profileRes && profileRes.ok) {
         const profile = (await profileRes.json().catch(() => ({}))) as {
           emailAddress?: string;
           messagesTotal?: number;
           threadsTotal?: number;
+          historyId?: string;
         };
         if (profile.emailAddress && !connectedEmail) {
           connectedEmail = normalizeEmailAddress(profile.emailAddress);
         }
         messagesTotal = profile.messagesTotal;
         threadsTotal = profile.threadsTotal;
+        if (profile.historyId) historyId = String(profile.historyId);
       }
     }
 
@@ -371,18 +389,22 @@ export async function inspectGmailOAuthToken(accessToken?: string): Promise<Gmai
 
     let error: string | undefined;
     if (!hasGmailSendScope) {
-      error = 'Gmail sending permission (gmail.send) was not granted. Reconnect and approve Gmail send access.';
-    } else if (!matchesOfficialEmail) {
-      error = `Connected Google account (${connectedEmail || 'unknown'}) does not match ${officialEmail}. Disconnect and sign in with ${officialEmail}.`;
+      error = 'Gmail sending permission (gmail.send or gmail.modify) was not granted. Reconnect and approve Gmail permissions.';
+    } else if (!connectedEmail) {
+      error = 'Google OAuth token did not expose an email identity. Ensure userinfo.email scope is granted.';
     }
 
     return {
       authorized: true,
       connectedEmail,
+      ...(displayName ? { displayName } : {}),
+      ...(photoUrl ? { photoUrl } : {}),
       officialEmail,
       matchesOfficialEmail,
       hasGmailSendScope,
-      inboxReadSupported: hasProfileScope,
+      hasGmailModifyScope,
+      inboxReadSupported: hasInboxReadScope,
+      ...(historyId ? { historyId } : {}),
       scopes,
       expiresInSeconds,
       messagesTotal,
@@ -399,6 +421,7 @@ export async function inspectGmailOAuthToken(accessToken?: string): Promise<Gmai
       officialEmail,
       matchesOfficialEmail: false,
       hasGmailSendScope: false,
+      hasGmailModifyScope: false,
       inboxReadSupported: false,
       scopes: [],
       smtpConfigured: status.emailConfigured,
@@ -879,6 +902,12 @@ export async function sendPlatformEmail(params: {
   triggeredByEmail?: string;
   idToken?: string;
   gmailAccessToken?: string;
+  fromAccountEmail?: string;
+  senderDisplayName?: string;
+  senderAccountId?: string;
+  threadId?: string;
+  inReplyTo?: string;
+  references?: string;
   contentMode?: 'html' | 'plain';
   persistLog?: boolean;
   skipDuplicateGuard?: boolean;
@@ -896,21 +925,29 @@ export async function sendPlatformEmail(params: {
     resolveServerGmailAccessToken(params.gmailAccessToken),
   ]);
 
-  const safeSenderName = sanitizeHeaderValue(cfg.senderDisplayName || OFFICIAL_SENDER_DISPLAY_NAME);
+  const requestedSenderEmail = params.fromAccountEmail
+    ? normalizeEmailAddress(params.fromAccountEmail)
+    : '';
+  const safeSenderName = sanitizeHeaderValue(
+    params.senderDisplayName || cfg.senderDisplayName || OFFICIAL_SENDER_DISPLAY_NAME
+  );
   const officialEmail = normalizeEmailAddress(cfg.officialEmail || 'sswastasksorg@gmail.com');
-  const replyToEmail = normalizeEmailAddress(cfg.replyToEmail || officialEmail);
+  let replyToEmail = normalizeEmailAddress(
+    requestedSenderEmail || cfg.replyToEmail || officialEmail
+  );
 
   const hasGmailOAuth = Boolean(effectiveGmailToken && effectiveGmailToken.trim());
   const effectiveParamsGmailToken = effectiveGmailToken;
-  const rawFromEmail = hasGmailOAuth
-    ? officialEmail
-    : status.emailProviderType === 'gmail_smtp'
-    ? serverConfig.gmailSmtpUser || officialEmail
-    : status.emailProviderType === 'smtp'
-    ? serverConfig.smtpUser || officialEmail
-    : serverConfig.emailFrom || officialEmail;
+  let rawFromEmail = hasGmailOAuth
+    ? requestedSenderEmail || officialEmail
+    : requestedSenderEmail ||
+      (status.emailProviderType === 'gmail_smtp'
+        ? serverConfig.gmailSmtpUser || officialEmail
+        : status.emailProviderType === 'smtp'
+        ? serverConfig.smtpUser || officialEmail
+        : serverConfig.emailFrom || officialEmail);
 
-  const formattedFrom = rawFromEmail.includes('<')
+  let formattedFrom = rawFromEmail.includes('<')
     ? rawFromEmail
     : `${safeSenderName} <${rawFromEmail}>`;
 
@@ -1131,20 +1168,42 @@ export async function sendPlatformEmail(params: {
     };
   } else if (hasGmailOAuth) {
     const tokenCheck = await inspectGmailOAuthToken(effectiveParamsGmailToken);
-    if (!tokenCheck.authorized || !tokenCheck.hasGmailSendScope || !tokenCheck.matchesOfficialEmail) {
+    const connectedSender = normalizeEmailAddress(tokenCheck.connectedEmail || '');
+    const senderMatchesRequested =
+      !requestedSenderEmail || (Boolean(connectedSender) && connectedSender === requestedSenderEmail);
+
+    if (!tokenCheck.authorized || !tokenCheck.hasGmailSendScope || !connectedSender) {
       const errMsg =
         tokenCheck.error ||
-        `Gmail OAuth authorization is invalid for ${officialEmail}. Reconnect sswastasksorg@gmail.com in Email Settings.`;
+        `Google OAuth session expired or invalid${requestedSenderEmail ? ` for ${requestedSenderEmail}` : ''}. Reconnect the Google account in SWAS MAIL Settings.`;
       delivery = {
         sent: false,
         status: 'failed',
-        provider: `Gmail OAuth (${officialEmail})`,
+        provider: `Gmail OAuth (${requestedSenderEmail || officialEmail})`,
+        fromAddress: formattedFrom,
+        replyToAddress: replyToEmail,
+        detail: errMsg,
+        error: errMsg,
+      };
+    } else if (!senderMatchesRequested) {
+      const errMsg = `Selected sender account (${requestedSenderEmail}) does not match the authorized Google OAuth session (${connectedSender}). Reconnect ${requestedSenderEmail} before sending — silent sender fallback is disabled.`;
+      delivery = {
+        sent: false,
+        status: 'failed',
+        provider: `Gmail OAuth (${requestedSenderEmail})`,
         fromAddress: formattedFrom,
         replyToAddress: replyToEmail,
         detail: errMsg,
         error: errMsg,
       };
     } else {
+      rawFromEmail = connectedSender;
+      replyToEmail = connectedSender;
+      const effectiveFromName = sanitizeHeaderValue(
+        params.senderDisplayName || tokenCheck.displayName || safeSenderName
+      );
+      formattedFrom = `${effectiveFromName} <${connectedSender}>`;
+
       try {
         const mimeBuilder = nodemailer.createTransport({
           streamTransport: true,
@@ -1156,8 +1215,10 @@ export async function sendPlatformEmail(params: {
           to: normalizedToEmail,
           cc: safeCc.length > 0 ? safeCc : undefined,
           bcc: safeBcc.length > 0 ? safeBcc : undefined,
-          replyTo: `${safeSenderName} <${replyToEmail}>`,
+          replyTo: `${effectiveFromName} <${connectedSender}>`,
           subject: effectiveSubject,
+          ...(params.inReplyTo ? { inReplyTo: sanitizeHeaderValue(params.inReplyTo) } : {}),
+          ...(params.references ? { references: sanitizeHeaderValue(params.references) } : {}),
           text: effectivePlainText,
           html,
           attachments:
@@ -1175,13 +1236,18 @@ export async function sendPlatformEmail(params: {
           : Buffer.from(String(mimeInfo.message || ''), 'utf8');
         const rawEncoded = rawBuffer.toString('base64url');
 
+        const gmailPayload: Record<string, string> = { raw: rawEncoded };
+        if (params.threadId && params.threadId.trim()) {
+          gmailPayload.threadId = params.threadId.trim();
+        }
+
         const gmailRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
           method: 'POST',
           headers: {
             Authorization: `Bearer ${effectiveParamsGmailToken!.trim()}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({ raw: rawEncoded }),
+          body: JSON.stringify(gmailPayload),
         });
 
         if (!gmailRes.ok) {
@@ -1197,7 +1263,7 @@ export async function sendPlatformEmail(params: {
           delivery = {
             sent: false,
             status: 'failed',
-            provider: `Gmail OAuth API (${officialEmail})`,
+            provider: `Gmail OAuth API (${connectedSender})`,
             fromAddress: formattedFrom,
             replyToAddress: replyToEmail,
             detail: errMsg,
@@ -1209,11 +1275,11 @@ export async function sendPlatformEmail(params: {
           dispatchTimestamps.push(Date.now());
           recentDispatchFingerprints.set(fingerprint, Date.now());
           if (params.idempotencyKey) processedIdempotencyKeys.add(params.idempotencyKey);
-          const okDetail = `Email sent via Gmail OAuth (${officialEmail}) to ${normalizedToEmail} (Gmail ID: ${msgId}).`;
+          const okDetail = `Email sent via Gmail OAuth (${connectedSender}) to ${normalizedToEmail} (Gmail ID: ${msgId}).`;
           delivery = {
             sent: true,
             status: 'sent',
-            provider: `Gmail OAuth API (${officialEmail})`,
+            provider: `Gmail OAuth API (${connectedSender})`,
             providerMessageId: msgId,
             fromAddress: formattedFrom,
             replyToAddress: replyToEmail,
@@ -1226,7 +1292,7 @@ export async function sendPlatformEmail(params: {
         delivery = {
           sent: false,
           status: 'failed',
-          provider: `Gmail OAuth API (${officialEmail})`,
+          provider: `Gmail OAuth API (${connectedSender})`,
           fromAddress: formattedFrom,
           replyToAddress: replyToEmail,
           detail: errMsg,
@@ -1234,9 +1300,20 @@ export async function sendPlatformEmail(params: {
         };
       }
     }
+  } else if (requestedSenderEmail && requestedSenderEmail !== officialEmail) {
+    const errMsg = `Google OAuth session expired or not active for selected sender ${requestedSenderEmail}. Click Reconnect Google Account for ${requestedSenderEmail} in SWAS MAIL before sending.`;
+    delivery = {
+      sent: false,
+      status: 'failed',
+      provider: `Gmail OAuth (${requestedSenderEmail})`,
+      fromAddress: formattedFrom,
+      replyToAddress: replyToEmail,
+      detail: errMsg,
+      error: errMsg,
+    };
   } else if (!status.emailConfigured) {
     const errMsg =
-      'EMAIL SERVICE NOT CONFIGURED: Connect sswastasksorg@gmail.com via Google OAuth in Email Centre → Settings, or configure server-side GMAIL_SMTP_USER & GMAIL_APP_PASSWORD / SMTP / RESEND_API_KEY.';
+      'EMAIL SERVICE NOT CONFIGURED: Click "Connect Google Account" in SWAS MAIL Settings to connect a Gmail account via Google OAuth 2.0.';
     delivery = {
       sent: false,
       status: 'not_configured',
@@ -1468,6 +1545,30 @@ export async function sendPlatformEmail(params: {
         params.idToken
       );
       emailLog = record;
+      // Mirror to canonical mail_logs & mail_sent collections cleanly
+      await firestoreSetDoc(
+        'mail_logs',
+        emailLogId,
+        {
+          ...record,
+          ...(params.senderAccountId ? { accountId: params.senderAccountId } : {}),
+          fromAccountEmail: rawFromEmail,
+        } as unknown as Record<string, unknown>,
+        params.idToken
+      ).catch(() => undefined);
+      if (delivery.sent) {
+        await firestoreSetDoc(
+          'mail_sent',
+          emailLogId,
+          {
+            ...record,
+            ...(params.senderAccountId ? { accountId: params.senderAccountId } : {}),
+            fromAccountEmail: rawFromEmail,
+            ...(params.threadId ? { threadId: params.threadId } : {}),
+          } as unknown as Record<string, unknown>,
+          params.idToken
+        ).catch(() => undefined);
+      }
     } catch (err) {
       console.error('Failed to persist email log:', err);
     }
@@ -1775,6 +1876,9 @@ export async function runBulkCampaign(params: {
   templateId?: string;
   scheduledFor?: string;
   gmailAccessToken?: string;
+  fromAccountEmail?: string;
+  senderDisplayName?: string;
+  senderAccountId?: string;
   admin: { uid: string; email: string; idToken: string };
 }): Promise<{
   campaign: Record<string, unknown>;
@@ -1893,6 +1997,9 @@ export async function runBulkCampaign(params: {
       triggeredByEmail: params.admin.email,
       idToken: params.admin.idToken,
       gmailAccessToken: params.gmailAccessToken,
+      fromAccountEmail: params.fromAccountEmail,
+      senderDisplayName: params.senderDisplayName,
+      senderAccountId: params.senderAccountId,
       persistLog: true,
       skipDuplicateGuard: true,
     });

@@ -216,13 +216,13 @@ export function applyRouteSeo(input: ClientSeoInput): void {
       orgSchema,
       { '@context': 'https://schema.org', '@type': 'CollectionPage', name: title, url: `${baseUrl}${canonicalPath}` },
     ];
-  } else if (lower === '/contact' || lower === '/support') {
-    title = `Contact ${siteName} Support`;
-    description = `Contact official ${siteName} support at ${officialEmail} for account, task, and payout inquiries.`;
-    canonicalPath = '/contact';
+  } else if (lower === '/contact' || lower === '/support' || lower === '/support-portal') {
+    title = `${siteName} Customer Support Portal`;
+    description = `Access live phone, WhatsApp support, FAQs, and ticket tracking in the ${siteName} Customer Support Portal.`;
+    canonicalPath = lower === '/support-portal' ? '/support-portal' : '/contact';
     jsonLd = [
       orgSchema,
-      { '@context': 'https://schema.org', '@type': 'ContactPage', name: title, url: `${baseUrl}/contact` },
+      { '@context': 'https://schema.org', '@type': 'ContactPage', name: title, url: `${baseUrl}${canonicalPath}` },
     ];
   } else if (lower === '/policies') {
     title = `Policies, Rules & Legal Governance Centre | ${siteName}`;

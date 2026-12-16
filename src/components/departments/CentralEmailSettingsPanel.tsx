@@ -6,7 +6,6 @@ import {
   Copy,
   Eye,
   KeyRound,
-  LogOut,
   Mail,
   Monitor,
   RefreshCw,
@@ -49,15 +48,15 @@ import {
   sendTemplateTestEmail,
 } from '../../services/firestoreService';
 import {
-  connectOfficialGmailAccount,
-  disconnectOfficialGmailAccount,
+  getGmailAccessTokenForEmail,
+  useGmailAccounts,
   useGmailConnection,
-  verifyGmailConnectionWithBackend,
 } from '../../services/gmailOAuth';
 import type {
   AdminUser,
   EmailLogRecord,
   EmailVerificationStatus,
+  MailAccountRecord,
   MessagingStatus,
   PlatformSetting,
 } from '../../types/admin';
@@ -65,6 +64,7 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { EmptyState } from '../common/EmptyState';
 import { StatusText } from '../common/StatusText';
 import { TablePagination, usePaginatedList } from '../common/TablePagination';
+import { SwasMailAccountsManager } from './SwasMailAccountsManager';
 
 interface CentralEmailSettingsPanelProps {
   adminProfile: AdminUser | null;
@@ -82,6 +82,7 @@ interface EmailStatusApiResponse {
     replyToEmail: string;
   };
   verification: EmailVerificationStatus;
+  mailAccounts?: MailAccountRecord[];
 }
 
 interface EditableTemplateState {
@@ -180,6 +181,7 @@ export function CentralEmailSettingsPanel({
 
   // Test email state
   const [testRecipient, setTestRecipient] = useState(adminProfile?.email || '');
+  const [testFromAccountEmail, setTestFromAccountEmail] = useState('');
   const [testSubject, setTestSubject] = useState(
     'SWAS TASKS – Official Email Configuration Verification Test'
   );
@@ -202,8 +204,8 @@ export function CentralEmailSettingsPanel({
 
   // Gmail OAuth connector state
   const gmailConn = useGmailConnection();
-  const [connectingGmail, setConnectingGmail] = useState(false);
-  const [confirmDisconnectOpen, setConfirmDisconnectOpen] = useState(false);
+  const gmailAccounts = useGmailAccounts();
+  const [mailAccounts, setMailAccounts] = useState<MailAccountRecord[]>([]);
 
   // Delivery logs & diagnostics filters + inspector
   const [logStatusFilter, setLogStatusFilter] = useState<
@@ -308,6 +310,13 @@ export function CentralEmailSettingsPanel({
         fetchSwasMailQueueData().catch(() => null),
       ]);
       setStatusData(res);
+      if (Array.isArray(res.mailAccounts)) {
+        setMailAccounts(res.mailAccounts);
+        if (!testFromAccountEmail && res.mailAccounts.length > 0) {
+          const defAcc = res.mailAccounts.find((a) => a.isDefault) || res.mailAccounts[0];
+          setTestFromAccountEmail(defAcc.email);
+        }
+      }
       if (qData?.runtimeSettings) {
         setMaxRetries(qData.runtimeSettings.maxRetries);
         setBackoffBaseSeconds(qData.runtimeSettings.backoffBaseSeconds);
@@ -468,75 +477,25 @@ export function CentralEmailSettingsPanel({
     }
   };
 
-  const handleConnectGmail = async () => {
-    setConnectingGmail(true);
-    setFeedback(null);
-    try {
-      const snap = await connectOfficialGmailAccount();
-      if (snap.connected) {
-        setFeedback({
-          type: 'ok',
-          text: `Official Gmail account (${snap.connectedEmail || OFFICIAL_PLATFORM_EMAIL}) connected and authorized for sending.`,
-        });
-      } else {
-        setFeedback({
-          type: 'err',
-          text:
-            snap.lastError ||
-            `Google authorization completed, but account did not match ${OFFICIAL_PLATFORM_EMAIL}.`,
-        });
-      }
-      void fetchEmailStatus();
-    } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Unable to connect official Gmail account.',
-      });
-    } finally {
-      setConnectingGmail(false);
-    }
-  };
-
-  const handleCheckGmailAuth = async () => {
-    setFeedback(null);
-    try {
-      const res = await verifyGmailConnectionWithBackend();
-      if (res.authorized && res.matchesOfficialEmail && res.hasGmailSendScope) {
-        setFeedback({
-          type: 'ok',
-          text: `Verified live Gmail OAuth authorization for ${res.connectedEmail} with gmail.send permission.`,
-        });
-      } else {
-        setFeedback({
-          type: res.smtpConfigured ? 'warn' : 'err',
-          text:
-            res.error ||
-            (res.smtpConfigured
-              ? `No browser Gmail OAuth session active; backend ${res.smtpProvider} is configured.`
-              : `Gmail OAuth is not yet authorized for ${OFFICIAL_PLATFORM_EMAIL}.`),
-        });
-      }
-    } catch (err) {
-      setFeedback({
-        type: 'err',
-        text: err instanceof Error ? err.message : 'Gmail authorization check failed.',
-      });
-    }
-  };
-
   const handleConfirmSendTestEmail = async () => {
     if (!testRecipient.trim()) return;
     setSendingTest(true);
     setFeedback(null);
     try {
+      const headers: Record<string, string> = {};
+      if (testFromAccountEmail) {
+        headers['X-Gmail-Access-Token'] = getGmailAccessTokenForEmail(testFromAccountEmail) || '';
+      }
       const res = await apiFetch<{
         delivery: { sent: boolean; status: string; detail: string; error?: string };
       }>('/api/v1/admin/email/test', {
         method: 'POST',
+        headers,
         body: JSON.stringify({
           recipientEmail: testRecipient.trim(),
           subject: testSubject.trim(),
           message: testMessage.trim(),
+          ...(testFromAccountEmail ? { fromAccountEmail: testFromAccountEmail } : {}),
         }),
       });
       if (res.delivery.sent) {
@@ -786,7 +745,7 @@ export function CentralEmailSettingsPanel({
   const verification = statusData?.verification;
   const emailConfigured = Boolean(messaging?.emailConfigured || gmailConn.connected);
   const activeProviderLabel = gmailConn.connected
-    ? `Gmail OAuth (${OFFICIAL_PLATFORM_EMAIL})`
+    ? `Gmail OAuth (${gmailConn.connectedEmail || OFFICIAL_PLATFORM_EMAIL})`
     : messaging?.emailConfigured
     ? messaging.emailProvider
     : 'EMAIL SERVICE NOT CONFIGURED';
@@ -895,157 +854,11 @@ export function CentralEmailSettingsPanel({
 
   return (
     <div className="space-y-6">
-      {/* Official Gmail Organization Account Connection Card */}
-      <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="typo-card-heading text-[#172B46]">
-                Official Organization Gmail Connection
-              </h2>
-              <StatusText
-                status={emailConfigured ? 'connected' : 'not_configured'}
-                label={activeProviderLabel}
-              />
-            </div>
-            <p className="typo-meta text-[#75869D]">
-              Connect <span className="font-mono text-[#172B46]">{OFFICIAL_PLATFORM_EMAIL}</span> to send real
-              emails directly from <strong className="text-[#172B46]">SWAS TASKS Organization &lt;{OFFICIAL_PLATFORM_EMAIL}&gt;</strong>.
-              OAuth tokens are kept strictly in active browser memory and cleared on sign-out.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={!canEdit || connectingGmail || gmailConn.checking}
-              onClick={() => void handleConnectGmail()}
-              className="inline-flex items-center gap-2.5 px-4 py-2 bg-white hover:bg-[#F8FAFC] text-[#1F1F1F] border border-[#747775]/60 rounded-md text-sm font-medium transition-colors disabled:opacity-50 whitespace-nowrap"
-            >
-              <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
-                <path
-                  fill="#EA4335"
-                  d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"
-                />
-                <path
-                  fill="#4285F4"
-                  d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"
-                />
-              </svg>
-              <span>
-                {connectingGmail
-                  ? 'Authorizing Gmail...'
-                  : gmailConn.connected
-                  ? 'Reconnect Gmail Account'
-                  : `Connect ${OFFICIAL_PLATFORM_EMAIL}`}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              disabled={gmailConn.checking}
-              onClick={() => void handleCheckGmailAuth()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 typo-meta font-medium text-[#172B46] bg-[#F3F6FA] hover:bg-slate-200 border border-slate-200 rounded-md disabled:opacity-50 whitespace-nowrap"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${gmailConn.checking ? 'animate-spin' : ''}`} />
-              Check Authorization & Sending
-            </button>
-
-            {gmailConn.connected || gmailConn.connectedEmail ? (
-              <button
-                type="button"
-                disabled={!canEdit}
-                onClick={() => setConfirmDisconnectOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 typo-meta font-medium text-[#D34552] bg-white hover:bg-red-50 border border-[#D34552]/30 rounded-md disabled:opacity-50 whitespace-nowrap"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Disconnect
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-3 typo-meta">
-          <div className="p-3 rounded-md bg-[#F3F6FA] border border-slate-200 space-y-1">
-            <span className="text-[#75869D] block">Official Sender Email</span>
-            <span className="font-mono font-semibold text-[#172B46]">{OFFICIAL_PLATFORM_EMAIL}</span>
-          </div>
-          <div className="p-3 rounded-md bg-[#F3F6FA] border border-slate-200 space-y-1">
-            <span className="text-[#75869D] block">Connected OAuth Account</span>
-            <span className="font-mono font-semibold text-[#172B46] block truncate">
-              {gmailConn.connectedEmail || 'Not Connected'}
-            </span>
-          </div>
-          <div className="p-3 rounded-md bg-[#F3F6FA] border border-slate-200 space-y-1">
-            <span className="text-[#75869D] block">Gmail Scope & Session</span>
-            <StatusText
-              status={gmailConn.hasGmailSendScope ? 'verified' : gmailConn.connectedEmail ? 'failed' : 'pending'}
-              label={
-                gmailConn.hasGmailSendScope
-                  ? gmailConn.remainingMinutes !== null
-                    ? `gmail.send (${gmailConn.remainingMinutes}m left)`
-                    : 'gmail.send Authorized'
-                  : gmailConn.connectedEmail
-                  ? 'Missing Permission'
-                  : 'Awaiting OAuth'
-              }
-            />
-          </div>
-          <div className="p-3 rounded-md bg-[#F3F6FA] border border-slate-200 space-y-1">
-            <span className="text-[#75869D] block">Background SMTP Fallback</span>
-            <StatusText
-              status={messaging?.emailConfigured ? 'connected' : 'not_configured'}
-              label={messaging?.emailConfigured ? messaging.emailProvider : 'Not Configured'}
-            />
-          </div>
-        </div>
-
-        <p className="typo-small text-[#75869D]">
-          Least-privilege scope: SWAS TASKS requests <span className="font-mono text-[#172B46]">gmail.send</span> and{' '}
-          <span className="font-mono text-[#172B46]">userinfo.email</span> only—direct Gmail Inbox reading is intentionally omitted to protect organizational privacy, while all platform-dispatched mail is audited in <span className="font-mono text-[#172B46]">email_logs</span>.
-        </p>
-
-        {gmailConn.connected && gmailConn.expiresSoon ? (
-          <div className="p-3.5 rounded-md bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 typo-meta">
-            <span className="text-[#8A5D00]">
-              Gmail OAuth session expires in ~{gmailConn.remainingMinutes} minute(s). Reconnect{' '}
-              <span className="font-mono font-semibold">{OFFICIAL_PLATFORM_EMAIL}</span> to prevent sending interruption.
-            </span>
-            <button
-              type="button"
-              disabled={!canEdit || connectingGmail}
-              onClick={() => void handleConnectGmail()}
-              className="px-3 py-1.5 typo-small font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md shrink-0 whitespace-nowrap"
-            >
-              Refresh Gmail Session
-            </button>
-          </div>
-        ) : null}
-
-        {gmailConn.lastError || recentFailedLogs.length > 0 ? (
-          <div className="p-3.5 rounded-md bg-red-50/70 border border-red-200 space-y-1.5 typo-meta">
-            <p className="font-semibold text-[#D34552] flex items-center gap-1.5">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              Provider Diagnostics & Recent Errors
-            </p>
-            {gmailConn.lastError ? <p className="text-[#172B46]">{gmailConn.lastError}</p> : null}
-            {recentFailedLogs.map((l) => (
-              <p key={l.emailLogId} className="text-xs text-[#75869D]">
-                <span className="font-mono text-[#172B46]">{l.recipientEmail}</span>:{' '}
-                <span className="text-[#D34552]">{l.errorDetail}</span>
-              </p>
-            ))}
-          </div>
-        ) : null}
-      </div>
+      {/* Automatic Multi-Account Google OAuth 2.0 Connection Manager */}
+      <SwasMailAccountsManager
+        onAccountsChanged={() => void fetchEmailStatus()}
+        readOnly={!canEdit}
+      />
 
       {/* Unconfigured Banner */}
       {!loadingStatus && !emailConfigured ? (
@@ -1053,16 +866,14 @@ export function CentralEmailSettingsPanel({
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-[#B7791F] shrink-0 mt-0.5" />
             <div>
-              <p className="typo-card-heading text-[#172B46]">EMAIL SERVICE NOT CONFIGURED</p>
+              <p className="typo-card-heading text-[#172B46]">NO ACTIVE GOOGLE OAUTH SESSION</p>
               <p className="typo-meta text-[#75869D] mt-0.5">
-                Click <strong className="text-[#172B46]">Connect {OFFICIAL_PLATFORM_EMAIL}</strong> above to send
-                directly via Gmail, or configure server-side credentials (
-                <span className="font-mono">GMAIL_SMTP_USER</span> +{' '}
-                <span className="font-mono">GMAIL_APP_PASSWORD</span>) for automated background workflows.
+                Click <strong className="text-[#172B46]">Connect Google Account</strong> above to
+                authorize Gmail sending and inbox sync automatically via Google OAuth 2.0.
               </p>
             </div>
           </div>
-          <StatusText status="not_configured" label="EMAIL SERVICE NOT CONFIGURED" />
+          <StatusText status="not_configured" label="Awaiting Google OAuth" />
         </div>
       ) : null}
 
@@ -1423,6 +1234,26 @@ export function CentralEmailSettingsPanel({
           </div>
 
           <div className="space-y-3">
+            {mailAccounts.length > 0 ? (
+              <div>
+                <label className="block typo-label text-[#172B46] mb-1">Send From Account</label>
+                <select
+                  value={testFromAccountEmail}
+                  onChange={(e) => setTestFromAccountEmail(e.target.value)}
+                  className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+                >
+                  {mailAccounts.map((acc) => {
+                    const hasTok = Boolean(gmailAccounts.sessions[acc.email.toLowerCase()]?.accessToken);
+                    return (
+                      <option key={acc.accountId} value={acc.email}>
+                        {acc.label} &lt;{acc.email}&gt; {acc.isDefault ? '(Default) ' : ''}
+                        {hasTok ? '• Active' : '• Session Expired'}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+            ) : null}
             <div>
               <label className="block typo-label text-[#172B46] mb-1">Recipient Email</label>
               <input
@@ -2475,7 +2306,7 @@ export function CentralEmailSettingsPanel({
       <ConfirmModal
         open={confirmTestOpen}
         title="Confirm Test Email Dispatch"
-        description={`Send a live verification email from ${senderDisplayName || OFFICIAL_SENDER_DISPLAY_NAME} <${OFFICIAL_PLATFORM_EMAIL}> to ${testRecipient}?`}
+        description={`Send a live verification email from ${senderDisplayName || OFFICIAL_SENDER_DISPLAY_NAME} <${testFromAccountEmail || OFFICIAL_PLATFORM_EMAIL}> to ${testRecipient}?`}
         confirmLabel={sendingTest ? 'Dispatching...' : 'Send Test Email'}
         onCancel={() => setConfirmTestOpen(false)}
         onConfirm={() => void handleConfirmSendTestEmail()}
@@ -2488,23 +2319,6 @@ export function CentralEmailSettingsPanel({
         confirmLabel={sendingMaint ? 'Broadcasting...' : 'Broadcast Maintenance Notice'}
         onCancel={() => setConfirmMaintOpen(false)}
         onConfirm={() => void handleDispatchMaintenanceNotice()}
-      />
-
-      <ConfirmModal
-        open={confirmDisconnectOpen}
-        title="Disconnect Official Gmail Account"
-        description={`Disconnect ${gmailConn.connectedEmail || OFFICIAL_PLATFORM_EMAIL} from this browser session? Outgoing emails will stop using Gmail OAuth until reconnected.`}
-        confirmLabel="Disconnect Gmail"
-        danger
-        onCancel={() => setConfirmDisconnectOpen(false)}
-        onConfirm={async () => {
-          await disconnectOfficialGmailAccount();
-          setConfirmDisconnectOpen(false);
-          setFeedback({
-            type: 'warn',
-            text: `Disconnected Gmail OAuth session (${OFFICIAL_PLATFORM_EMAIL}).`,
-          });
-        }}
       />
     </div>
   );

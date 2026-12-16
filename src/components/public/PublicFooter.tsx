@@ -1,4 +1,5 @@
 import React from 'react';
+import { useSupportConfig } from '../../context/SupportConfigContext';
 
 interface PublicFooterProps {
   siteName?: string;
@@ -11,13 +12,14 @@ interface PublicFooterProps {
 export const PublicFooter: React.FC<PublicFooterProps> = ({
   siteName = 'SWAS TASKS',
   tagline,
-  officialEmail = 'sswastasksorg@gmail.com',
+  officialEmail,
   onNavigate,
   onOpenPolicy,
 }) => {
+  const { phoneLocal, telHref, whatsappHref, supportEmail, supportConfig } = useSupportConfig();
   const year = new Date().getFullYear();
   const cleanName = (siteName || 'SWAS TASKS').trim() || 'SWAS TASKS';
-  const cleanEmail = (officialEmail || 'sswastasksorg@gmail.com').trim() || 'sswastasksorg@gmail.com';
+  const cleanEmail = (officialEmail || supportEmail).trim() || supportEmail;
   const cleanTagline =
     (tagline || '').trim() ||
     'A two-sided task marketplace connecting clients who need work done with workers ready to deliver.';
@@ -144,9 +146,29 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
 
         <div>
           <h2 className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8faac9] mb-3">
-            Account
+            Support &amp; Account
           </h2>
           <div className="flex flex-col items-start gap-1 text-[14px] font-medium text-[#dce7f5]">
+            <a
+              href="/support-portal"
+              onClick={(e) => handleLinkClick(e, '/support-portal')}
+              className="py-1.5 hover:text-white transition-colors cursor-pointer"
+            >
+              Customer Support Portal
+            </a>
+            <a href={telHref} className="py-1.5 hover:text-white transition-colors tabular-nums">
+              Call Support: {phoneLocal}
+            </a>
+            {whatsappHref && (
+              <a
+                href={whatsappHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="py-1.5 hover:text-white transition-colors"
+              >
+                WhatsApp Support ({supportConfig.country || 'Kenya'})
+              </a>
+            )}
             <a
               href="/login"
               onClick={(e) => handleLinkClick(e, '/login')}
@@ -161,13 +183,6 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
             >
               Create Account
             </a>
-            <a
-              href="/contact"
-              onClick={(e) => handleLinkClick(e, '/contact')}
-              className="py-1.5 hover:text-white transition-colors cursor-pointer"
-            >
-              WhatsApp Support Desk
-            </a>
             <span className="pt-1 text-[11px] uppercase tracking-[0.06em] text-[#8faac9]">
               Verification &amp; Security Email
             </span>
@@ -181,7 +196,7 @@ export const PublicFooter: React.FC<PublicFooterProps> = ({
           &copy; {year} {cleanName}. All marketplace records secured via verified accounts.
         </span>
         <span>
-          Account Verification &amp; Security Email:{' '}
+          Support Hotline: <a href={telHref} className="text-white hover:underline tabular-nums">{phoneLocal}</a> &middot; Security Email:{' '}
           <a href={`mailto:${cleanEmail}`} className="text-white hover:underline break-all">
             {cleanEmail}
           </a>

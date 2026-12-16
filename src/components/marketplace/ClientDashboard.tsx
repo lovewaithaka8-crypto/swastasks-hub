@@ -61,6 +61,7 @@ import {
   sanitizeDialCode,
 } from '../../lib/phone';
 import { copyUniversalLinkToClipboard } from '../../lib/universalLinks';
+import { SupportPortalView } from '../common/SupportPortalView';
 
 const CLIENT_POLICY_TITLES: Record<string, string> = {
   'terms-and-conditions': 'Terms & Conditions',
@@ -3598,97 +3599,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
 
           {/* 15. HELP & SUPPORT */}
           {activeTab === 'support' ? (
-            <div className="space-y-6">
-              <WhatsAppSupportWidget
-                variant="inline"
-                category="Client Workspace Support"
-                title="Primary Support Desk — Chat on WhatsApp"
-                description={`WhatsApp is our primary customer support channel for task posting, escrow funding, withdrawals, and delivery reviews. Account verification and security notices continue via ${OFFICIAL_PLATFORM_EMAIL}.`}
-                showAgentRoster
-                onNavigate={onNavigate}
-              />
-
-              <div className="grid lg:grid-cols-12 gap-6">
-                <div className="lg:col-span-5 swas-card rounded-[13px] p-6">
-                  <h2 className="swas-heading-section">Open a Support Ticket</h2>
-                  <p className="swas-desc mt-1">
-                    Log an auditable case ticket inside Client Management for formal task or escrow reviews.
-                  </p>
-                <form onSubmit={handleSubmitTicket} className="mt-5 space-y-4">
-                  <div>
-                    <label className="block swas-label mb-1">Subject *</label>
-                    <input
-                      type="text"
-                      required
-                      value={ticketSubject}
-                      onChange={(e) => setTicketSubject(e.target.value)}
-                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:border-[#1265c8]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block swas-label mb-1">Priority</label>
-                    <select
-                      value={ticketPriority}
-                      onChange={(e) =>
-                        setTicketPriority(e.target.value as 'low' | 'medium' | 'high' | 'urgent')
-                      }
-                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:border-[#1265c8]"
-                    >
-                      <option value="low">Low</option>
-                      <option value="medium">Medium</option>
-                      <option value="high">High</option>
-                      <option value="urgent">Urgent</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block swas-label mb-1">Description *</label>
-                    <textarea
-                      rows={4}
-                      required
-                      value={ticketDesc}
-                      onChange={(e) => setTicketDesc(e.target.value)}
-                      className="w-full px-3.5 py-2 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:border-[#1265c8]"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={busyAction}
-                    className="w-full py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
-                  >
-                    Submit Ticket
-                  </button>
-                </form>
-              </div>
-
-              <div className="lg:col-span-7 swas-card rounded-[13px] p-6">
-                <h3 className="swas-heading-section mb-4">Your Support Tickets ({tickets.length})</h3>
-                {tickets.length === 0 ? (
-                  <p className="swas-desc py-8 text-center">No support tickets submitted.</p>
-                ) : (
-                  <div className="space-y-3">
-                    {tickets.map((t) => (
-                      <div key={t.ticketId} className="p-4 rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0]">
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-[14px] font-semibold text-[#172b46]">{t.subject}</p>
-                          <span
-                            className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
-                              t.status
-                            )}`}
-                          >
-                            {t.status.replace(/_/g, ' ')}
-                          </span>
-                        </div>
-                        <p className="swas-desc mt-1">{t.description}</p>
-                        <p className="swas-meta mt-2">
-                          Priority: {t.priority} &middot; {formatDate(t.createdAt)}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-              </div>
-            </div>
+            <SupportPortalView mode="client" onNavigate={onNavigate} />
           ) : null}
 
           {/* 16. PROFILE & SECURITY */}

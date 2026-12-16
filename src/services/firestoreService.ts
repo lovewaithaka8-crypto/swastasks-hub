@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -14,7 +15,11 @@ import {
 import { getDownloadURL, ref, uploadBytes, uploadBytesResumable } from 'firebase/storage';
 import { auth, db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
 import { buildCorporateEmailHtml } from '../lib/swasEmailBuilder';
-import { getActiveGmailAccessToken } from './gmailOAuth';
+import {
+  getActiveGmailAccessToken,
+  getGmailAccessTokenForEmail,
+  markGmailAccountAuthError,
+} from './gmailOAuth';
 import type {
   AccountResolutionResponse,
   AdminAction,
@@ -40,15 +45,26 @@ import type {
   FinancialSettingsConfig,
   GatewayLogRecord,
   JobFundingRecord,
+  MailAccountRecord,
+  MailAuditLogRecord,
+  MailInboxDetail,
+  MailInboxMessage,
+  MailSettingsRecord,
   MarketplaceMessage,
   MarketplaceMonitoringSnapshot,
   PaymentArrangement,
   PaymentGatewayRecord,
   PaymentTransactionRecord,
   PayoutInstitutionRecord,
+  SupportAnnouncementItem,
   SupportAvailabilityStatus,
+  SupportFaqItem,
+  SupportMessageRecord,
+  SupportStaffMember,
   SupportTicket,
+  SupportTicketStatus,
   SystemSupportSettings,
+  SystemSyncReport,
   TaskActivityLogRecord,
   TaskAttachmentMeta,
   TaskCategory,
@@ -735,6 +751,22 @@ export async function deleteWebhookConfig(actor: AdminUser, webhookId: string): 
   }
 }
 
+const SENSITIVE_SETTINGS_KEY_REGEX =
+  /^(.*(token|secret|password|apikey|api_key|credential|privatekey|private_key).*)$/i;
+
+function stripSensitiveSettingsKeys(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(stripSensitiveSettingsKeys);
+  if (val && typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (SENSITIVE_SETTINGS_KEY_REGEX.test(k)) continue;
+      out[k] = stripSensitiveSettingsKeys(v);
+    }
+    return out;
+  }
+  return val;
+}
+
 export async function savePlatformSettingsSection(
   actor: AdminUser,
   sectionId: string,
@@ -742,11 +774,28 @@ export async function savePlatformSettingsSection(
 ): Promise<void> {
   const path = `platform_settings/${sectionId}`;
   try {
+    const sanitizedPayload = stripSensitiveSettingsKeys(payload) as Record<string, unknown>;
+    const existingSnap = await getDoc(doc(db, 'platform_settings', sectionId)).catch(() => null);
+    const prevData = existingSnap?.exists() ? (existingSnap.data() as Record<string, unknown>) : {};
+    const changedFields: string[] = [];
+    const previousValues: Record<string, unknown> = {};
+    const newValues: Record<string, unknown> = {};
+
+    for (const [k, nextVal] of Object.entries(sanitizedPayload)) {
+      if (k === 'updatedAt' || k === 'updatedBy' || k === 'sectionId') continue;
+      const prevVal = prevData[k];
+      if (JSON.stringify(prevVal) !== JSON.stringify(nextVal)) {
+        changedFields.push(k);
+        previousValues[k] = prevVal === undefined ? null : stripSensitiveSettingsKeys(prevVal);
+        newValues[k] = nextVal === undefined ? null : nextVal;
+      }
+    }
+
     await setDoc(
       doc(db, 'platform_settings', sectionId),
       {
         sectionId,
-        ...payload,
+        ...sanitizedPayload,
         updatedBy: actor.uid,
         updatedAt: new Date().toISOString(),
       },
@@ -757,6 +806,12 @@ export async function savePlatformSettingsSection(
       category: 'admin',
       action: 'UPDATE_PLATFORM_SETTINGS',
       affectedRecord: path,
+      metadata: {
+        sectionId,
+        changedFields,
+        previousValues,
+        newValues,
+      },
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
@@ -1102,6 +1157,8 @@ export interface DispatchEmailPayload {
   contentMode?: 'html' | 'plain';
   templateId?: string;
   sourceRecord?: string;
+  fromAccountEmail?: string;
+  senderDisplayName?: string;
   personalizationVars?: Record<string, string>;
 }
 
@@ -1112,8 +1169,13 @@ export async function dispatchPlatformEmail(payload: DispatchEmailPayload): Prom
   failedCount?: number;
   results?: Array<{ email: string; status: string; detail?: string; error?: string; emailLogId?: string }>;
 }> {
+  const headers: Record<string, string> = {};
+  if (payload.fromAccountEmail) {
+    headers['X-Gmail-Access-Token'] = getGmailAccessTokenForEmail(payload.fromAccountEmail) || '';
+  }
   return apiFetch('/api/v1/admin/email/dispatch', {
     method: 'POST',
+    headers,
     body: JSON.stringify(payload),
   });
 }
@@ -1172,9 +1234,16 @@ export async function sendBulkEmailCampaign(payload: {
   includeSignature?: boolean;
   templateId?: string;
   scheduledFor?: string;
+  fromAccountEmail?: string;
+  senderDisplayName?: string;
 }): Promise<{ campaign: EmailCampaignRecord; results?: unknown[] }> {
+  const headers: Record<string, string> = {};
+  if (payload.fromAccountEmail) {
+    headers['X-Gmail-Access-Token'] = getGmailAccessTokenForEmail(payload.fromAccountEmail) || '';
+  }
   return apiFetch('/api/v1/admin/email/send-bulk', {
     method: 'POST',
+    headers,
     body: JSON.stringify(payload),
   });
 }
@@ -2817,20 +2886,132 @@ export async function fetchAdminMarketplaceMonitoring(): Promise<MarketplaceMoni
   return apiFetch('/api/v1/admin/marketplace/monitoring');
 }
 
+export async function fetchAdminSystemSyncReport(): Promise<SystemSyncReport> {
+  const data = await apiFetch<{ report: SystemSyncReport }>('/api/v1/admin/system-status');
+  return data.report;
+}
+
+export async function triggerVercelRollback(deploymentId: string): Promise<{
+  ok: boolean;
+  deploymentId?: string;
+  promotedUrl?: string;
+  message?: string;
+  error?: string;
+}> {
+  return apiFetch('/api/v1/admin/system-status/rollback', {
+    method: 'POST',
+    body: JSON.stringify({ deploymentId }),
+  });
+}
+
 export async function fetchPublicSupportConfig(): Promise<SystemSupportSettings> {
   const data = await apiFetch<{ support: SystemSupportSettings }>('/api/v1/public/support-config');
   return data.support;
 }
 
-export async function updateAdminSupportConfig(payload: {
+export async function fetchPublicSupportPortal(): Promise<{
+  support: SystemSupportSettings;
+  faqs: SupportFaqItem[];
+  announcements: SupportAnnouncementItem[];
+}> {
+  return apiFetch('/api/v1/public/support-portal');
+}
+
+export async function fetchAdminSupportPortalData(): Promise<{
+  support: SystemSupportSettings;
+  canEditGlobalContact: boolean;
+  faqs: SupportFaqItem[];
+  announcements: SupportAnnouncementItem[];
+  staff: SupportStaffMember[];
+  auditLogs: import('../types/admin').ActivityLog[];
+}> {
+  return apiFetch('/api/v1/admin/support-config');
+}
+
+export async function uploadSupportPortalAsset(
+  actor: AdminUser,
+  assetKind: 'logo' | 'background',
+  file: File
+): Promise<string> {
+  const allowedTypes =
+    assetKind === 'logo'
+      ? ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']
+      : ['image/png', 'image/jpeg', 'image/webp'];
+  if (!allowedTypes.includes(file.type)) {
+    throw new Error(
+      assetKind === 'logo'
+        ? 'Logo must be PNG, JPEG, WebP, or SVG.'
+        : 'Background image must be PNG, JPEG, or WebP.'
+    );
+  }
+  if (file.size > 3 * 1024 * 1024) {
+    throw new Error('Image file size must not exceed 3 MB.');
+  }
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100);
+  const storageRef = ref(
+    storage,
+    `support_branding/${assetKind}_${actor.uid}_${Date.now()}_${safeName}`
+  );
+  await uploadBytes(storageRef, file, { contentType: file.type });
+  return getDownloadURL(storageRef);
+}
+
+export async function uploadSupportTicketAttachment(
+  uid: string,
+  file: File
+): Promise<{ url: string; fileName: string }> {
+  const allowedTypes = new Set([
+    'application/pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'text/plain',
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+  ]);
+  if (!allowedTypes.has(file.type)) {
+    throw new Error('Only PDF, DOCX, TXT, PNG, JPG, or WebP attachments are allowed.');
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    throw new Error('Support attachment must not exceed 5 MB.');
+  }
+  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+  const storageRef = ref(storage, `support_attachments/${uid}/att_${Date.now()}_${safeName}`);
+  await uploadBytes(storageRef, file, { contentType: file.type });
+  const url = await getDownloadURL(storageRef);
+  return { url, fileName: file.name.slice(0, 160) };
+}
+
+export interface UpdateAdminSupportConfigPayload {
+  businessName?: string;
+  country?: string;
   whatsappEnabled: boolean;
   whatsappNumber: string;
+  supportPhone?: string;
+  supportEmail?: string;
   countryCode: string;
   welcomeMessage: string;
   prefilledMessage: string;
   supportHours: string;
   availabilityStatus: SupportAvailabilityStatus;
-}): Promise<SystemSupportSettings> {
+  portalHeading?: string;
+  portalDescription?: string;
+  logoUrl?: string;
+  backgroundImageUrl?: string;
+  themePrimaryColor?: string;
+  themeAccentColor?: string;
+  themeSurfaceTone?: 'dark_navy_glass' | 'royal_slate' | 'emerald_night';
+  autoResponseEnabled?: boolean;
+  autoResponseMessage?: string;
+  emergencyNoticeEnabled?: boolean;
+  emergencyNoticeTitle?: string;
+  emergencyNoticeMessage?: string;
+  supportInstructions?: string;
+  supportCategories?: string[];
+}
+
+export async function updateAdminSupportConfig(
+  payload: UpdateAdminSupportConfigPayload
+): Promise<SystemSupportSettings> {
   const data = await apiFetch<{ support: SystemSupportSettings }>('/api/v1/admin/support-config', {
     method: 'PATCH',
     body: JSON.stringify(payload),
@@ -2844,13 +3025,370 @@ export async function updateAdminSupportAgent(
     supportAgentActive: boolean;
     supportResponsibilities?: string;
     supportSchedule?: string;
+    canEditGlobalContact?: boolean;
+    roleTitle?: string;
   }
-): Promise<{ staff: AdminUser; support: SystemSupportSettings }> {
+): Promise<{
+  staff: AdminUser;
+  supportStaffMember?: SupportStaffMember;
+  support: SystemSupportSettings;
+}> {
   return apiFetch(`/api/v1/admin/support-agents/${encodeURIComponent(uid)}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
 }
+
+export async function saveAdminSupportFaq(
+  payload: {
+    question: string;
+    answer: string;
+    category: string;
+    order?: number;
+    active?: boolean;
+  },
+  faqId?: string
+): Promise<{ faq: SupportFaqItem }> {
+  if (faqId) {
+    return apiFetch(`/api/v1/admin/support-faqs/${encodeURIComponent(faqId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+  return apiFetch('/api/v1/admin/support-faqs', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminSupportFaq(faqId: string): Promise<void> {
+  await apiFetch(`/api/v1/admin/support-faqs/${encodeURIComponent(faqId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function saveAdminSupportAnnouncement(
+  payload: {
+    title: string;
+    message: string;
+    severity?: 'info' | 'warning' | 'critical';
+    audience?: 'all' | 'clients' | 'workers' | 'staff';
+    active?: boolean;
+  },
+  announcementId?: string
+): Promise<{ announcement: SupportAnnouncementItem }> {
+  if (announcementId) {
+    return apiFetch(
+      `/api/v1/admin/support-announcements/${encodeURIComponent(announcementId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+  }
+  return apiFetch('/api/v1/admin/support-announcements', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteAdminSupportAnnouncement(announcementId: string): Promise<void> {
+  await apiFetch(`/api/v1/admin/support-announcements/${encodeURIComponent(announcementId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchSupportTicketsApi(
+  scope: 'mine' | 'admin' = 'mine',
+  ticketId?: string
+): Promise<{ tickets: SupportTicket[]; messages: SupportMessageRecord[] }> {
+  const qs = new URLSearchParams();
+  if (scope === 'admin') qs.set('scope', 'admin');
+  if (ticketId) qs.set('ticketId', ticketId);
+  const queryStr = qs.toString();
+  return apiFetch(`/api/v1/support/tickets${queryStr ? `?${queryStr}` : ''}`);
+}
+
+export async function createSupportTicketApi(payload: {
+  subject: string;
+  description: string;
+  category?: string;
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  attachmentUrl?: string;
+  attachmentName?: string;
+}): Promise<{ ticket: SupportTicket }> {
+  return apiFetch('/api/v1/support/tickets', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function postSupportTicketReplyApi(
+  ticketId: string,
+  payload: {
+    body: string;
+    attachmentUrl?: string;
+    attachmentName?: string;
+  }
+): Promise<{ message: SupportMessageRecord; status: SupportTicketStatus }> {
+  return apiFetch(`/api/v1/support/tickets/${encodeURIComponent(ticketId)}/messages`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminSupportTicketApi(
+  ticketId: string,
+  payload: {
+    status?: SupportTicketStatus;
+    priority?: 'low' | 'medium' | 'high' | 'urgent';
+    assignedOfficerUid?: string;
+    assignedOfficerName?: string;
+    escalated?: boolean;
+    escalatedNote?: string;
+  }
+): Promise<{ ticket: SupportTicket }> {
+  return apiFetch(`/api/v1/admin/support/tickets/${encodeURIComponent(ticketId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function subscribeSupportMessages(
+  ticketId: string,
+  onData: (messages: SupportMessageRecord[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const q = query(collection(db, 'support_messages'), where('ticketId', '==', ticketId), limit(150));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items = snapshot.docs
+        .map((d) => d.data() as SupportMessageRecord)
+        .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'support_messages');
+      } catch (wrapped) {
+        if (onError && wrapped instanceof Error) onError(wrapped);
+      }
+    }
+  );
+}
+
+function handleMailApiSessionError(err: unknown, fallbackEmail?: string): never {
+  if (err instanceof ApiError) {
+    const authStatus = err.data?.authStatus;
+    const accountEmail =
+      typeof err.data?.accountEmail === 'string' && err.data.accountEmail
+        ? err.data.accountEmail
+        : fallbackEmail;
+    if ((authStatus === 'expired' || authStatus === 'revoked') && accountEmail) {
+      markGmailAccountAuthError(accountEmail, authStatus, err.message);
+    }
+  }
+  throw err;
+}
+
+export async function fetchMailAccountsApi(): Promise<{
+  accounts: MailAccountRecord[];
+  settings: MailSettingsRecord;
+  auditLogs: MailAuditLogRecord[];
+}> {
+  return apiFetch('/api/v1/admin/email/accounts');
+}
+
+export async function updateMailAccountApi(
+  accountId: string,
+  patch: {
+    label?: string;
+    isDefault?: boolean;
+    departments?: string[];
+    inboxSyncEnabled?: boolean;
+  }
+): Promise<{ account: MailAccountRecord; settings: MailSettingsRecord }> {
+  return apiFetch(`/api/v1/admin/email/accounts/${encodeURIComponent(accountId)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function fetchMailInboxApi(params?: {
+  accountEmail?: string;
+  folder?: string;
+  q?: string;
+}): Promise<{ messages: MailInboxMessage[] }> {
+  const qs = new URLSearchParams();
+  if (params?.accountEmail) qs.set('accountEmail', params.accountEmail);
+  if (params?.folder) qs.set('folder', params.folder);
+  if (params?.q) qs.set('q', params.q);
+  const queryStr = qs.toString();
+  return apiFetch(`/api/v1/admin/email/inbox${queryStr ? `?${queryStr}` : ''}`);
+}
+
+export async function syncMailInboxApi(params: {
+  accountEmail: string;
+  maxResults?: number;
+  query?: string;
+  labelId?: string;
+}): Promise<{
+  account: MailAccountRecord;
+  syncedCount: number;
+  messages: MailInboxMessage[];
+}> {
+  const token = getGmailAccessTokenForEmail(params.accountEmail) || '';
+  try {
+    return await apiFetch('/api/v1/admin/email/inbox/sync', {
+      method: 'POST',
+      headers: {
+        'X-Gmail-Access-Token': token,
+      },
+      body: JSON.stringify(params),
+    });
+  } catch (err) {
+    return handleMailApiSessionError(err, params.accountEmail);
+  }
+}
+
+export async function fetchMailMessageDetailApi(
+  messageId: string,
+  accountEmail: string
+): Promise<{ message: MailInboxDetail }> {
+  const token = getGmailAccessTokenForEmail(accountEmail) || '';
+  const qs = new URLSearchParams({ accountEmail });
+  try {
+    return await apiFetch(`/api/v1/admin/email/inbox/${encodeURIComponent(messageId)}?${qs.toString()}`, {
+      headers: {
+        'X-Gmail-Access-Token': token,
+      },
+    });
+  } catch (err) {
+    return handleMailApiSessionError(err, accountEmail);
+  }
+}
+
+export async function downloadMailAttachmentApi(params: {
+  messageId: string;
+  attachmentId: string;
+  accountEmail: string;
+  filename: string;
+  mimeType: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  const idToken = user ? await user.getIdToken() : '';
+  const gmailToken = getGmailAccessTokenForEmail(params.accountEmail) || '';
+  const qs = new URLSearchParams({
+    accountEmail: params.accountEmail,
+    filename: params.filename,
+    mimeType: params.mimeType,
+  });
+  const res = await fetch(
+    `/api/v1/admin/email/inbox/${encodeURIComponent(params.messageId)}/attachments/${encodeURIComponent(params.attachmentId)}?${qs.toString()}`,
+    {
+      headers: {
+        ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
+        'X-Gmail-Access-Token': gmailToken,
+      },
+    }
+  );
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as {
+      error?: string;
+      authStatus?: 'expired' | 'revoked';
+      accountEmail?: string;
+    };
+    const msg = errBody.error || `Failed to download attachment (${res.status}).`;
+    if ((errBody.authStatus === 'expired' || errBody.authStatus === 'revoked') && (errBody.accountEmail || params.accountEmail)) {
+      markGmailAccountAuthError(errBody.accountEmail || params.accountEmail, errBody.authStatus, msg);
+    }
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = params.filename || 'attachment';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function replyMailMessageApi(
+  messageId: string,
+  payload: {
+    accountEmail: string;
+    toEmail: string;
+    ccEmails?: string[];
+    subject: string;
+    bodyText: string;
+    bodyHtml?: string;
+  }
+): Promise<{ sent: boolean; provider: string; detail: string; messageId?: string; threadId?: string }> {
+  const token = getGmailAccessTokenForEmail(payload.accountEmail) || '';
+  try {
+    return await apiFetch(`/api/v1/admin/email/inbox/${encodeURIComponent(messageId)}/reply`, {
+      method: 'POST',
+      headers: {
+        'X-Gmail-Access-Token': token,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    return handleMailApiSessionError(err, payload.accountEmail);
+  }
+}
+
+export async function forwardMailMessageApi(
+  messageId: string,
+  payload: {
+    accountEmail: string;
+    toEmail: string;
+    ccEmails?: string[];
+    subject: string;
+    bodyText: string;
+    bodyHtml?: string;
+  }
+): Promise<{ sent: boolean; provider: string; detail: string; messageId?: string; threadId?: string }> {
+  const token = getGmailAccessTokenForEmail(payload.accountEmail) || '';
+  try {
+    return await apiFetch(`/api/v1/admin/email/inbox/${encodeURIComponent(messageId)}/forward`, {
+      method: 'POST',
+      headers: {
+        'X-Gmail-Access-Token': token,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    return handleMailApiSessionError(err, payload.accountEmail);
+  }
+}
+
+export async function updateMailLabelsApi(
+  messageId: string,
+  payload: {
+    accountEmail: string;
+    addLabelIds?: string[];
+    removeLabelIds?: string[];
+    moveToTrash?: boolean;
+  }
+): Promise<{ message: MailInboxMessage }> {
+  const token = getGmailAccessTokenForEmail(payload.accountEmail) || '';
+  try {
+    return await apiFetch(`/api/v1/admin/email/inbox/${encodeURIComponent(messageId)}/labels`, {
+      method: 'PATCH',
+      headers: {
+        'X-Gmail-Access-Token': token,
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    return handleMailApiSessionError(err, payload.accountEmail);
+  }
+}
+
 
 
 

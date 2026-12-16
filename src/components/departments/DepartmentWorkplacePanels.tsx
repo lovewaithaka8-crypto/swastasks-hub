@@ -36,6 +36,7 @@ import type {
 } from '../../types/admin';
 import { EmptyState } from '../common/EmptyState';
 import { StatusText } from '../common/StatusText';
+import { SupportPortalView } from '../common/SupportPortalView';
 import { DepartmentInvitationsPanel } from './DepartmentInvitationsPanel';
 import { EmailCentreView } from './EmailCentreView';
 import { GoogleDriveView } from './GoogleDriveView';
@@ -643,12 +644,15 @@ export function DepartmentWorkplacePanels({
           )}
         </div>
       ) : activeTab === 'help' ? (
-        <StaffProfileView
-          mode="help"
-          department={department}
-          activityLogs={activityLogs}
-          loginHistory={loginHistory}
-        />
+        <div className="space-y-6">
+          <SupportPortalView mode="staff" />
+          <StaffProfileView
+            mode="help"
+            department={department}
+            activityLogs={activityLogs}
+            loginHistory={loginHistory}
+          />
+        </div>
       ) : (
         <StaffProfileView
           mode="profile"

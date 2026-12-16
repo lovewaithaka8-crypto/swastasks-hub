@@ -125,14 +125,31 @@ export async function loadWhatsAppSupportFooterConfig(
     return cachedWhatsAppSupport.value;
   }
   try {
-    const doc = await firestoreGetDoc('systemSettings', 'support', idToken).catch(() => null);
+    const [portalDoc, legacyDoc] = await Promise.all([
+      firestoreGetDoc('support_settings', 'default', idToken).catch(() => null),
+      firestoreGetDoc('systemSettings', 'support', idToken).catch(() => null),
+    ]);
+    const doc = portalDoc || legacyDoc;
     if (!doc) {
-      cachedWhatsAppSupport = { value: undefined, fetchedAtMs: Date.now() };
-      return undefined;
+      const fallback: WhatsAppSupportEmailConfig = {
+        enabled: true,
+        whatsappLink: 'https://wa.me/254743631804',
+        whatsappNumber: '+254743631804',
+        supportHours: 'Mon - Sat · 08:00 - 18:00 EAT',
+        availabilityStatus: 'online',
+      };
+      cachedWhatsAppSupport = { value: fallback, fetchedAtMs: Date.now() };
+      return fallback;
     }
-    const enabled = doc.whatsappEnabled === true;
-    const whatsappLink = typeof doc.whatsappLink === 'string' ? doc.whatsappLink.trim() : '';
-    const whatsappNumber = typeof doc.whatsappNumber === 'string' ? doc.whatsappNumber.trim() : '';
+    const enabled = doc.whatsappEnabled !== false;
+    const whatsappLink =
+      typeof doc.whatsappLink === 'string' && doc.whatsappLink.trim()
+        ? doc.whatsappLink.trim()
+        : 'https://wa.me/254743631804';
+    const whatsappNumber =
+      typeof doc.whatsappNumber === 'string' && doc.whatsappNumber.trim()
+        ? doc.whatsappNumber.trim()
+        : '+254743631804';
     const supportHours = typeof doc.supportHours === 'string' ? doc.supportHours.trim() : '';
     const availabilityStatus =
       typeof doc.availabilityStatus === 'string' ? doc.availabilityStatus.trim() : '';

@@ -54,6 +54,7 @@ import {
   exportRecordsToCsv,
   fetchEmailRecipients,
   fetchEmailReports,
+  fetchMailAccountsApi,
   fetchSwasMailQueueData,
   processDueScheduledEmailsNow,
   processSwasMailQueue,
@@ -70,7 +71,12 @@ import {
   type EmailReportsResponse,
   type SwasMailQueueResponse,
 } from '../../services/firestoreService';
-import { useGmailConnection } from '../../services/gmailOAuth';
+import {
+  connectGoogleMailAccount,
+  getGmailAccessTokenForEmail,
+  useGmailAccounts,
+  useGmailConnection,
+} from '../../services/gmailOAuth';
 import type {
   AdminUser,
   EightDepartmentId,
@@ -81,6 +87,8 @@ import type {
   EmailRecipientOption,
   EmailTemplateCategory,
   EmailTemplateRecord,
+  MailAccountRecord,
+  MailSettingsRecord,
   MessagingStatus,
   PlatformSetting,
 } from '../../types/admin';
@@ -89,6 +97,8 @@ import { EmptyState } from '../common/EmptyState';
 import { StatusText } from '../common/StatusText';
 import { TablePagination, usePaginatedList } from '../common/TablePagination';
 import { CentralEmailSettingsPanel } from './CentralEmailSettingsPanel';
+import { SwasMailAccountsManager } from './SwasMailAccountsManager';
+import { SwasMailInboxPanel } from './SwasMailInboxPanel';
 
 interface EmailCentreViewProps {
   subId: string;
@@ -147,6 +157,7 @@ export function EmailCentreView({
 }: EmailCentreViewProps) {
   const { isSuperAdmin, hasEmailPermission } = useAuth();
   const gmailConn = useGmailConnection();
+  const gmailAccounts = useGmailAccounts();
   const effectiveDepartment =
     scopedDepartment ||
     (isSuperAdmin
@@ -174,6 +185,10 @@ export function EmailCentreView({
   const footerText = typeof emailCfg.footerText === 'string' ? emailCfg.footerText : undefined;
 
   const [messagingStatus, setMessagingStatus] = useState<MessagingStatus | null>(null);
+  const [mailAccounts, setMailAccounts] = useState<MailAccountRecord[]>([]);
+  const [selectedSenderEmail, setSelectedSenderEmail] = useState<string>('');
+  const [campSenderEmail, setCampSenderEmail] = useState<string>('');
+  const [inboxAccountFilter, setInboxAccountFilter] = useState<string | undefined>(undefined);
   const [recipients, setRecipients] = useState<EmailRecipientOption[]>([]);
   const [loadingRecipients, setLoadingRecipients] = useState(false);
   const [reportsData, setReportsData] = useState<EmailReportsResponse | null>(null);
@@ -295,15 +310,58 @@ export function EmailCentreView({
     }
   }, []);
 
+  const resolveDefaultSenderForDept = useCallback(
+    (accountsList: MailAccountRecord[], settingsDoc: MailSettingsRecord | null, dept: string): string => {
+      const activeList = accountsList.filter((a) => a.status !== 'disconnected');
+      const mappedAccountId =
+        dept && dept !== 'all' ? settingsDoc?.departmentDefaultAccountMap?.[dept] : undefined;
+      if (mappedAccountId) {
+        const mapped = activeList.find((a) => a.accountId === mappedAccountId);
+        if (mapped) return mapped.email;
+      }
+      if (dept && dept !== 'all') {
+        const deptAcc = activeList.find((a) => Array.isArray(a.departments) && a.departments.includes(dept));
+        if (deptAcc) return deptAcc.email;
+      }
+      if (settingsDoc?.defaultSenderEmail) {
+        const defMatch = activeList.find(
+          (a) => a.email.toLowerCase() === settingsDoc.defaultSenderEmail?.toLowerCase()
+        );
+        if (defMatch) return defMatch.email;
+      }
+      const fallbackAcc = activeList.find((a) => a.isDefault) || activeList[0];
+      return fallbackAcc?.email || '';
+    },
+    []
+  );
+
   const loadStatusAndRecipients = useCallback(async () => {
     setLoadingRecipients(true);
     try {
-      const [statusRes, recList] = await Promise.all([
+      const [statusRes, recList, accRes] = await Promise.all([
         apiFetch<{ messaging: MessagingStatus }>('/api/v1/admin/email/status'),
         fetchEmailRecipients(effectiveDepartment === 'all' ? undefined : effectiveDepartment),
+        fetchMailAccountsApi().catch(() => null),
       ]);
       setMessagingStatus(statusRes.messaging);
       setRecipients(recList);
+      if (accRes) {
+        const accs = accRes.accounts || [];
+        setMailAccounts(accs);
+        const resolved = resolveDefaultSenderForDept(accs, accRes.settings || null, effectiveDepartment);
+        if (resolved) {
+          setSelectedSenderEmail((prev) =>
+            prev && accs.some((a) => a.email.toLowerCase() === prev.toLowerCase() && a.status !== 'disconnected')
+              ? prev
+              : resolved
+          );
+          setCampSenderEmail((prev) =>
+            prev && accs.some((a) => a.email.toLowerCase() === prev.toLowerCase() && a.status !== 'disconnected')
+              ? prev
+              : resolved
+          );
+        }
+      }
     } catch (err) {
       setFeedback({
         type: 'err',
@@ -312,7 +370,7 @@ export function EmailCentreView({
     } finally {
       setLoadingRecipients(false);
     }
-  }, [effectiveDepartment]);
+  }, [effectiveDepartment, resolveDefaultSenderForDept]);
 
   const loadReports = useCallback(async () => {
     if (!canViewReports) return;
@@ -698,6 +756,11 @@ export function EmailCentreView({
     try {
       const ccEmails = parseEmailCsv(ccInput);
       const bccEmails = parseEmailCsv(bccInput);
+      const activeSenderEmail = selectedSenderEmail.trim().toLowerCase() || undefined;
+      const activeSenderAcc = activeSenderEmail
+        ? mailAccounts.find((a) => a.email.toLowerCase() === activeSenderEmail)
+        : undefined;
+
       if (scheduleEnabled) {
         if (!scheduledFor) throw new Error('Pick a scheduled date and time.');
         const iso = new Date(scheduledFor).toISOString();
@@ -736,6 +799,8 @@ export function EmailCentreView({
           attachments,
           includeSignature,
           templateId: selectedTemplateId || undefined,
+          fromAccountEmail: activeSenderEmail,
+          senderDisplayName: activeSenderAcc?.label || activeSenderAcc?.displayName,
           personalizationVars: combinedComposerRecipients[0]?.vars,
         });
         if (res.delivery.status === 'not_configured') {
@@ -744,7 +809,7 @@ export function EmailCentreView({
             text:
               res.delivery.error ||
               res.delivery.detail ||
-              'EMAIL SERVICE NOT CONFIGURED — connect sswastasksorg@gmail.com in Email Settings.',
+              'EMAIL SERVICE NOT CONFIGURED — connect a Google account in Google Accounts.',
           });
         } else if (
           res.delivery.sent === false ||
@@ -760,7 +825,7 @@ export function EmailCentreView({
             type: 'ok',
             text:
               res.delivery.detail ||
-              `Dispatched ${combinedComposerRecipients.length} email(s) via ${OFFICIAL_PLATFORM_EMAIL}.`,
+              `Dispatched ${combinedComposerRecipients.length} email(s) via ${activeSenderEmail || OFFICIAL_PLATFORM_EMAIL}.`,
           });
         }
       }
@@ -783,17 +848,24 @@ export function EmailCentreView({
   const executeSendTestFromComposer = async () => {
     if (!adminProfile?.email) return;
     const cleanHtml = sanitizeClientHtml(editorRef.current?.innerHTML || bodyHtml);
+    const activeSenderEmail = selectedSenderEmail.trim().toLowerCase() || undefined;
     setComposerBusy(true);
     setFeedback(null);
     try {
+      const headers: Record<string, string> = {};
+      if (activeSenderEmail) {
+        headers['X-Gmail-Access-Token'] = getGmailAccessTokenForEmail(activeSenderEmail) || '';
+      }
       const res = await apiFetch<{
         delivery: { sent: boolean; status: string; detail: string; error?: string };
       }>('/api/v1/admin/email/test', {
         method: 'POST',
+        headers,
         body: JSON.stringify({
           recipientEmail: adminProfile.email,
           subject: subject.trim() || 'SWAS TASKS – Test Preview Email',
           message: htmlToPlainText(cleanHtml) || 'Test email verification from Email Centre.',
+          ...(activeSenderEmail ? { fromAccountEmail: activeSenderEmail } : {}),
         }),
       });
       setFeedback({
@@ -813,9 +885,10 @@ export function EmailCentreView({
 
   const handleSendTestFromComposer = () => {
     if (!adminProfile?.email) return;
+    const activeSenderEmail = selectedSenderEmail.trim() || OFFICIAL_PLATFORM_EMAIL;
     setConfirmModal({
       title: 'Confirm Test Email Dispatch',
-      description: `Send a test email from ${OFFICIAL_SENDER_DISPLAY_NAME} <${OFFICIAL_PLATFORM_EMAIL}> to ${adminProfile.email}?`,
+      description: `Send a test email from ${activeSenderEmail} to ${adminProfile.email}?`,
       confirmLabel: 'Send Test Email',
       danger: false,
       onConfirm: executeSendTestFromComposer,
@@ -916,9 +989,14 @@ export function EmailCentreView({
       return;
     }
 
+    const activeCampSender = campSenderEmail.trim().toLowerCase() || undefined;
+    const activeCampAcc = activeCampSender
+      ? mailAccounts.find((a) => a.email.toLowerCase() === activeCampSender)
+      : undefined;
+
     setConfirmModal({
       title: campScheduledFor ? 'Confirm Scheduled Bulk Campaign' : 'Confirm Bulk Email Campaign',
-      description: `${campScheduledFor ? 'Schedule' : 'Dispatch'} "${campName.trim()}" to ${audienceRecipients.length} live recipient(s) via ${OFFICIAL_SENDER_DISPLAY_NAME} <${OFFICIAL_PLATFORM_EMAIL}>?`,
+      description: `${campScheduledFor ? 'Schedule' : 'Dispatch'} "${campName.trim()}" to ${audienceRecipients.length} live recipient(s) via ${activeCampAcc?.label || OFFICIAL_SENDER_DISPLAY_NAME} <${activeCampSender || OFFICIAL_PLATFORM_EMAIL}>?`,
       confirmLabel: campScheduledFor ? 'Confirm & Schedule' : 'Confirm & Launch',
       danger: false,
       onConfirm: async () => {
@@ -936,6 +1014,8 @@ export function EmailCentreView({
             bodyText: htmlToPlainText(cleanHtml),
             includeSignature: true,
             scheduledFor: campScheduledFor ? new Date(campScheduledFor).toISOString() : undefined,
+            fromAccountEmail: activeCampSender,
+            senderDisplayName: activeCampAcc?.label || activeCampAcc?.displayName,
           });
           setFeedback({
             type: res.campaign.status === 'failed' ? 'err' : res.campaign.status === 'partially_failed' ? 'warn' : 'ok',
@@ -1010,7 +1090,7 @@ export function EmailCentreView({
     if (t.id === 'compose' && !canCompose) return false;
     if ((t.id === 'campaigns' || t.id === 'announcements') && !canSendBulk && !isSuperAdmin) return false;
     if (t.id === 'reports' && !canViewReports) return false;
-    if (t.id === 'settings' && !canManageSettings) return false;
+    if ((t.id === 'settings' || t.id === 'accounts') && !canManageSettings && !isSuperAdmin) return false;
     return true;
   });
 
@@ -1180,9 +1260,53 @@ export function EmailCentreView({
     vars: combinedComposerRecipients[0]?.vars,
   });
 
+  const activeConnectedAccounts = useMemo(
+    () => mailAccounts.filter((a) => a.status !== 'disconnected'),
+    [mailAccounts]
+  );
+  const selectedSenderAccount = useMemo(
+    () =>
+      activeConnectedAccounts.find(
+        (a) => a.email.toLowerCase() === selectedSenderEmail.trim().toLowerCase()
+      ) || null,
+    [activeConnectedAccounts, selectedSenderEmail]
+  );
+  const selectedSenderHasToken = Boolean(
+    selectedSenderEmail && gmailAccounts.sessions[selectedSenderEmail.trim().toLowerCase()]?.accessToken
+  );
+  const campSenderAccount = useMemo(
+    () =>
+      activeConnectedAccounts.find(
+        (a) => a.email.toLowerCase() === campSenderEmail.trim().toLowerCase()
+      ) || null,
+    [activeConnectedAccounts, campSenderEmail]
+  );
+  const campSenderHasToken = Boolean(
+    campSenderEmail && gmailAccounts.sessions[campSenderEmail.trim().toLowerCase()]?.accessToken
+  );
+
+  const handleQuickReconnectSender = async (email: string) => {
+    const acc = mailAccounts.find((a) => a.email.toLowerCase() === email.toLowerCase());
+    setFeedback(null);
+    try {
+      await connectGoogleMailAccount({
+        loginHint: email,
+        label: acc?.label,
+        departments: acc?.departments,
+      });
+      setFeedback({ type: 'ok', text: `Reconnected Google account ${email}.` });
+      void loadStatusAndRecipients();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to reconnect Google account.',
+      });
+    }
+  };
+
   const effectiveEmailConfigured = Boolean(messagingStatus?.emailConfigured || gmailConn.connected);
   const effectiveProviderLabel = gmailConn.connected
-    ? `Gmail OAuth (${OFFICIAL_PLATFORM_EMAIL})`
+    ? `Gmail OAuth (${gmailConn.connectedEmail || OFFICIAL_PLATFORM_EMAIL})`
     : messagingStatus?.emailConfigured
     ? messagingStatus.emailProvider
     : 'EMAIL SERVICE NOT CONFIGURED';
@@ -1260,15 +1384,15 @@ export function EmailCentreView({
       {gmailConn.connected && gmailConn.expiresSoon ? (
         <div className="bg-amber-50 border border-amber-200 rounded-lg p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 typo-meta">
           <span className="text-[#8A5D00]">
-            Gmail OAuth token for <span className="font-mono font-semibold">{OFFICIAL_PLATFORM_EMAIL}</span> expires in ~{gmailConn.remainingMinutes} min.
+            Gmail OAuth token for <span className="font-mono font-semibold">{gmailConn.connectedEmail || OFFICIAL_PLATFORM_EMAIL}</span> expires in ~{gmailConn.remainingMinutes} min.
           </span>
           {canManageSettings ? (
             <button
               type="button"
-              onClick={() => onSelectSub('settings')}
+              onClick={() => onSelectSub('accounts')}
               className="px-3 py-1.5 typo-small font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md shrink-0"
             >
-              Refresh Gmail Session in Settings
+              Manage Google Accounts
             </button>
           ) : null}
         </div>
@@ -1279,22 +1403,20 @@ export function EmailCentreView({
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-[#B7791F] shrink-0 mt-0.5" />
             <div className="typo-meta text-[#172B46]">
-              <p className="font-semibold">EMAIL SERVICE NOT CONFIGURED</p>
+              <p className="font-semibold">NO ACTIVE GOOGLE OAUTH SESSION</p>
               <p className="text-[#75869D] mt-0.5">
-                Connect <span className="font-mono text-[#172B46]">{OFFICIAL_PLATFORM_EMAIL}</span> in{' '}
-                <strong>Email Settings</strong> to send live emails via Gmail OAuth, or configure server-side{' '}
-                <span className="font-mono text-[#172B46]">GMAIL_SMTP_USER</span> and{' '}
-                <span className="font-mono text-[#172B46]">GMAIL_APP_PASSWORD</span>.
+                Click <strong>Connect Google Account</strong> in{' '}
+                <strong>Google Accounts</strong> to authorize Gmail sending and inbox sync via Google OAuth 2.0.
               </p>
             </div>
           </div>
-          {canManageSettings ? (
+          {canManageSettings || isSuperAdmin ? (
             <button
               type="button"
-              onClick={() => onSelectSub('settings')}
+              onClick={() => onSelectSub('accounts')}
               className="px-3 py-1.5 typo-meta font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md shrink-0"
             >
-              Connect Gmail in Settings
+              Connect Google Account
             </button>
           ) : null}
         </div>
@@ -1385,6 +1507,22 @@ export function EmailCentreView({
             <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3 h-fit">
               <h2 className="typo-card-heading text-[#172B46]">Quick Actions</h2>
               <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => onSelectSub('inbox')}
+                  className="w-full px-3 py-2.5 text-left rounded-md border border-slate-200 hover:border-[#1265C8] hover:bg-[#E9F2FF]/40 typo-meta font-medium text-[#172B46]"
+                >
+                  Open Gmail Inbox ({mailAccounts.length} connected)
+                </button>
+                {(canManageSettings || isSuperAdmin) ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectSub('accounts')}
+                    className="w-full px-3 py-2.5 text-left rounded-md border border-slate-200 hover:border-[#1265C8] hover:bg-[#E9F2FF]/40 typo-meta font-medium text-[#172B46]"
+                  >
+                    Connect / Manage Google Accounts
+                  </button>
+                ) : null}
                 {canCompose ? (
                   <button
                     type="button"
@@ -1432,6 +1570,25 @@ export function EmailCentreView({
             </div>
           </div>
         </div>
+      ) : subId === 'inbox' ? (
+        /* GMAIL INBOX SYNC & THREAD READER */
+        <SwasMailInboxPanel
+          accounts={mailAccounts}
+          initialAccountEmail={inboxAccountFilter}
+          canSend={canSend}
+          onRefreshAccounts={() => void loadStatusAndRecipients()}
+          onOpenAccountsTab={() => onSelectSub('accounts')}
+        />
+      ) : subId === 'accounts' ? (
+        /* GOOGLE OAUTH CONNECTED ACCOUNTS MANAGER */
+        <SwasMailAccountsManager
+          onAccountsChanged={() => void loadStatusAndRecipients()}
+          onOpenInboxForAccount={(accountEmail) => {
+            setInboxAccountFilter(accountEmail);
+            onSelectSub('inbox');
+          }}
+          readOnly={!canManageSettings && !isSuperAdmin}
+        />
       ) : subId === 'queue' ? (
         /* 1B. DELIVERY QUEUE, RETRIES & DEAD-LETTER DIAGNOSTICS */
         <div className="space-y-5">
@@ -1879,6 +2036,70 @@ export function EmailCentreView({
                   </select>
                 ) : null}
               </div>
+            </div>
+
+            {/* Send From Google Account Selector */}
+            <div className="p-3.5 rounded-md bg-[#F8FAFC] border border-slate-200 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block typo-label text-[#172B46]">
+                  Send From Connected Google Account
+                </label>
+                {selectedSenderEmail ? (
+                  <StatusText
+                    status={selectedSenderHasToken ? 'connected' : 'warning'}
+                    label={selectedSenderHasToken ? 'OAuth Session Active' : 'Session Expired — Reconnect'}
+                  />
+                ) : null}
+              </div>
+
+              {activeConnectedAccounts.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={selectedSenderEmail}
+                    onChange={(e) => setSelectedSenderEmail(e.target.value)}
+                    className="flex-1 min-w-[260px] px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+                  >
+                    {activeConnectedAccounts.map((acc) => {
+                      const hasTok = Boolean(gmailAccounts.sessions[acc.email.toLowerCase()]?.accessToken);
+                      const deptTag =
+                        acc.departments && acc.departments.length > 0
+                          ? ` [${acc.departments.join(', ')}]`
+                          : '';
+                      return (
+                        <option key={acc.accountId} value={acc.email}>
+                          {acc.label} &lt;{acc.email}&gt;{acc.isDefault ? ' (Default)' : ''}
+                          {deptTag} — {hasTok ? 'Active' : 'Session Expired'}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  {selectedSenderEmail && !selectedSenderHasToken ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleQuickReconnectSender(selectedSenderEmail)}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 typo-small font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md whitespace-nowrap"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Reconnect {selectedSenderEmail}
+                    </button>
+                  ) : null}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2 typo-meta text-[#75869D]">
+                  <span>
+                    No Google accounts connected yet. Connect a Google account to send directly from SWAS MAIL.
+                  </span>
+                  {(canManageSettings || isSuperAdmin) ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectSub('accounts')}
+                      className="px-3 py-1.5 typo-small font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md"
+                    >
+                      Connect Google Account
+                    </button>
+                  ) : null}
+                </div>
+              )}
             </div>
 
             {/* Selected Recipients Chips + Custom Email Input */}
@@ -2611,6 +2832,45 @@ export function EmailCentreView({
               />
             </div>
 
+            {activeConnectedAccounts.length > 0 ? (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block typo-label text-[#172B46]">Send From Account</label>
+                  {campSenderEmail ? (
+                    <StatusText
+                      status={campSenderHasToken ? 'connected' : 'warning'}
+                      label={campSenderHasToken ? 'Active' : 'Session Expired'}
+                    />
+                  ) : null}
+                </div>
+                <select
+                  value={campSenderEmail}
+                  onChange={(e) => setCampSenderEmail(e.target.value)}
+                  className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
+                >
+                  {activeConnectedAccounts.map((acc) => {
+                    const hasTok = Boolean(gmailAccounts.sessions[acc.email.toLowerCase()]?.accessToken);
+                    return (
+                      <option key={acc.accountId} value={acc.email}>
+                        {acc.label} &lt;{acc.email}&gt;{acc.isDefault ? ' (Default)' : ''} —{' '}
+                        {hasTok ? 'Active' : 'Session Expired'}
+                      </option>
+                    );
+                  })}
+                </select>
+                {campSenderEmail && !campSenderHasToken ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleQuickReconnectSender(campSenderEmail)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 typo-small font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    Reconnect {campSenderEmail}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
             <div>
               <label className="block typo-label text-[#172B46] mb-1">Audience Segment</label>
               <select
@@ -3314,7 +3574,11 @@ export function EmailCentreView({
             </div>
             <div className="typo-meta text-[#172B46] space-y-1 bg-[#F3F6FA] p-3 rounded border border-slate-200">
               <p>
-                <strong>From:</strong> <span className="font-mono">{OFFICIAL_PLATFORM_EMAIL}</span>
+                <strong>From:</strong>{' '}
+                <span className="font-mono">
+                  {selectedSenderAccount?.label || OFFICIAL_SENDER_DISPLAY_NAME} &lt;
+                  {selectedSenderEmail || OFFICIAL_PLATFORM_EMAIL}&gt;
+                </span>
               </p>
               <p>
                 <strong>Recipients:</strong> {combinedComposerRecipients.length}

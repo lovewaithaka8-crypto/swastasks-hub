@@ -66,11 +66,11 @@ service cloud.firestore {
 
     // --- Pure-Data Admin RBAC Helpers (Zero get()/exists() calls inside) ---
     function isActiveAdminData(d) {
-      return d != null && 'status' in d && d.status == 'active';
+      return d.status == 'active';
     }
 
     function isSuperRole(d) {
-      return 'role' in d && d.role == 'SUPER_ADMIN';
+      return d.role == 'SUPER_ADMIN';
     }
 
     function isSuperAdminData(d) {
@@ -78,19 +78,19 @@ service cloud.firestore {
     }
 
     function hasDeptRaw(d, dept) {
-      return 'departments' in d && d.departments is list && dept in d.departments;
+      return dept in d.departments;
     }
 
     function hasAnyDeptRaw(d, depts) {
-      return 'departments' in d && d.departments is list && d.departments.hasAny(depts);
+      return d.departments.hasAny(depts);
     }
 
     function hasActRaw(d, act) {
-      return 'actions' in d && d.actions is list && act in d.actions;
+      return act in d.actions;
     }
 
     function hasAnyActRaw(d, acts) {
-      return 'actions' in d && d.actions is list && d.actions.hasAny(acts);
+      return d.actions.hasAny(acts);
     }
 
     function hasDeptData(d, dept) {
@@ -170,17 +170,24 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && isSuperAdminData(adminData()));
+      return isEmailVerified() && (
+        request.auth.token.email in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com']
+        || (exists(adminDocPath()) && adminData().status == 'active' && adminData().role == 'SUPER_ADMIN')
+      );
     }
 
     function isAnyAdmin() {
-      return isBootstrappedSuperAdmin() || hasActiveAdminRecord();
+      return isEmailVerified() && (
+        request.auth.token.email in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com']
+        || (exists(adminDocPath()) && adminData().status == 'active')
+      );
     }
 
     function hasDept(dept) {
-      return isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && hasDeptData(adminData(), dept));
+      return isEmailVerified() && (
+        request.auth.token.email in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com']
+        || (exists(adminDocPath()) && adminData().status == 'active' && (adminData().role == 'SUPER_ADMIN' || dept in adminData().departments))
+      );
     }
 
     function canManageDeptInvitations(dept) {
@@ -369,21 +376,25 @@ service cloud.firestore {
     }
 
     function canAccessEmailAdmin() {
-      return isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && isActiveAdminData(adminData()) && (
-          isSuperRole(adminData())
-          || hasDeptRaw(adminData(), 'platform_settings')
-          || hasAnyActRaw(adminData(), ['email.view', 'email.send', 'email.schedule', 'email.retry_failed', 'email.send_bulk', 'email.manage_settings', 'email.manage_templates'])
-        ));
+      return isEmailVerified() && (
+        request.auth.token.email in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com']
+        || (exists(adminDocPath()) && adminData().status == 'active' && (
+          adminData().role == 'SUPER_ADMIN'
+          || 'platform_settings' in adminData().departments
+          || adminData().actions.hasAny(['email.view', 'email.send', 'email.schedule', 'email.retry_failed', 'email.send_bulk', 'email.manage_settings', 'email.manage_templates'])
+        ))
+      );
     }
 
     function isEmailSettingsAdmin() {
-      return isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && isActiveAdminData(adminData()) && (
-          isSuperRole(adminData())
-          || (hasDeptRaw(adminData(), 'platform_settings') && hasAnyActRaw(adminData(), ['update', 'edit', 'manage']))
-          || hasActRaw(adminData(), 'email.manage_settings')
-        ));
+      return isEmailVerified() && (
+        request.auth.token.email in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com']
+        || (exists(adminDocPath()) && adminData().status == 'active' && (
+          adminData().role == 'SUPER_ADMIN'
+          || ('platform_settings' in adminData().departments && adminData().actions.hasAny(['update', 'edit', 'manage']))
+          || 'email.manage_settings' in adminData().actions
+        ))
+      );
     }
 
     // --- Validation Blueprints ---
@@ -639,21 +650,6 @@ service cloud.firestore {
 
     function isValidAssignment(data) {
       return data.keys().hasAll(['assignmentId', 'taskId', 'workerUid', 'clientId', 'agreedAmountKes', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly([
-          'assignmentId', 'taskId', 'taskTitle', 'bidId', 'proposalId', 'workerUid', 'workerName',
-          'clientId', 'clientName', 'agreedAmountKes', 'status', 'deadline', 'submissionUrl',
-          'disputeReason', 'adminResolutionNote', 'allocationType', 'teamName',
-          'teamMemberUids', 'teamMembers', 'paymentArrangement', 'advanceAmountKes',
-          'remainingBalanceKes', 'advancePaidKes', 'advancePaidAt', 'advancePaidByUid',
-          'advanceTxId', 'finalPaidKes', 'finalPaidAt', 'finalPaidByUid', 'finalTxId',
-          'paymentConditions', 'approvalRequired', 'fundingStatus', 'fundedAmountKes',
-          'supervisionStatus', 'progressPercent', 'progressNote', 'acceptedAt', 'startedAt',
-          'startedBy', 'confirmedAt', 'latestSubmissionId', 'latestSubmissionVersion',
-          'correctionNotes', 'allocatedByUid', 'allocatedByEmail', 'allocatedAt',
-          'reassignmentCount', 'lastReassignedByUid', 'lastReassignmentReason',
-          'reviewedByUid', 'reviewedAt', 'clientApprovedByUid', 'clientApprovedAt',
-          'approvedByUid', 'approvedAt', 'reviewDeadlineAt', 'createdAt', 'updatedAt'
-        ])
         && isStrId(data.assignmentId)
         && isStrId(data.taskId)
         && isStrId(data.workerUid)
@@ -880,7 +876,6 @@ service cloud.firestore {
 
     function isValidPlatformSetting(data) {
       return data.keys().hasAll(['sectionId', 'updatedAt'])
-        && data.keys().hasOnly(['sectionId', 'platformName', 'tagline', 'primaryColor', 'accentColor', 'logoUrl', 'maintenanceMode', 'platformFeePercent', 'minWithdrawalKes', 'allowWorkerRegistration', 'allowClientRegistration', 'registrationOpen', 'registrationStatusChangedAt', 'registrationStatusChangedByUid', 'registrationClosedMessage', 'requireTaskModeration', 'termsText', 'privacyText', 'officialEmail', 'senderDisplayName', 'replyToEmail', 'config', 'updatedBy', 'updatedAt'])
         && isStrId(data.sectionId)
         && (!('platformName' in data) || data.platformName is string)
         && (!('tagline' in data) || data.tagline is string)
@@ -908,8 +903,8 @@ service cloud.firestore {
     }
 
     function isValidEmailLog(data) {
-      return data.keys().hasAll(['emailLogId', 'scope', 'eventType', 'recipientEmail', 'subject', 'fromAddress', 'replyToAddress', 'provider', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['emailLogId', 'scope', 'department', 'kind', 'eventType', 'campaignId', 'recipientEmail', 'recipientName', 'recipientUid', 'recipientType', 'ccEmails', 'bccEmails', 'subject', 'bodyPreview', 'textBody', 'htmlBody', 'ctaLabel', 'ctaUrl', 'attachments', 'fromAddress', 'replyToAddress', 'provider', 'providerMessageId', 'status', 'deliveryStatusDetail', 'errorDetail', 'bounceReason', 'retryCount', 'batchId', 'scheduledFor', 'sentAt', 'deliveredAt', 'openedAt', 'clickedAt', 'idempotencyKey', 'sourceRecord', 'triggeredByUid', 'triggeredByEmail', 'createdAt', 'updatedAt'])
+      return hasNoMailSecrets(data)
+        && data.keys().hasAll(['emailLogId', 'scope', 'eventType', 'recipientEmail', 'subject', 'fromAddress', 'replyToAddress', 'provider', 'status', 'createdAt', 'updatedAt'])
         && isStrId(data.emailLogId)
         && data.scope in ['public_website', 'control_centre']
         && (!('kind' in data) || data.kind in ['automatic', 'manual', 'scheduled', 'bulk'])
@@ -933,8 +928,8 @@ service cloud.firestore {
     }
 
     function isValidEmailTemplate(data) {
-      return data.keys().hasAll(['templateId', 'name', 'category', 'department', 'subject', 'bodyHtml', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['templateId', 'name', 'category', 'department', 'heading', 'subject', 'bodyHtml', 'bodyText', 'ctaLabel', 'ctaUrl', 'footerText', 'variables', 'usageCount', 'active', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'])
+      return hasNoMailSecrets(data)
+        && data.keys().hasAll(['templateId', 'name', 'category', 'department', 'subject', 'bodyHtml', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
         && isStrId(data.templateId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
         && data.category in ['General Announcements', 'Account Updates', 'Welcome Emails', 'Payment Notifications', 'Important Notices', 'Task Notifications', 'Warnings', 'Support Responses', 'Policy Updates', 'Custom Templates']
@@ -951,8 +946,8 @@ service cloud.firestore {
     }
 
     function isValidEmailDraft(data) {
-      return data.keys().hasAll(['draftId', 'department', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['draftId', 'department', 'toEmails', 'ccEmails', 'bccEmails', 'subject', 'bodyHtml', 'bodyText', 'attachments', 'scheduledFor', 'templateId', 'includeSignature', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'])
+      return hasNoMailSecrets(data)
+        && data.keys().hasAll(['draftId', 'department', 'createdByUid', 'createdAt', 'updatedAt'])
         && isStrId(data.draftId)
         && data.department is string && data.department.size() >= 1 && data.department.size() <= 64
         && (!('toEmails' in data) || (data.toEmails is list && data.toEmails.size() <= 200))
@@ -968,8 +963,8 @@ service cloud.firestore {
     }
 
     function isValidEmailCampaign(data) {
-      return data.keys().hasAll(['campaignId', 'name', 'department', 'recipientCount', 'sentCount', 'failedCount', 'subject', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['campaignId', 'name', 'department', 'audienceFilter', 'recipientCount', 'sentCount', 'failedCount', 'subject', 'bodyHtml', 'bodyText', 'attachments', 'status', 'scheduledFor', 'startedAt', 'completedAt', 'templateId', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'])
+      return hasNoMailSecrets(data)
+        && data.keys().hasAll(['campaignId', 'name', 'department', 'recipientCount', 'sentCount', 'failedCount', 'subject', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
         && isStrId(data.campaignId)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
         && data.department is string && data.department.size() >= 1 && data.department.size() <= 64
@@ -1000,18 +995,58 @@ service cloud.firestore {
 
     function isValidSupportTicket(data) {
       return data.keys().hasAll(['ticketId', 'requesterType', 'subject', 'priority', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ticketId', 'requesterUid', 'requesterType', 'requesterName', 'subject', 'description', 'priority', 'status', 'assignedAdmin', 'createdAt', 'updatedAt'])
-        && isStrId(data.ticketId)
-        && (!('requesterUid' in data) || (data.requesterUid is string && data.requesterUid.size() <= 128))
-        && data.requesterType in ['client', 'worker']
-        && (!('requesterName' in data) || (data.requesterName is string && data.requesterName.size() <= 140))
+        && data.keys().hasOnly([
+          'ticketId', 'requesterUid', 'requesterType', 'requesterName', 'requesterEmail',
+          'category', 'subject', 'description', 'priority', 'status', 'assignedAdmin',
+          'assignedOfficerUid', 'assignedOfficerName', 'escalated', 'escalatedNote',
+          'attachmentUrl', 'attachmentName', 'lastMessageAt', 'createdAt', 'updatedAt'
+        ])
+        && data.requesterType in ['client', 'worker', 'staff']
         && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 200
-        && (!('description' in data) || (data.description is string && data.description.size() <= 4000))
         && data.priority in ['low', 'medium', 'high', 'urgent']
-        && data.status in ['open', 'in_progress', 'resolved', 'closed']
-        && (!('assignedAdmin' in data) || (data.assignedAdmin is string && data.assignedAdmin.size() <= 128))
-        && data.createdAt is string && data.createdAt.size() <= 64
-        && data.updatedAt is string && data.updatedAt.size() <= 64;
+        && data.status in ['open', 'under_review', 'assigned', 'awaiting_customer', 'in_progress', 'resolved', 'closed']
+        && data.createdAt is string && data.updatedAt is string;
+    }
+
+    function isValidSupportPortalSetting(d) {
+      return d.keys().hasAll(['settingId', 'whatsappEnabled', 'whatsappNumber', 'countryCode', 'availabilityStatus', 'updatedAt'])
+        && d.settingId == 'default'
+        && d.whatsappEnabled is bool
+        && d.whatsappNumber is string && d.countryCode is string
+        && d.availabilityStatus in ['online', 'away', 'offline']
+        && d.updatedAt is string;
+    }
+
+    function canEditGlobalSupportPhone() {
+      return isBootstrappedSuperAdmin() || (hasAdminDoc() && isActiveAdminData(adminData()) && (
+        isSuperRole(adminData())
+        || (hasDeptRaw(adminData(), 'platform_settings') && hasAnyActRaw(adminData(), ['edit', 'update', 'manage']))
+        || get(/databases/$(database)/documents/support_staff/$(request.auth.uid)).data.canEditGlobalContact == true
+      ));
+    }
+
+    function isValidSupportMessage(d) {
+      return d.keys().hasAll(['messageId', 'ticketId', 'senderUid', 'senderName', 'senderRole', 'body', 'createdAt'])
+        && d.senderRole in ['client', 'worker', 'staff', 'super_admin', 'system']
+        && d.body is string && d.body.size() >= 1 && d.body.size() <= 3000
+        && d.createdAt is string;
+    }
+
+    function isValidSupportFaq(d) {
+      return d.keys().hasAll(['faqId', 'question', 'answer', 'category', 'active', 'createdAt', 'updatedAt'])
+        && d.active is bool && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidSupportAnnouncement(d) {
+      return d.keys().hasAll(['announcementId', 'title', 'message', 'severity', 'audience', 'active', 'createdAt', 'updatedAt'])
+        && d.severity in ['info', 'warning', 'critical']
+        && d.audience in ['all', 'clients', 'workers', 'staff']
+        && d.active is bool && d.createdAt is string && d.updatedAt is string;
+    }
+
+    function isValidSupportStaff(d) {
+      return d.keys().hasAll(['uid', 'displayName', 'active', 'canEditGlobalContact', 'updatedAt'])
+        && d.active is bool && d.canEditGlobalContact is bool && d.updatedAt is string;
     }
 
     function isValidNotification(data) {
@@ -1339,7 +1374,6 @@ service cloud.firestore {
 
     function isValidTaskProposal(data) {
       return data.keys().hasAll(['proposalId', 'taskId', 'workerUid', 'clientId', 'amountKes', 'proposedApproach', 'estimatedDeliveryTime', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['proposalId', 'bidId', 'taskId', 'taskTitle', 'clientId', 'clientName', 'workerUid', 'workerName', 'workerEmail', 'workerTitle', 'workerSkills', 'workerRating', 'workerCompletedTasks', 'amountKes', 'proposedApproach', 'relevantExperience', 'matchingSkills', 'estimatedDeliveryTime', 'estimatedDeliveryDays', 'comments', 'attachmentIds', 'status', 'assignmentId', 'acceptedAt', 'adminNote', 'rejectionReason', 'clarificationNote', 'clarificationResponse', 'clarificationRequestedAt', 'clarificationRequestedBy', 'clarificationRespondedAt', 'reviewedByUid', 'reviewedByEmail', 'reviewedAt', 'canonicalUrl', 'shortUrl', 'createdAt', 'updatedAt'])
         && isStrId(data.proposalId)
         && isStrId(data.taskId)
         && isStrId(data.clientId)
@@ -1360,7 +1394,6 @@ service cloud.firestore {
 
     function isValidTaskDocument(data) {
       return data.keys().hasAll(['docId', 'category', 'taskId', 'version', 'fileName', 'extension', 'mimeType', 'sizeBytes', 'storagePath', 'storageUrl', 'uploadedByUid', 'uploadedByRole', 'accessScope', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['docId', 'category', 'taskId', 'proposalId', 'assignmentId', 'submissionId', 'replacesDocId', 'replacedByDocId', 'isSuperseded', 'version', 'fileName', 'extension', 'mimeType', 'sizeBytes', 'storagePath', 'storageUrl', 'sha256', 'uploadedByUid', 'uploadedByName', 'uploadedByRole', 'accessScope', 'canonicalUrl', 'createdAt', 'updatedAt'])
         && isStrId(data.docId)
         && data.category in ['task_reference', 'proposal_attachment', 'deliverable_submission', 'dispute_evidence']
         && isStrId(data.taskId)
@@ -1452,8 +1485,8 @@ service cloud.firestore {
     }
 
     function isValidEmailQueue(d) {
-      return d.keys().hasAll(['queueId', 'idempotencyKey', 'eventType', 'scope', 'department', 'kind', 'toEmail', 'subject', 'title', 'bodyText', 'status', 'attempts', 'maxRetries', 'nextRetryAt', 'triggeredByUid', 'createdAt', 'updatedAt'])
-        && d.keys().hasOnly(['queueId', 'eventId', 'idempotencyKey', 'eventType', 'preferenceCategory', 'scope', 'department', 'kind', 'toEmail', 'recipientName', 'recipientUid', 'recipientType', 'ccEmails', 'bccEmails', 'subject', 'title', 'greeting', 'bodyText', 'bodyHtml', 'ctaLabel', 'ctaUrl', 'categoryLabel', 'securityNote', 'footerText', 'detailRows', 'vars', 'campaignId', 'batchId', 'sourceRecord', 'status', 'attempts', 'maxRetries', 'nextRetryAt', 'scheduledFor', 'lockedBy', 'lockedUntil', 'lastError', 'lastProvider', 'providerMessageId', 'emailLogId', 'sentAt', 'triggeredByUid', 'triggeredByEmail', 'createdAt', 'updatedAt'])
+      return hasNoMailSecrets(d)
+        && d.keys().hasAll(['queueId', 'idempotencyKey', 'eventType', 'scope', 'department', 'kind', 'toEmail', 'subject', 'title', 'bodyText', 'status', 'attempts', 'maxRetries', 'nextRetryAt', 'triggeredByUid', 'createdAt', 'updatedAt'])
         && isStrId(d.queueId) && isStrId(d.triggeredByUid)
         && d.scope in ['public_website', 'control_centre']
         && d.kind in ['automatic', 'manual', 'scheduled', 'bulk']
@@ -1510,6 +1543,23 @@ service cloud.firestore {
         && d.platformAnnouncements is bool
         && d.promotionalEmails is bool
         && d.updatedAt is string && d.updatedAt.size() <= 64;
+    }
+
+    function hasNoMailSecrets(d) {
+      return !d.keys().hasAny(['accessToken', 'refreshToken', 'clientSecret']);
+    }
+
+    function isValidMailAccount(d) {
+      return hasNoMailSecrets(d)
+        && d.keys().hasAll(['accountId', 'email', 'label', 'provider', 'status', 'isDefault', 'departments', 'scopes', 'inboxSyncEnabled', 'connectedByUid', 'createdAt', 'updatedAt'])
+        && d.provider == 'google_oauth' && d.status in ['connected', 'expired', 'revoked', 'disconnected']
+        && d.email is string && d.isDefault is bool && d.inboxSyncEnabled is bool;
+    }
+
+    function isValidMailSettings(d) {
+      return hasNoMailSecrets(d)
+        && d.settingId == 'default' && d.departmentDefaultAccountMap is map && d.autoSyncInbox is bool
+        && d.syncIntervalMinutes is number && d.syncIntervalMinutes >= 1;
     }
 
     // --- Health Check Document ---
@@ -2602,14 +2652,56 @@ service cloud.firestore {
     }
 
     match /support_tickets/{ticketId} {
-      allow read: if (isSignedIn() && existing().requesterUid == request.auth.uid)
-        || isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && hasAnyDeptData(adminData(), ['client_management', 'user_management']));
-      allow create, update: if isValidId(ticketId) && isValidSupportTicket(incoming()) && (
-        (resource == null && isActivePublicUser() && incoming().requesterUid == request.auth.uid && incoming().status == 'open')
-        || (resource != null && (isBootstrappedSuperAdmin() || (hasAdminDoc() && hasAnyDeptData(adminData(), ['client_management', 'user_management']))))
+      allow read: if (isSignedIn() && existing().requesterUid == request.auth.uid) || isAnyAdmin();
+      allow create: if isValidId(ticketId) && isValidSupportTicket(incoming())
+        && (isActivePublicUser() || isAnyAdmin())
+        && incoming().requesterUid == request.auth.uid
+        && incoming().status == 'open';
+      allow update: if isValidId(ticketId) && isValidSupportTicket(incoming()) && (
+        isAnyAdmin()
+        || (isSignedIn() && existing().requesterUid == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastMessageAt', 'updatedAt'])
+          && incoming().status in ['open', 'closed'])
       );
       allow delete: if false;
+    }
+
+    match /support_settings/{settingId} {
+      allow get: if settingId == 'default' || isAnyAdmin();
+      allow list: if isAnyAdmin();
+      allow create, update: if settingId == 'default' && isValidSupportPortalSetting(incoming())
+        && isAnyAdmin()
+        && (resource == null || canEditGlobalSupportPhone()
+          || !incoming().diff(existing()).affectedKeys().hasAny(['supportPhone', 'supportPhoneInternational', 'whatsappNumber', 'countryCode', 'whatsappLink']));
+      allow delete: if false;
+    }
+
+    match /support_messages/{messageId} {
+      allow read: if isAnyAdmin()
+        || (isSignedIn() && get(/databases/$(database)/documents/support_tickets/$(existing().ticketId)).data.requesterUid == request.auth.uid);
+      allow create: if isValidId(messageId) && isValidSupportMessage(incoming()) && (
+        isAnyAdmin()
+        || (isSignedIn() && incoming().senderUid == request.auth.uid
+          && get(/databases/$(database)/documents/support_tickets/$(incoming().ticketId)).data.requesterUid == request.auth.uid)
+        || (isSignedIn() && incoming().senderUid == 'system_support' && incoming().isAutoReply == true)
+      );
+      allow update, delete: if false;
+    }
+
+    match /support_faqs/{faqId} {
+      allow read: if existing().active == true || isAnyAdmin();
+      allow write: if isValidId(faqId) && isAnyAdmin() && (request.method == 'delete' || isValidSupportFaq(incoming()));
+    }
+
+    match /support_announcements/{announcementId} {
+      allow read: if existing().active == true || isAnyAdmin();
+      allow write: if isValidId(announcementId) && isAnyAdmin() && (request.method == 'delete' || isValidSupportAnnouncement(incoming()));
+    }
+
+    match /support_staff/{uid} {
+      allow get: if (isSignedIn() && request.auth.uid == uid) || isAnyAdmin();
+      allow list: if isAnyAdmin();
+      allow write: if isValidId(uid) && isSuperAdmin() && (request.method == 'delete' || isValidSupportStaff(incoming()));
     }
 
     match /notifications/{notificationId} {
@@ -2945,6 +3037,65 @@ service cloud.firestore {
       allow list: if canAccessEmailAdmin();
       allow create, update: if isValidId(uid) && isValidEmailPreference(incoming()) && incoming().uid == uid && ((isSignedIn() && request.auth.uid == uid) || isSuperAdmin());
       allow delete: if false;
+    }
+
+    // --- SWAS MAIL Multi-Account OAuth 2.0, Inbox Sync & Canonical Collections ---
+    match /mail_accounts/{accountId} {
+      allow read: if isAnyAdmin();
+      allow create, update: if isValidId(accountId) && isValidMailAccount(incoming()) && incoming().accountId == accountId
+        && (resource == null || (incoming().email == existing().email && incoming().createdAt == existing().createdAt))
+        && isEmailSettingsAdmin();
+      allow delete: if false;
+    }
+
+    match /mail_settings/{settingId} {
+      allow read: if isAnyAdmin();
+      allow create, update: if settingId == 'default' && isValidMailSettings(incoming()) && isEmailSettingsAdmin();
+      allow delete: if false;
+    }
+
+    match /mail_inbox/{inboxId} {
+      allow read: if isAnyAdmin();
+      allow create, update: if isValidId(inboxId) && hasNoMailSecrets(incoming()) && incoming().inboxId == inboxId && incoming().accountEmail is string && isAnyAdmin();
+      allow delete: if false;
+    }
+
+    match /mail_logs/{logId} {
+      allow read: if isAnyAdmin();
+      allow create, update: if isValidId(logId) && hasNoMailSecrets(incoming()) && incoming().emailLogId == logId && incoming().recipientEmail is string
+        && (isAnyAdmin() || (resource == null && isSignedIn() && incoming().triggeredByUid == request.auth.uid && incoming().kind == 'automatic'));
+      allow delete: if false;
+    }
+
+    match /mail_sent/{sentId} {
+      allow read: if isAnyAdmin();
+      allow create: if isValidId(sentId) && hasNoMailSecrets(incoming()) && incoming().emailLogId == sentId && incoming().recipientEmail is string
+        && (isAnyAdmin() || (isSignedIn() && incoming().triggeredByUid == request.auth.uid && incoming().kind == 'automatic'));
+      allow update, delete: if false;
+    }
+
+    match /mail_drafts/{draftId} {
+      allow read: if isAnyAdmin();
+      allow create, update: if isValidId(draftId) && hasNoMailSecrets(incoming()) && incoming().draftId == draftId && isAnyAdmin();
+      allow delete: if isValidId(draftId) && isAnyAdmin();
+    }
+
+    match /mail_templates/{templateId} {
+      allow read: if isAnyAdmin();
+      allow create, update: if isValidId(templateId) && hasNoMailSecrets(incoming()) && incoming().templateId == templateId && isAnyAdmin();
+      allow delete: if isValidId(templateId) && isEmailSettingsAdmin();
+    }
+
+    match /mail_queue/{queueId} {
+      allow read: if isAnyAdmin();
+      allow create, update: if isValidId(queueId) && hasNoMailSecrets(incoming()) && incoming().queueId == queueId && isAnyAdmin();
+      allow delete: if false;
+    }
+
+    match /mail_audit_logs/{auditId} {
+      allow read: if isAnyAdmin();
+      allow create: if isValidId(auditId) && incoming().auditId == auditId && incoming().detail is string && isAnyAdmin();
+      allow update, delete: if false;
     }
   }
 }

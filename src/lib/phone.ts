@@ -131,3 +131,28 @@ export function normalizeInternationalPhone(
     nationalNumber,
   };
 }
+
+export const DEFAULT_OFFICIAL_SUPPORT_CONTACT = {
+  businessName: 'SWAS TASKS',
+  country: 'Kenya',
+  countryCode: '+254',
+  localPhone: '0743631804',
+  internationalPhone: '+254743631804',
+  whatsappNumber: '+254743631804',
+  whatsappLink: 'https://wa.me/254743631804',
+  supportEmail: 'sswastasksorg@gmail.com',
+} as const;
+
+export function formatLocalPhoneDisplay(rawPhone?: string, countryCode = '+254'): string {
+  const trimmed = String(rawPhone || '').trim();
+  if (!trimmed) return '';
+  const parsed = normalizeInternationalPhone(trimmed, countryCode);
+  if (!parsed.ok) return trimmed;
+  if (parsed.countryCode === '+254' || parsed.countryCode === '+256' || parsed.countryCode === '+255' || parsed.countryCode === '+250') {
+    return parsed.nationalNumber.startsWith('0')
+      ? parsed.nationalNumber
+      : `0${parsed.nationalNumber}`;
+  }
+  return parsed.e164;
+}
+

@@ -110,12 +110,51 @@ import {
 } from '../services/marketplace.ts';
 import { ensureEntityUniversalLink } from '../services/universalLinks.ts';
 import { buildSanitizedSupportSettings, supportRouter } from './support.ts';
+import { gmailSyncRouter } from './gmailSync.ts';
+import { buildMailAccountId, loadMailSettings } from '../services/gmailInbox.ts';
+import { executeVercelRollback, getSystemSyncReport } from '../services/systemSync.ts';
 import { normalizeInternationalPhone } from '../../src/lib/phone.ts';
+
+const SENSITIVE_KEY_PATTERN = /(token|secret|password|apikey|api_key|credential|privatekey|private_key|refresh_token)/i;
+
+function stripSensitiveConfigKeys(val: unknown): unknown {
+  if (Array.isArray(val)) return val.map(stripSensitiveConfigKeys);
+  if (val && typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (SENSITIVE_KEY_PATTERN.test(k)) continue;
+      out[k] = stripSensitiveConfigKeys(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+function computeSettingsDiff(
+  prevDoc: Record<string, unknown> | null,
+  nextDoc: Record<string, unknown>
+): { changedFields: string[]; previousValues: Record<string, unknown>; newValues: Record<string, unknown> } {
+  const changedFields: string[] = [];
+  const previousValues: Record<string, unknown> = {};
+  const newValues: Record<string, unknown> = {};
+  const prev = prevDoc || {};
+  for (const key of Object.keys(nextDoc)) {
+    if (key === 'updatedAt' || key === 'updatedBy' || key === 'sectionId' || key === 'id') continue;
+    if (SENSITIVE_KEY_PATTERN.test(key)) continue;
+    if (JSON.stringify(prev[key]) !== JSON.stringify(nextDoc[key])) {
+      changedFields.push(key);
+      previousValues[key] = prev[key] ?? null;
+      newValues[key] = nextDoc[key];
+    }
+  }
+  return { changedFields, previousValues, newValues };
+}
 
 export const v1Router = express.Router();
 v1Router.use(clientFinanceRouter);
 v1Router.use(marketplaceRouter);
 v1Router.use(supportRouter);
+v1Router.use(gmailSyncRouter);
 
 function extractGmailAccessToken(req: AuthenticatedRequest): string | undefined {
   const raw = req.headers['x-gmail-access-token'];
@@ -538,12 +577,21 @@ v1Router.get('/system/gateway-status', (_req, res: Response) => {
 // Public Website Configuration Endpoint
 v1Router.get('/config/public', async (_req, res: Response) => {
   try {
-    const [publicSettings, emailSettingsDoc, senderIdentity, supportDoc] = await Promise.all([
-      firestoreGetDoc('platform_settings', 'public'),
-      firestoreGetDoc('platform_settings', 'email_configuration').catch(() => null),
-      resolveEffectiveSenderIdentity(),
-      firestoreGetDoc('systemSettings', 'support').catch(() => null),
-    ]);
+    const [rawPublicSettings, emailSettingsDoc, senderIdentity, supportPortalDoc, supportLegacyDoc] =
+      await Promise.all([
+        firestoreGetDoc('platform_settings', 'public'),
+        firestoreGetDoc('platform_settings', 'email_configuration').catch(() => null),
+        resolveEffectiveSenderIdentity(),
+        firestoreGetDoc('support_settings', 'default').catch(() => null),
+        firestoreGetDoc('systemSettings', 'support').catch(() => null),
+      ]);
+    const publicSettings = rawPublicSettings
+      ? (stripSensitiveConfigKeys(rawPublicSettings) as Record<string, unknown>)
+      : null;
+    const supportDoc =
+      supportPortalDoc || supportLegacyDoc
+        ? { ...(supportLegacyDoc || {}), ...(supportPortalDoc || {}) }
+        : null;
     const msgStatus = getMessagingStatus();
     const emailCfg =
       emailSettingsDoc?.config && typeof emailSettingsDoc.config === 'object'
@@ -5847,23 +5895,26 @@ v1Router.get(
 
     try {
       const gmailToken = extractGmailAccessToken(req);
-      const [senderIdentity, baseVerification, gmailAuth] = await Promise.all([
+      const [senderIdentity, baseVerification, gmailAuth, mailAccounts, mailSettings] = await Promise.all([
         resolveEffectiveSenderIdentity(admin.idToken),
         checkEmailDomainAuthentication(serverConfig.officialPlatformEmail),
         gmailToken ? inspectGmailOAuthToken(gmailToken) : Promise.resolve(undefined),
+        firestoreListCollection('mail_accounts', admin.idToken, 50).catch(() => []),
+        loadMailSettings(admin.idToken).catch(() => null),
       ]);
       const baseMessaging = getMessagingStatus();
       const gmailOAuthActive = Boolean(
         gmailAuth &&
           gmailAuth.authorized &&
           gmailAuth.hasGmailSendScope &&
-          gmailAuth.matchesOfficialEmail
+          gmailAuth.connectedEmail
       );
+      const activeOAuthEmail = gmailAuth?.connectedEmail || senderIdentity.officialEmail;
       const messaging = gmailOAuthActive
         ? {
             ...baseMessaging,
             emailConfigured: true,
-            emailProvider: `Gmail OAuth API (${senderIdentity.officialEmail})`,
+            emailProvider: `Gmail OAuth API (${activeOAuthEmail})`,
             emailProviderType: 'gmail_oauth' as const,
             emailStatusLabel: 'Connected',
           }
@@ -5873,7 +5924,7 @@ v1Router.get(
             ...baseVerification,
             providerConnected: true,
             providerType: 'gmail_oauth',
-            providerName: `Gmail OAuth API (${senderIdentity.officialEmail})`,
+            providerName: `Gmail OAuth API (${activeOAuthEmail})`,
           }
         : baseVerification;
 
@@ -5881,6 +5932,8 @@ v1Router.get(
         messaging,
         senderIdentity,
         verification,
+        mailAccounts,
+        mailSettings,
         ...(gmailAuth ? { gmailAuth } : {}),
       });
     } catch (err) {
@@ -6154,6 +6207,7 @@ const testEmailSchema = z.object({
   recipientEmail: z.string().email().max(254),
   subject: z.string().min(2).max(200).optional(),
   message: z.string().min(2).max(2000).optional(),
+  fromAccountEmail: z.string().email().max(254).optional(),
 });
 
 v1Router.post(
@@ -6182,7 +6236,10 @@ v1Router.post(
       parsed.data.subject?.trim() || 'SWAS TASKS – Official Email Configuration Verification Test';
     const bodyText =
       parsed.data.message?.trim() ||
-      `This test message confirms official email delivery from SWAS TASKS (sswastasksorg@gmail.com) triggered by ${admin.email} on ${new Date().toUTCString()}.`;
+      `This test message confirms official email delivery from SWAS TASKS (${parsed.data.fromAccountEmail || 'sswastasksorg@gmail.com'}) triggered by ${admin.email} on ${new Date().toUTCString()}.`;
+
+    const fromAccountEmail = parsed.data.fromAccountEmail?.trim().toLowerCase();
+    const senderAccountId = fromAccountEmail ? buildMailAccountId(fromAccountEmail) : undefined;
 
     const { delivery, emailLog } = await sendPlatformEmail({
       toEmail: recipient,
@@ -6199,6 +6256,8 @@ v1Router.post(
       triggeredByEmail: admin.email,
       idToken: admin.idToken,
       gmailAccessToken: extractGmailAccessToken(req),
+      fromAccountEmail,
+      senderAccountId,
       persistLog: true,
       skipDuplicateGuard: true,
     });
@@ -6257,6 +6316,8 @@ const adminDispatchEmailSchema = z.object({
   contentMode: z.enum(['html', 'plain']).optional().default('html'),
   templateId: z.string().max(128).optional(),
   sourceRecord: z.string().max(200).optional(),
+  fromAccountEmail: z.string().email().max(254).optional(),
+  senderDisplayName: z.string().max(120).optional(),
   personalizationVars: z.record(z.string(), z.string()).optional(),
 });
 
@@ -6364,6 +6425,13 @@ v1Router.post(
         triggeredByEmail: admin.email,
         idToken: admin.idToken,
         gmailAccessToken,
+        ...(parsed.data.fromAccountEmail
+          ? {
+              fromAccountEmail: parsed.data.fromAccountEmail.trim().toLowerCase(),
+              senderAccountId: buildMailAccountId(parsed.data.fromAccountEmail.trim().toLowerCase()),
+            }
+          : {}),
+        ...(parsed.data.senderDisplayName ? { senderDisplayName: parsed.data.senderDisplayName.trim() } : {}),
         persistLog: true,
       });
 
@@ -6458,6 +6526,8 @@ const bulkCampaignSchema = z.object({
   includeSignature: z.boolean().optional(),
   templateId: z.string().max(128).optional(),
   scheduledFor: z.string().max(64).optional(),
+  fromAccountEmail: z.string().email().max(254).optional(),
+  senderDisplayName: z.string().max(120).optional(),
 });
 
 v1Router.get(
@@ -6519,6 +6589,13 @@ v1Router.post(
         templateId: parsed.data.templateId,
         scheduledFor: parsed.data.scheduledFor,
         gmailAccessToken: extractGmailAccessToken(req),
+        ...(parsed.data.fromAccountEmail
+          ? {
+              fromAccountEmail: parsed.data.fromAccountEmail.trim().toLowerCase(),
+              senderAccountId: buildMailAccountId(parsed.data.fromAccountEmail.trim().toLowerCase()),
+            }
+          : {}),
+        ...(parsed.data.senderDisplayName ? { senderDisplayName: parsed.data.senderDisplayName.trim() } : {}),
         admin: { uid: admin.uid, email: admin.email, idToken: admin.idToken },
       });
 
@@ -6861,6 +6938,7 @@ v1Router.post(
       if (parsed.data.footerText?.trim()) docPayload.footerText = parsed.data.footerText.trim();
 
       const saved = await firestoreSetDoc('email_templates', templateId, docPayload, admin.idToken);
+      await firestoreSetDoc('mail_templates', templateId, docPayload, admin.idToken).catch(() => undefined);
       await appendAuditLog(req, 'admin', existing ? 'UPDATE_EMAIL_TEMPLATE' : 'CREATE_EMAIL_TEMPLATE', `email_templates/${templateId}`, 'success');
       res.status(existing ? 200 : 201).json({ template: saved });
     } catch (err) {
@@ -7165,29 +7243,26 @@ v1Router.post(
 
     try {
       const existing = await firestoreGetDoc('email_drafts', draftId, admin.idToken).catch(() => null);
-      const saved = await firestoreSetDoc(
-        'email_drafts',
+      const draftPayload = {
         draftId,
-        {
-          draftId,
-          department: dept,
-          toEmails: parsed.data.toEmails || [],
-          ccEmails: parsed.data.ccEmails || [],
-          bccEmails: parsed.data.bccEmails || [],
-          subject: (parsed.data.subject || '').trim(),
-          bodyHtml: sanitizedHtml,
-          bodyText: parsed.data.bodyText?.trim() || extractPlainText(sanitizedHtml),
-          attachments: parsed.data.attachments || [],
-          ...(parsed.data.scheduledFor ? { scheduledFor: parsed.data.scheduledFor } : {}),
-          ...(parsed.data.templateId ? { templateId: parsed.data.templateId } : {}),
-          includeSignature: parsed.data.includeSignature ?? true,
-          createdByUid: existing ? String(existing.createdByUid || admin.uid) : admin.uid,
-          createdByEmail: existing ? String(existing.createdByEmail || admin.email) : admin.email,
-          createdAt: existing ? String(existing.createdAt || now) : now,
-          updatedAt: now,
-        },
-        admin.idToken
-      );
+        department: dept,
+        toEmails: parsed.data.toEmails || [],
+        ccEmails: parsed.data.ccEmails || [],
+        bccEmails: parsed.data.bccEmails || [],
+        subject: (parsed.data.subject || '').trim(),
+        bodyHtml: sanitizedHtml,
+        bodyText: parsed.data.bodyText?.trim() || extractPlainText(sanitizedHtml),
+        attachments: parsed.data.attachments || [],
+        ...(parsed.data.scheduledFor ? { scheduledFor: parsed.data.scheduledFor } : {}),
+        ...(parsed.data.templateId ? { templateId: parsed.data.templateId } : {}),
+        includeSignature: parsed.data.includeSignature ?? true,
+        createdByUid: existing ? String(existing.createdByUid || admin.uid) : admin.uid,
+        createdByEmail: existing ? String(existing.createdByEmail || admin.email) : admin.email,
+        createdAt: existing ? String(existing.createdAt || now) : now,
+        updatedAt: now,
+      };
+      const saved = await firestoreSetDoc('email_drafts', draftId, draftPayload, admin.idToken);
+      await firestoreSetDoc('mail_drafts', draftId, draftPayload, admin.idToken).catch(() => undefined);
       res.status(existing ? 200 : 201).json({ draft: saved });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save draft' });
@@ -7207,6 +7282,7 @@ v1Router.delete(
     }
     try {
       await firestoreDeleteDoc('email_drafts', draftId, req.admin!.idToken);
+      await firestoreDeleteDoc('mail_drafts', draftId, req.admin!.idToken).catch(() => undefined);
       res.json({ deleted: true, draftId });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to delete draft' });
@@ -8174,9 +8250,10 @@ v1Router.patch(
       const portalChanged =
         typeof parsed.data.registrationOpen === 'boolean' &&
         parsed.data.registrationOpen !== (existing?.registrationOpen !== false);
+      const sanitizedPatch = stripSensitiveConfigKeys(parsed.data) as Record<string, unknown>;
       const nextPayload: Record<string, unknown> = {
         ...(existing || {}),
-        ...parsed.data,
+        ...sanitizedPatch,
         ...(portalChanged
           ? {
               registrationStatusChangedAt: now,
@@ -8188,6 +8265,7 @@ v1Router.patch(
         updatedAt: now,
       };
       delete nextPayload.id;
+      const diff = computeSettingsDiff(existing, nextPayload);
       const saved = await firestoreSetDoc(
         'platform_settings',
         sectionId,
@@ -8203,14 +8281,19 @@ v1Router.patch(
         portalChanged ? 'UPDATE_REGISTRATION_PORTAL_STATUS' : 'UPDATE_PLATFORM_SETTINGS',
         `platform_settings/${sectionId}`,
         'success',
-        portalChanged
-          ? {
-              registrationOpen: parsed.data.registrationOpen,
-              previousOpen: existing?.registrationOpen !== false,
-            }
-          : undefined
+        {
+          changedFields: diff.changedFields,
+          previousValues: diff.previousValues,
+          newValues: diff.newValues,
+          ...(portalChanged
+            ? {
+                registrationOpen: parsed.data.registrationOpen,
+                previousOpen: existing?.registrationOpen !== false,
+              }
+            : {}),
+        }
       );
-      res.json({ section: saved });
+      res.json({ section: saved, changedFields: diff.changedFields });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to update platform settings',
@@ -10922,6 +11005,68 @@ v1Router.post(
     }
   }
 );
+
+// --- Centralized System Sync & Deployment Status (GitHub + Vercel + Firebase + SWAS MAIL) ---
+v1Router.get(
+  '/admin/system-status',
+  requireAdminAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const report = await getSystemSyncReport(req.admin!.idToken);
+      res.json({ report });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to collect system synchronization report.',
+      });
+    }
+  }
+);
+
+const rollbackSchema = z.object({
+  deploymentId: z.string().trim().min(6).max(128),
+});
+
+v1Router.post(
+  '/admin/system-status/rollback',
+  requireAdminAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = rollbackSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Valid target Vercel deploymentId is required.' });
+      return;
+    }
+    try {
+      const result = await executeVercelRollback(parsed.data.deploymentId);
+      await appendAuditLog(
+        req,
+        'system',
+        'VERCEL_PRODUCTION_ROLLBACK',
+        `vercel_deployments/${parsed.data.deploymentId}`,
+        result.ok ? 'success' : 'failure',
+        {
+          deploymentId: parsed.data.deploymentId,
+          promotedUrl: result.promotedUrl || null,
+          error: result.error || null,
+        }
+      );
+      if (!result.ok) {
+        res.status(result.error?.includes('Not Configured') ? 503 : 502).json({
+          ok: false,
+          error: result.error || 'Vercel rollback failed.',
+        });
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to execute rollback.',
+      });
+    }
+  }
+);
+
 
 
 

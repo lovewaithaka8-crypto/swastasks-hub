@@ -59,6 +59,8 @@ export const GRANULAR_PERMISSIONS: { id: AdminAction; label: string; description
 
 export const EMAIL_CENTRE_SUBDEPARTMENTS: SubDepartmentItem[] = [
   { id: 'dashboard', label: 'SWAS MAIL Dashboard' },
+  { id: 'inbox', label: 'Inbox' },
+  { id: 'accounts', label: 'Google Accounts' },
   { id: 'queue', label: 'Delivery Queue & Retries' },
   { id: 'announcements', label: 'System Announcements' },
   { id: 'compose', label: 'Compose Email' },
@@ -81,7 +83,7 @@ export const EMAIL_GRANULAR_PERMISSIONS: {
 }[] = [
   { id: 'email.view', label: 'email.view', description: 'Open Email Centre & view authorized email history' },
   { id: 'email.compose', label: 'email.compose', description: 'Draft emails using live department recipients' },
-  { id: 'email.send', label: 'email.send', description: 'Dispatch single authorized emails via sswastasksorg@gmail.com' },
+  { id: 'email.send', label: 'email.send', description: 'Dispatch single authorized emails via connected Google accounts' },
   { id: 'email.send_bulk', label: 'email.send_bulk', description: 'Send bulk emails to multiple selected platform records' },
   { id: 'email.schedule', label: 'email.schedule', description: 'Schedule emails for future delivery and cancel queued sends' },
   { id: 'email.manage_templates', label: 'email.manage_templates', description: 'Edit email templates and notification rules' },

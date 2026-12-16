@@ -237,10 +237,14 @@ export interface MessagingStatus {
 export interface GmailAuthCheckResult {
   authorized: boolean;
   connectedEmail: string;
+  displayName?: string;
+  photoUrl?: string;
   officialEmail: string;
   matchesOfficialEmail: boolean;
   hasGmailSendScope: boolean;
+  hasGmailModifyScope?: boolean;
   inboxReadSupported?: boolean;
+  historyId?: string;
   scopes: string[];
   expiresInSeconds?: number;
   messagesTotal?: number;
@@ -1380,16 +1384,34 @@ export interface Announcement {
   createdAt: string;
 }
 
+export type SupportTicketStatus =
+  | 'open'
+  | 'under_review'
+  | 'assigned'
+  | 'awaiting_customer'
+  | 'in_progress'
+  | 'resolved'
+  | 'closed';
+
 export interface SupportTicket {
   ticketId: string;
   requesterUid?: string;
-  requesterType: 'client' | 'worker';
+  requesterType: 'client' | 'worker' | 'staff';
   requesterName?: string;
+  requesterEmail?: string;
+  category?: string;
   subject: string;
   description?: string;
   priority: 'low' | 'medium' | 'high' | 'urgent';
-  status: 'open' | 'in_progress' | 'resolved' | 'closed';
+  status: SupportTicketStatus;
   assignedAdmin?: string;
+  assignedOfficerUid?: string;
+  assignedOfficerName?: string;
+  escalated?: boolean;
+  escalatedNote?: string;
+  attachmentUrl?: string;
+  attachmentName?: string;
+  lastMessageAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -1659,20 +1681,324 @@ export interface SupportAgentRosterEntry {
 }
 
 export interface SystemSupportSettings {
-  settingId: 'support';
+  settingId: 'support' | 'default';
+  businessName?: string;
+  country?: string;
   whatsappEnabled: boolean;
   whatsappNumber: string;
+  supportPhone?: string;
+  supportPhoneInternational?: string;
+  supportEmail?: string;
   countryCode: string;
   whatsappLink: string;
   welcomeMessage: string;
   prefilledMessage: string;
   supportHours: string;
   availabilityStatus: SupportAvailabilityStatus;
+  portalHeading?: string;
+  portalDescription?: string;
+  logoUrl?: string;
+  backgroundImageUrl?: string;
+  themePrimaryColor?: string;
+  themeAccentColor?: string;
+  themeSurfaceTone?: 'dark_navy_glass' | 'royal_slate' | 'emerald_night';
+  autoResponseEnabled?: boolean;
+  autoResponseMessage?: string;
+  emergencyNoticeEnabled?: boolean;
+  emergencyNoticeTitle?: string;
+  emergencyNoticeMessage?: string;
+  supportInstructions?: string;
+  supportCategories?: string[];
   activeAgents: SupportAgentRosterEntry[];
   isConfigured?: boolean;
   updatedAt: string;
   updatedBy?: string;
 }
 
+export interface SupportMessageRecord {
+  messageId: string;
+  ticketId: string;
+  senderUid: string;
+  senderName: string;
+  senderRole: 'client' | 'worker' | 'staff' | 'super_admin' | 'system';
+  body: string;
+  attachmentUrl?: string;
+  attachmentName?: string;
+  isAutoReply?: boolean;
+  createdAt: string;
+}
 
+export interface SupportFaqItem {
+  faqId: string;
+  question: string;
+  answer: string;
+  category: string;
+  order: number;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  updatedByUid?: string;
+}
 
+export interface SupportAnnouncementItem {
+  announcementId: string;
+  title: string;
+  message: string;
+  severity: 'info' | 'warning' | 'critical';
+  audience: 'all' | 'clients' | 'workers' | 'staff';
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+  createdByUid?: string;
+}
+
+export interface SupportStaffMember {
+  uid: string;
+  displayName: string;
+  email?: string;
+  departmentLabel: string;
+  roleTitle: string;
+  responsibilities?: string;
+  schedule?: string;
+  active: boolean;
+  canEditGlobalContact: boolean;
+  updatedAt: string;
+  updatedByUid?: string;
+}
+
+export interface SystemSyncReport {
+  checkedAt: string;
+  overallStatus: 'operational' | 'degraded';
+  productionUrl: string;
+  lastSuccessfulSyncAt: string | null;
+  runtime: {
+    service: string;
+    environment: string;
+    isVercelServerless: boolean;
+    nodeVersion: string;
+    uptimeSeconds: number;
+    apiLatencyMs: number;
+    status: 'operational' | 'degraded';
+  };
+  firebase: {
+    projectId: string;
+    databaseId: string;
+    storageBucket: string;
+    authDomain: string;
+    firestoreReachable: boolean;
+    firestoreLatencyMs: number;
+    firestoreError: string | null;
+    publicConfigPresent: boolean;
+    publicConfigUpdatedAt: string | null;
+    supportConfigPresent: boolean;
+    supportConfigUpdatedAt: string | null;
+    maintenanceMode: boolean;
+    registrationOpen: boolean;
+  };
+  github: {
+    configured: boolean;
+    status: 'connected' | 'not_configured' | 'error';
+    repo: string | null;
+    productionBranch: string;
+    missingEnvKeys: string[];
+    latestCommit: {
+      sha: string;
+      shortSha: string;
+      message: string;
+      authorName: string;
+      committedAt: string;
+      htmlUrl: string;
+    } | null;
+    recentWorkflowRuns: Array<{
+      id: number;
+      name: string;
+      branch: string;
+      status: string;
+      conclusion: string | null;
+      createdAt: string;
+      htmlUrl: string;
+      headSha: string;
+    }>;
+    error: string | null;
+    checkedAt: string;
+  };
+  vercel: {
+    configured: boolean;
+    status: 'connected' | 'not_configured' | 'error';
+    projectId: string | null;
+    projectName: string | null;
+    productionUrl: string;
+    missingEnvKeys: string[];
+    runtime: {
+      runningOnVercel: boolean;
+      vercelEnv: string | null;
+      vercelUrl: string | null;
+      gitCommitSha: string | null;
+      gitCommitRef: string | null;
+      gitCommitMessage: string | null;
+    };
+    latestProductionDeployment: {
+      uid: string;
+      name: string;
+      url: string;
+      state: string;
+      target: string | null;
+      createdAt: string;
+      commitSha: string | null;
+      commitMessage: string | null;
+      branch: string | null;
+      inspectorUrl: string | null;
+      canRollback: boolean;
+    } | null;
+    deployments: Array<{
+      uid: string;
+      name: string;
+      url: string;
+      state: string;
+      target: string | null;
+      createdAt: string;
+      commitSha: string | null;
+      commitMessage: string | null;
+      branch: string | null;
+      inspectorUrl: string | null;
+      canRollback: boolean;
+    }>;
+    error: string | null;
+    checkedAt: string;
+  };
+  email: {
+    emailConfigured: boolean;
+    emailProvider: string;
+    emailProviderType: string;
+    emailStatusLabel: string;
+    officialEmail: string;
+    queue: {
+      pending: number;
+      processing: number;
+      retryScheduled: number;
+      deadLetter: number;
+      sent: number;
+      failed: number;
+    };
+    unresolvedNotificationFailures: number;
+  };
+  recentErrors: Array<{
+    id: string;
+    source: 'security_event' | 'email_failure' | 'email_log' | 'api_log';
+    severity: string;
+    title: string;
+    detail: string;
+    createdAt: string;
+  }>;
+  recentConfigAudits: Array<{
+    eventId: string;
+    action: string;
+    affectedRecord: string;
+    actorEmail: string;
+    changedFields: string[];
+    createdAt: string;
+  }>;
+}
+
+export interface MailAccountRecord {
+  accountId: string;
+  email: string;
+  displayName: string;
+  photoUrl?: string;
+  label: string;
+  provider: 'google_oauth';
+  status: 'connected' | 'expired' | 'revoked' | 'disconnected';
+  isDefault: boolean;
+  isOfficialDefault?: boolean;
+  departments: string[];
+  scopes: string[];
+  inboxSyncEnabled: boolean;
+  historyId?: string;
+  lastSyncedAt?: string;
+  messagesTotal?: number;
+  threadsTotal?: number;
+  connectedByUid: string;
+  connectedByEmail?: string;
+  lastError?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MailSettingsRecord {
+  settingId: 'default';
+  defaultSenderAccountId?: string;
+  defaultSenderEmail?: string;
+  departmentDefaultAccountMap?: Record<string, string>;
+  autoSyncInbox: boolean;
+  syncIntervalMinutes: number;
+  updatedAt: string;
+  updatedByUid?: string;
+}
+
+export interface MailInboxAttachment {
+  attachmentId: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  contentId?: string;
+  isInline?: boolean;
+}
+
+export interface MailInboxMessage {
+  inboxId: string;
+  accountId: string;
+  accountEmail: string;
+  gmailMessageId: string;
+  threadId: string;
+  rfcMessageId?: string;
+  referencesHeader?: string;
+  from: string;
+  fromEmail: string;
+  fromName?: string;
+  to: string[];
+  cc?: string[];
+  replyTo?: string;
+  subject: string;
+  snippet: string;
+  dateHeader?: string;
+  internalDateMs: number;
+  labelIds: string[];
+  isUnread: boolean;
+  isStarred: boolean;
+  isSent: boolean;
+  isTrash: boolean;
+  hasAttachments: boolean;
+  attachments?: MailInboxAttachment[];
+  syncedAt: string;
+  updatedAt: string;
+}
+
+export interface MailInboxDetail extends MailInboxMessage {
+  textBody: string;
+  sanitizedHtmlBody: string;
+  attachments: MailInboxAttachment[];
+}
+
+export interface MailAuditLogRecord {
+  auditId: string;
+  action:
+    | 'ACCOUNT_CONNECTED'
+    | 'ACCOUNT_RECONNECTED'
+    | 'ACCOUNT_DISCONNECTED'
+    | 'ACCOUNT_UPDATED'
+    | 'DEFAULT_SENDER_CHANGED'
+    | 'INBOX_SYNCED'
+    | 'EMAIL_SENT'
+    | 'EMAIL_REPLIED'
+    | 'EMAIL_FORWARDED'
+    | 'MESSAGE_LABELED'
+    | 'AUTH_ERROR';
+  actorUid: string;
+  actorEmail: string;
+  accountId?: string;
+  accountEmail?: string;
+  targetMessageId?: string;
+  detail: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
+}

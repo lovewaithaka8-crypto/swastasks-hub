@@ -1,12 +1,33 @@
-import React, { useState } from 'react';
-import { Mail, Megaphone, Send } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ExternalLink,
+  Mail,
+  Megaphone,
+  MessageSquare,
+  Search,
+  Send,
+  UserCheck,
+} from 'lucide-react';
 import {
   OFFICIAL_PLATFORM_EMAIL,
   OFFICIAL_SENDER_DISPLAY_NAME,
 } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
-import { apiFetch, updateSupportTicketStatus } from '../../services/firestoreService';
-import type { AdminUser, Announcement, SupportTicket } from '../../types/admin';
+import {
+  apiFetch,
+  fetchSupportTicketsApi,
+  postSupportTicketReplyApi,
+  subscribeSupportMessages,
+  updateAdminSupportTicketApi,
+} from '../../services/firestoreService';
+import type {
+  AdminUser,
+  Announcement,
+  SupportMessageRecord,
+  SupportTicket,
+  SupportTicketStatus,
+} from '../../types/admin';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { EmptyState } from '../common/EmptyState';
 import { StatusText } from '../common/StatusText';
@@ -18,12 +39,22 @@ interface SupportAnnouncementsViewProps {
   adminUsers?: AdminUser[];
 }
 
+const TICKET_STATUS_OPTIONS: Array<{ value: SupportTicketStatus; label: string }> = [
+  { value: 'open', label: 'Open' },
+  { value: 'under_review', label: 'Under Review' },
+  { value: 'assigned', label: 'Assigned' },
+  { value: 'awaiting_customer', label: 'Awaiting Customer' },
+  { value: 'in_progress', label: 'In Progress' },
+  { value: 'resolved', label: 'Resolved' },
+  { value: 'closed', label: 'Closed' },
+];
+
 export function SupportAnnouncementsView({
   announcements,
-  tickets,
+  tickets: initialTickets,
   adminUsers = [],
 }: SupportAnnouncementsViewProps) {
-  const { adminProfile } = useAuth();
+  useAuth();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [audience, setAudience] = useState<'all' | 'workers' | 'clients' | 'admins'>('all');
@@ -37,6 +68,79 @@ export function SupportAnnouncementsView({
   const [confirmEmailOpen, setConfirmEmailOpen] = useState(false);
 
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  // Support Ticket Desk State
+  const [deskTickets, setDeskTickets] = useState<SupportTicket[]>(initialTickets);
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [priorityFilter, setPriorityFilter] = useState<string>('all');
+  const [ticketSearch, setTicketSearch] = useState('');
+  const [selectedTicketId, setSelectedTicketId] = useState<string | null>(
+    initialTickets[0]?.ticketId || null
+  );
+  const [messages, setMessages] = useState<SupportMessageRecord[]>([]);
+  const [replyBody, setReplyBody] = useState('');
+  const [sendingReply, setSendingReply] = useState(false);
+  const [updatingTicket, setUpdatingTicket] = useState(false);
+  const [escalateNoteDraft, setEscalateNoteDraft] = useState('');
+
+  useEffect(() => {
+    setDeskTickets(initialTickets);
+  }, [initialTickets]);
+
+  const refreshTickets = useCallback(async () => {
+    try {
+      const data = await fetchSupportTicketsApi('admin');
+      setDeskTickets(data.tickets);
+    } catch {
+      // Fallback to live Firestore prop stream if REST ticket listing isn't available yet
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshTickets();
+  }, [refreshTickets]);
+
+  const filteredTickets = useMemo(() => {
+    const q = ticketSearch.trim().toLowerCase();
+    return deskTickets.filter((t) => {
+      if (statusFilter !== 'all' && t.status !== statusFilter) return false;
+      if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
+      if (!q) return true;
+      return (
+        t.subject.toLowerCase().includes(q) ||
+        t.ticketId.toLowerCase().includes(q) ||
+        (t.requesterName || '').toLowerCase().includes(q) ||
+        (t.requesterEmail || '').toLowerCase().includes(q)
+      );
+    });
+  }, [deskTickets, statusFilter, priorityFilter, ticketSearch]);
+
+  const selectedTicket = useMemo(
+    () =>
+      deskTickets.find((t) => t.ticketId === selectedTicketId) ||
+      filteredTickets[0] ||
+      null,
+    [deskTickets, filteredTickets, selectedTicketId]
+  );
+
+  useEffect(() => {
+    if (!selectedTicket) {
+      setMessages([]);
+      return;
+    }
+    setEscalateNoteDraft(selectedTicket.escalatedNote || '');
+    const unsub = subscribeSupportMessages(
+      selectedTicket.ticketId,
+      (rows) => setMessages(rows),
+      () => undefined
+    );
+    return () => unsub();
+  }, [selectedTicket?.ticketId]);
+
+  const activeOfficers = useMemo(
+    () => adminUsers.filter((u) => u.status === 'active'),
+    [adminUsers]
+  );
 
   const handlePublish = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -114,14 +218,68 @@ export function SupportAnnouncementsView({
     setConfirmEmailOpen(true);
   };
 
+  const handleTicketMetaUpdate = async (
+    patch: Parameters<typeof updateAdminSupportTicketApi>[1]
+  ) => {
+    if (!selectedTicket) return;
+    setUpdatingTicket(true);
+    setFeedback(null);
+    try {
+      const res = await updateAdminSupportTicketApi(selectedTicket.ticketId, patch);
+      setDeskTickets((prev) =>
+        prev.map((item) => (item.ticketId === selectedTicket.ticketId ? res.ticket : item))
+      );
+      setFeedback({
+        type: 'ok',
+        text: `Updated ticket ${selectedTicket.ticketId}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to update support ticket.',
+      });
+    } finally {
+      setUpdatingTicket(false);
+    }
+  };
+
+  const handleSendTicketReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedTicket || !replyBody.trim()) return;
+    setSendingReply(true);
+    setFeedback(null);
+    try {
+      const res = await postSupportTicketReplyApi(selectedTicket.ticketId, {
+        body: replyBody.trim(),
+      });
+      setReplyBody('');
+      setDeskTickets((prev) =>
+        prev.map((item) =>
+          item.ticketId === selectedTicket.ticketId ? { ...item, status: res.status } : item
+        )
+      );
+      setFeedback({
+        type: 'ok',
+        text: `Reply posted to ticket ${selectedTicket.ticketId}.`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to post support reply.',
+      });
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="typo-page-heading text-[#172B46]">
-          Central Support & Announcements
+          Central Support Portal, Ticket Desk &amp; Announcements
         </h1>
         <p className="mt-1 typo-body text-[#75869D]">
-          Publish platform-wide announcements, manage support tickets, and dispatch official communications from{' '}
+          Customize the Customer Support Portal, manage live support tickets, publish platform notices, and dispatch official communications from{' '}
           <span className="font-mono text-[#172B46]">{OFFICIAL_PLATFORM_EMAIL}</span>.
         </p>
       </div>
@@ -140,6 +298,304 @@ export function SupportAnnouncementsView({
 
       <WhatsAppSupportAdminPanel adminUsers={adminUsers} />
 
+      {/* Support Ticket Desk */}
+      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
+          <div className="flex items-center gap-2">
+            <MessageSquare className="w-5 h-5 text-[#1265C8]" />
+            <div>
+              <h2 className="typo-card-heading text-[#172B46]">
+                Support Ticket Desk ({filteredTickets.length})
+              </h2>
+              <p className="typo-meta text-[#75869D]">
+                Assign officers, escalate priority cases, reply in live threads, and resolve client, worker, or staff requests.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-[#75869D] absolute left-2.5 top-2.5" />
+              <input
+                type="text"
+                value={ticketSearch}
+                onChange={(e) => setTicketSearch(e.target.value)}
+                placeholder="Search tickets..."
+                className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-md"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+            >
+              <option value="all">All Statuses</option>
+              {TICKET_STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={priorityFilter}
+              onChange={(e) => setPriorityFilter(e.target.value)}
+              className="px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+            >
+              <option value="all">All Priorities</option>
+              <option value="urgent">Urgent</option>
+              <option value="high">High</option>
+              <option value="medium">Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </div>
+        </div>
+
+        {deskTickets.length === 0 ? (
+          <EmptyState
+            title="No Support Tickets"
+            description="Support requests submitted via the Support Portal or dashboards will appear here."
+          />
+        ) : (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
+            {/* Ticket List */}
+            <div className="xl:col-span-5 border border-slate-200 rounded-lg divide-y divide-slate-100 max-h-[560px] overflow-y-auto">
+              {filteredTickets.length === 0 ? (
+                <p className="p-4 typo-meta text-[#75869D]">No tickets match current filters.</p>
+              ) : (
+                filteredTickets.map((t) => {
+                  const isActive = selectedTicket?.ticketId === t.ticketId;
+                  return (
+                    <button
+                      key={t.ticketId}
+                      type="button"
+                      onClick={() => setSelectedTicketId(t.ticketId)}
+                      className={`w-full text-left p-3.5 transition-colors cursor-pointer ${
+                        isActive ? 'bg-[#E9F2FF]' : 'bg-white hover:bg-[#F8FAFC]'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs font-semibold text-[#172B46] line-clamp-1">
+                          {t.subject}
+                        </p>
+                        <StatusText status={t.status} />
+                      </div>
+                      <p className="mt-1 text-[11px] text-[#546881] truncate">
+                        {t.requesterType.toUpperCase()} · {t.requesterName || t.requesterUid} (
+                        {t.requesterEmail || 'no email'})
+                      </p>
+                      <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#75869D]">
+                        <span className="uppercase font-medium">
+                          Priority: {t.priority}
+                          {t.escalated ? ' · ESCALATED' : ''}
+                        </span>
+                        <span className="font-mono">{t.ticketId}</span>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Active Ticket Conversation & Controls */}
+            <div className="xl:col-span-7 border border-slate-200 rounded-lg p-4 space-y-4 bg-[#F8FAFC]">
+              {!selectedTicket ? (
+                <p className="typo-meta text-[#75869D]">Select a ticket to view thread and actions.</p>
+              ) : (
+                <>
+                  <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-bold text-[#172B46]">
+                          {selectedTicket.subject}
+                        </h3>
+                        <p className="text-xs text-[#75869D] mt-0.5">
+                          Ticket <span className="font-mono">{selectedTicket.ticketId}</span> ·{' '}
+                          {selectedTicket.category || 'Support'} · From{' '}
+                          <strong>{selectedTicket.requesterName || selectedTicket.requesterUid}</strong>{' '}
+                          ({selectedTicket.requesterEmail || selectedTicket.requesterType})
+                        </p>
+                      </div>
+                      <StatusText status={selectedTicket.status} />
+                    </div>
+
+                    {selectedTicket.attachmentUrl ? (
+                      <a
+                        href={selectedTicket.attachmentUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1265C8] hover:underline"
+                      >
+                        <span>Attachment: {selectedTicket.attachmentName || 'View File'}</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ) : null}
+
+                    {/* Officer Controls */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-100">
+                      <div>
+                        <label className="block text-[11px] font-medium text-[#546881] mb-1">
+                          Status
+                        </label>
+                        <select
+                          disabled={updatingTicket}
+                          value={selectedTicket.status}
+                          onChange={(e) =>
+                            void handleTicketMetaUpdate({
+                              status: e.target.value as SupportTicketStatus,
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                        >
+                          {TICKET_STATUS_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-[#546881] mb-1">
+                          Priority
+                        </label>
+                        <select
+                          disabled={updatingTicket}
+                          value={selectedTicket.priority}
+                          onChange={(e) =>
+                            void handleTicketMetaUpdate({
+                              priority: e.target.value as 'low' | 'medium' | 'high' | 'urgent',
+                            })
+                          }
+                          className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                        >
+                          <option value="low">Low</option>
+                          <option value="medium">Medium</option>
+                          <option value="high">High</option>
+                          <option value="urgent">Urgent</option>
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-[#546881] mb-1">
+                          Assigned Officer
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <UserCheck className="w-3.5 h-3.5 text-[#75869D] shrink-0" />
+                          <select
+                            disabled={updatingTicket}
+                            value={selectedTicket.assignedOfficerUid || ''}
+                            onChange={(e) => {
+                              const uid = e.target.value;
+                              const officer = activeOfficers.find((o) => o.uid === uid);
+                              void handleTicketMetaUpdate({
+                                assignedOfficerUid: uid,
+                                assignedOfficerName: officer?.displayName || '',
+                              });
+                            }}
+                            className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                          >
+                            <option value="">Unassigned</option>
+                            {activeOfficers.map((officer) => (
+                              <option key={officer.uid} value={officer.uid}>
+                                {officer.displayName} ({officer.role})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Escalation Bar */}
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        disabled={updatingTicket}
+                        onClick={() =>
+                          void handleTicketMetaUpdate({
+                            escalated: !selectedTicket.escalated,
+                            escalatedNote: escalateNoteDraft.trim() || undefined,
+                          })
+                        }
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold border cursor-pointer ${
+                          selectedTicket.escalated
+                            ? 'bg-red-50 border-red-200 text-[#D34552]'
+                            : 'bg-slate-50 border-slate-300 text-[#172B46]'
+                        }`}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                        <span>{selectedTicket.escalated ? 'Escalated' : 'Escalate Ticket'}</span>
+                      </button>
+                      <input
+                        type="text"
+                        value={escalateNoteDraft}
+                        onChange={(e) => setEscalateNoteDraft(e.target.value)}
+                        placeholder="Optional escalation note..."
+                        className="flex-1 min-w-[180px] px-2.5 py-1 text-xs border border-slate-300 rounded-md"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Conversation Thread */}
+                  <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-2.5 max-h-64 overflow-y-auto">
+                    {messages.length === 0 ? (
+                      <p className="typo-meta text-[#546881]">
+                        {selectedTicket.description || 'No messages recorded yet.'}
+                      </p>
+                    ) : (
+                      messages.map((m) => (
+                        <div
+                          key={m.messageId}
+                          className={`p-2.5 rounded-lg text-xs border ${
+                            m.senderRole === 'staff' || m.senderRole === 'super_admin'
+                              ? 'bg-[#E9F2FF] border-blue-200 ml-4'
+                              : m.senderRole === 'system'
+                              ? 'bg-slate-50 border-slate-200 text-[#546881]'
+                              : 'bg-white border-slate-200 mr-4'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-[#172B46]">
+                            <span>
+                              {m.senderName} ({m.senderRole})
+                            </span>
+                            <span className="font-normal text-[#75869D]">
+                              {new Date(m.createdAt).toLocaleString()}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-[#172B46] whitespace-pre-wrap">{m.body}</p>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Reply Form */}
+                  <form onSubmit={handleSendTicketReply} className="space-y-2">
+                    <textarea
+                      rows={2}
+                      required
+                      value={replyBody}
+                      onChange={(e) => setReplyBody(e.target.value)}
+                      placeholder="Write an official support officer response..."
+                      className="w-full px-3 py-2 text-xs border border-slate-300 rounded-md bg-white"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="submit"
+                        disabled={sendingReply || !replyBody.trim()}
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-50 cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>{sendingReply ? 'Sending...' : 'Send Support Reply'}</span>
+                      </button>
+                    </div>
+                  </form>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Announcements & Direct Official Email Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="space-y-6">
           <form
@@ -149,7 +605,7 @@ export function SupportAnnouncementsView({
             <div className="flex items-center gap-2">
               <Megaphone className="w-4 h-4 text-[#1265C8]" />
               <h2 className="typo-card-heading text-[#172B46]">
-                Publish Announcement
+                Publish Platform Announcement
               </h2>
             </div>
             <div>
@@ -202,7 +658,7 @@ export function SupportAnnouncementsView({
             </label>
             <button
               type="submit"
-              className="w-full px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md"
+              className="w-full px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md cursor-pointer"
             >
               Publish Notice
             </button>
@@ -272,7 +728,7 @@ export function SupportAnnouncementsView({
             <button
               type="submit"
               disabled={sendingEmail}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 typo-button text-white bg-[#102B50] hover:bg-[#172B46] rounded-md disabled:opacity-50"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 typo-button text-white bg-[#102B50] hover:bg-[#172B46] rounded-md disabled:opacity-50 cursor-pointer"
             >
               <Send className="w-4 h-4" />
               {sendingEmail ? 'Sending Email...' : 'Send Official Email'}
@@ -306,61 +762,9 @@ export function SupportAnnouncementsView({
               </div>
             )}
           </div>
-
-          <div>
-            <h2 className="typo-card-heading text-[#172B46] mb-3">
-              Support Tickets ({tickets.length})
-            </h2>
-            {tickets.length === 0 ? (
-              <EmptyState
-                title="No Support Tickets"
-                description="Support requests from workers and clients will appear here."
-              />
-            ) : (
-              <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full typo-table">
-                    <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
-                      <tr>
-                        <th className="px-4 py-3 font-medium">Subject</th>
-                        <th className="px-4 py-3 font-medium">Requester</th>
-                        <th className="px-4 py-3 font-medium">Status</th>
-                        <th className="px-4 py-3 font-medium text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {tickets.map((t) => (
-                        <tr key={t.ticketId}>
-                          <td className="px-4 py-3 font-medium text-[#172B46]">{t.subject}</td>
-                          <td className="px-4 py-3 typo-meta text-[#75869D] capitalize">
-                            {t.requesterType} · {t.requesterName || t.requesterUid}
-                          </td>
-                          <td className="px-4 py-3">
-                            <StatusText status={t.status} />
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            {adminProfile && t.status !== 'resolved' ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void updateSupportTicketStatus(adminProfile, t.ticketId, 'resolved')
-                                }
-                                className="text-xs font-medium text-[#15966B] hover:underline"
-                              >
-                                Mark Resolved
-                              </button>
-                            ) : null}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-          </div>
         </div>
       </div>
+
       <ConfirmModal
         open={confirmEmailOpen}
         title="Confirm Official Email Dispatch"

@@ -1,9 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Check,
   Clock,
+  Copy,
   ExternalLink,
+  LifeBuoy,
   MessageCircle,
+  Phone,
   ShieldCheck,
   Users,
   X,
@@ -46,17 +50,25 @@ export function WhatsAppSupportWidget({
   variant = 'inline',
   category = 'General Support',
   topicPlaceholder = 'Optional topic (e.g., withdrawal verification, task delivery, access)',
-  title = 'WhatsApp Customer Support',
+  title = 'Customer Support Desk',
   description,
   showAgentRoster = false,
-  fallbackPath = '/contact',
+  fallbackPath = '/support-portal',
   onNavigate,
   className = '',
 }: WhatsAppSupportWidgetProps) {
   const { resolvedRole } = useAuth();
-  const { supportConfig, loading } = useSupportConfig();
+  const {
+    supportConfig,
+    loading,
+    phoneLocal,
+    phoneInternational,
+    telHref,
+    copySupportPhone,
+  } = useSupportConfig();
   const [panelOpen, setPanelOpen] = useState(false);
   const [topic, setTopic] = useState('');
+  const [copied, setCopied] = useState(false);
 
   const configuredDigits = useMemo(
     () => extractWhatsAppDigits(supportConfig),
@@ -84,12 +96,21 @@ export function WhatsAppSupportWidget({
     ? supportConfig.activeAgents
     : [];
 
-  const handleFallbackClick = () => {
+  const handleOpenPortal = () => {
     setPanelOpen(false);
+    const dest = fallbackPath || '/support-portal';
     if (onNavigate) {
-      onNavigate(fallbackPath);
+      onNavigate(dest);
     } else if (typeof window !== 'undefined') {
-      window.location.href = fallbackPath;
+      window.location.href = dest;
+    }
+  };
+
+  const handleCopyNumber = async () => {
+    const ok = await copySupportPhone();
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
     }
   };
 
@@ -97,12 +118,14 @@ export function WhatsAppSupportWidget({
     return (
       <div className={`fixed bottom-20 lg:bottom-5 right-4 z-40 ${className}`}>
         {panelOpen && (
-          <div className="mb-3 w-[320px] sm:w-[356px] rounded-xl border border-[#dce4ef] bg-white shadow-xl overflow-hidden">
-            <div className="bg-[#102b50] px-4 py-3 text-white flex items-start justify-between gap-3">
+          <div className="mb-3 w-[320px] sm:w-[360px] rounded-xl border border-[#dce4ef] bg-white shadow-xl overflow-hidden">
+            <div className="bg-[#0A192F] px-4 py-3 text-white flex items-start justify-between gap-3">
               <div>
                 <div className="flex items-center gap-2">
                   <MessageCircle className="w-4 h-4 text-[#25D366]" />
-                  <p className="text-sm font-semibold">SWAS TASKS Support</p>
+                  <p className="text-sm font-semibold">
+                    {supportConfig.businessName || 'SWAS TASKS'} Support
+                  </p>
                 </div>
                 <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-200">
                   <span className={`inline-block w-2 h-2 rounded-full ${statusMeta.dotClass}`} />
@@ -115,14 +138,41 @@ export function WhatsAppSupportWidget({
               <button
                 type="button"
                 onClick={() => setPanelOpen(false)}
-                aria-label="Close WhatsApp support drawer"
-                className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
+                aria-label="Close Support drawer"
+                className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <div className="p-4 space-y-3 bg-[#f9fbfd]">
+              <div className="rounded-lg border border-[#dce5f0] bg-white p-2.5 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[10px] uppercase tracking-wider font-semibold text-[#5b6d85]">
+                    Support Hotline ({supportConfig.country || 'Kenya'})
+                  </p>
+                  <p className="text-sm font-bold text-[#0A192F] tabular-nums">{phoneLocal}</p>
+                  <p className="text-[10px] text-[#6d7f96] tabular-nums">{phoneInternational}</p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyNumber()}
+                    className="inline-flex items-center gap-1 rounded-md border border-[#d6e0ec] bg-[#f8fbff] hover:bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#172b46] cursor-pointer"
+                  >
+                    {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                    <span>{copied ? 'Copied' : 'Copy'}</span>
+                  </button>
+                  <a
+                    href={telHref}
+                    className="inline-flex items-center gap-1 rounded-md bg-[#1265C8] hover:bg-[#0e52a5] px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                  >
+                    <Phone className="w-3 h-3" />
+                    <span>Call</span>
+                  </a>
+                </div>
+              </div>
+
               {loading ? (
                 <p className="text-xs text-[#5b6d85]">Checking WhatsApp support availability...</p>
               ) : isWhatsAppAvailable && waUrl ? (
@@ -172,16 +222,26 @@ export function WhatsAppSupportWidget({
                     </div>
                   )}
 
-                  <a
-                    href={waUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#25D366] hover:bg-[#128C7E] text-white font-semibold text-xs px-4 py-2.5 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    <span>Chat with Support</span>
-                    <ExternalLink className="w-3.5 h-3.5 opacity-85" />
-                  </a>
+                  <div className="grid grid-cols-2 gap-2">
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#25D366] hover:bg-[#128C7E] text-white font-semibold text-xs px-3 py-2.5 transition-colors whitespace-nowrap"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>WhatsApp</span>
+                      <ExternalLink className="w-3 h-3 opacity-85" />
+                    </a>
+                    <button
+                      type="button"
+                      onClick={handleOpenPortal}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#cfdbe9] bg-white hover:bg-[#f3f6fa] text-[#172b46] text-xs font-semibold px-3 py-2.5 transition-colors whitespace-nowrap cursor-pointer"
+                    >
+                      <LifeBuoy className="w-3.5 h-3.5 text-[#1265C8]" />
+                      <span>Support Portal</span>
+                    </button>
+                  </div>
                 </>
               ) : (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-2">
@@ -189,23 +249,20 @@ export function WhatsAppSupportWidget({
                     <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
                     <div>
                       <p className="text-xs font-semibold">
-                        WhatsApp support is temporarily unavailable
+                        WhatsApp support is temporarily paused
                       </p>
                       <p className="text-[11px] text-amber-800 mt-0.5">
-                        Direct WhatsApp chat has not been configured or is currently paused by
-                        administration.
+                        Call {phoneLocal} directly or open the Support Portal for FAQs and tickets.
                       </p>
                     </div>
                   </div>
-                  {fallbackPath && (
-                    <button
-                      type="button"
-                      onClick={handleFallbackClick}
-                      className="w-full rounded-lg border border-[#cfdbe9] bg-white hover:bg-[#f3f6fa] text-[#172b46] text-xs font-medium px-3 py-2 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      Open In-App Support Options
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={handleOpenPortal}
+                    className="w-full rounded-lg border border-[#cfdbe9] bg-white hover:bg-[#f3f6fa] text-[#172b46] text-xs font-medium px-3 py-2 transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    Open Support Portal
+                  </button>
                 </div>
               )}
             </div>
@@ -215,16 +272,16 @@ export function WhatsAppSupportWidget({
         <button
           type="button"
           onClick={() => setPanelOpen((prev) => !prev)}
-          aria-label="Open WhatsApp Customer Support"
-          className={`inline-flex items-center gap-2 rounded-full px-4 py-3 text-xs font-semibold shadow-lg border transition-all whitespace-nowrap shrink-0 ${
+          aria-label="Open Customer Support"
+          className={`inline-flex items-center gap-2 rounded-full px-4 py-3 text-xs font-semibold shadow-lg border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
             isWhatsAppAvailable
               ? 'bg-[#25D366] hover:bg-[#128C7E] text-white border-[#1fb858]'
-              : 'bg-[#102b50] hover:bg-[#183b6b] text-white border-[#1e467d]'
+              : 'bg-[#0A192F] hover:bg-[#102b50] text-white border-[#1e467d]'
           }`}
         >
           <MessageCircle className="w-4 h-4" />
           <span className="hidden sm:inline">
-            {isWhatsAppAvailable ? 'Chat with Support' : 'Support Status'}
+            {isWhatsAppAvailable ? 'Support & WhatsApp' : 'Support Portal'}
           </span>
         </button>
       </div>
@@ -244,7 +301,7 @@ export function WhatsAppSupportWidget({
           <p className="text-xs text-[#546881] leading-relaxed">
             {description ||
               supportConfig.welcomeMessage ||
-              'Connect directly with the SWAS TASKS support team via WhatsApp.'}
+              'Connect directly with the SWAS TASKS support team via Call, WhatsApp, or tickets.'}
           </p>
         </div>
 
@@ -258,16 +315,39 @@ export function WhatsAppSupportWidget({
               isWhatsAppAvailable ? statusMeta.dotClass : 'bg-amber-500'
             }`}
           />
-          {isWhatsAppAvailable ? statusMeta.label : 'Unavailable'}
+          {isWhatsAppAvailable ? statusMeta.label : 'WhatsApp Paused'}
         </span>
       </div>
 
-      {supportConfig.supportHours && (
-        <div className="flex items-center gap-1.5 text-xs text-[#5b6d85]">
-          <Clock className="w-3.5 h-3.5 text-[#1265c8] shrink-0" />
-          <span>Support Hours: {supportConfig.supportHours}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#e3ebf4] bg-[#f8fbff] px-3 py-2.5">
+        <div className="text-xs text-[#172b46]">
+          <span className="font-semibold tabular-nums">{phoneLocal}</span>{' '}
+          <span className="text-[#5b6d85] tabular-nums">({phoneInternational})</span>
+          {supportConfig.supportHours && (
+            <span className="ml-2 inline-flex items-center gap-1 text-[11px] text-[#5b6d85]">
+              <Clock className="w-3 h-3 text-[#1265c8]" />
+              {supportConfig.supportHours}
+            </span>
+          )}
         </div>
-      )}
+        <div className="flex items-center gap-2">
+          <a
+            href={telHref}
+            className="inline-flex items-center gap-1 rounded-md bg-[#102B50] hover:bg-[#183b6b] text-white px-2.5 py-1.5 text-[11px] font-semibold"
+          >
+            <Phone className="w-3 h-3" />
+            <span>Call Support</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => void handleCopyNumber()}
+            className="inline-flex items-center gap-1 rounded-md border border-[#d6e0ec] bg-white hover:bg-[#f3f6fa] text-[#172b46] px-2.5 py-1.5 text-[11px] font-medium cursor-pointer"
+          >
+            {copied ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+            <span>{copied ? 'Copied' : 'Copy Number'}</span>
+          </button>
+        </div>
+      </div>
 
       {loading ? (
         <p className="text-xs text-[#5b6d85]">Loading WhatsApp support configuration...</p>
@@ -289,7 +369,7 @@ export function WhatsAppSupportWidget({
               className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#25D366] hover:bg-[#128C7E] text-white font-semibold text-xs px-4 py-2.5 transition-colors whitespace-nowrap shrink-0"
             >
               <MessageCircle className="w-4 h-4" />
-              <span>Chat with Support</span>
+              <span>WhatsApp Support</span>
               <ExternalLink className="w-3.5 h-3.5 opacity-85" />
             </a>
           </div>
@@ -335,17 +415,17 @@ export function WhatsAppSupportWidget({
             <div>
               <p className="text-xs font-semibold">WhatsApp support is temporarily unavailable</p>
               <p className="text-[11px] text-amber-800 mt-0.5">
-                Please check back shortly or use your workspace support desk ticket form.
+                Use Call Support ({phoneLocal}) or open the Support Portal ticket desk.
               </p>
             </div>
           </div>
           {fallbackPath && onNavigate && (
             <button
               type="button"
-              onClick={handleFallbackClick}
-              className="rounded-lg border border-[#cfdbe9] bg-white hover:bg-[#f3f6fa] text-[#172b46] text-xs font-medium px-3 py-1.5 transition-colors whitespace-nowrap shrink-0"
+              onClick={handleOpenPortal}
+              className="rounded-lg border border-[#cfdbe9] bg-white hover:bg-[#f3f6fa] text-[#172b46] text-xs font-medium px-3 py-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Support Options
+              Support Portal
             </button>
           )}
         </div>

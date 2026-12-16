@@ -11,8 +11,10 @@ import {
 } from 'lucide-react';
 import { buildPublicTaskUrl } from '../../config/platformIdentity';
 import { useAuth } from '../../context/AuthContext';
+import { usePlatformConfig } from '../../context/PlatformConfigContext';
 import { fetchJsonWithRetry } from '../../lib/network';
 import { buildLoginWithNextUrl } from '../../lib/universalLinks';
+import { SupportPortalView } from '../common/SupportPortalView';
 import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { PublicFooter } from './PublicFooter';
 import { PublicHeader, type PublicRouteKey } from './PublicHeader';
@@ -184,6 +186,12 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
   onNavigate,
 }) => {
   const { firebaseUser, resolvedRole, userProfile } = useAuth();
+  const {
+    publicSettings: livePublicSettings,
+    maintenanceMode: liveMaintenanceMode,
+    registrationOpen: liveRegistrationOpen,
+    closedMessage: liveClosedMessage,
+  } = usePlatformConfig();
   const [tasks, setTasks] = useState<PublicTaskItem[]>([]);
   const [tasksLoading, setTasksLoading] = useState(true);
   const [tasksError, setTasksError] = useState<string | null>(null);
@@ -266,24 +274,25 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
   }, [selectedTask]);
 
   const siteName =
-    (publicConfig?.settings?.platformName || 'SWAS TASKS').trim() || 'SWAS TASKS';
-  const tagline = (publicConfig?.settings?.tagline || '').trim();
+    (livePublicSettings?.platformName || publicConfig?.settings?.platformName || 'SWAS TASKS').trim() ||
+    'SWAS TASKS';
+  const tagline = (livePublicSettings?.tagline || publicConfig?.settings?.tagline || '').trim();
   const officialEmail =
     (
+      livePublicSettings?.officialEmail ||
       publicConfig?.settings?.officialEmail ||
       publicConfig?.emailIdentity?.officialEmail ||
       'sswastasksorg@gmail.com'
     ).trim() || 'sswastasksorg@gmail.com';
-  const senderDisplayName =
-    (publicConfig?.emailIdentity?.senderDisplayName || siteName).trim() || siteName;
-  const replyToEmail =
-    (publicConfig?.emailIdentity?.replyToEmail || officialEmail).trim() || officialEmail;
-  const maintenanceMode = publicConfig?.settings?.maintenanceMode === true;
+  const maintenanceMode =
+    liveMaintenanceMode || publicConfig?.settings?.maintenanceMode === true;
   const registrationClosed =
+    !liveRegistrationOpen ||
     publicConfig?.registrationPortal?.registrationOpen === false ||
     publicConfig?.settings?.registrationOpen === false;
   const registrationClosedNotice =
     (
+      liveClosedMessage ||
       publicConfig?.registrationPortal?.closedMessage ||
       publicConfig?.settings?.registrationClosedMessage ||
       ''
@@ -1095,73 +1104,7 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({
         ) : null}
 
         {route === 'contact' ? (
-          <div className="max-w-2xl mx-auto px-4 sm:px-5 pt-8 sm:pt-10 space-y-5">
-            <div className="swas-card rounded-[13px] p-6 sm:p-8 space-y-5">
-              <div>
-                <h1 className="swas-heading-page">{siteName} Customer Support</h1>
-                <p className="mt-1.5 swas-body">
-                  WhatsApp is our primary customer support channel for task queries, payouts,
-                  onboarding assistance, and dispute guidance. Account verification, password resets,
-                  and security notices are sent by email.
-                </p>
-              </div>
-
-              <WhatsAppSupportWidget
-                variant="inline"
-                category="Public Support Desk"
-                title="Chat with Support on WhatsApp"
-                description="Reach our support specialists directly on WhatsApp for real-time help."
-                showAgentRoster
-                fallbackPath="/contact"
-                onNavigate={onNavigate}
-              />
-
-              <div className="p-4 rounded-[10px] bg-[#f7faff] border border-[#dce5f0] space-y-1">
-                <span className="block swas-desc font-semibold text-[#172b46]">
-                  Account Verification &amp; Security Email
-                </span>
-                <p className="text-[13px] text-[#42556f]">
-                  Registration verification links, password recovery, and security alerts come from{' '}
-                  <span className="font-mono font-semibold text-[#1265c8] break-all">
-                    {officialEmail}
-                  </span>
-                  .
-                </p>
-                <p className="swas-meta">
-                  Sender Display Name: {senderDisplayName} &middot; Security Reply-To: {replyToEmail}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <a
-                  href={
-                    isSignedIn
-                      ? resolvedRole === 'client'
-                        ? '/client/support'
-                        : resolvedRole === 'worker'
-                        ? '/worker/support'
-                        : workspacePath
-                      : '/login'
-                  }
-                  onClick={(e) =>
-                    handleLinkClick(
-                      e,
-                      isSignedIn
-                        ? resolvedRole === 'client'
-                          ? '/client/support'
-                          : resolvedRole === 'worker'
-                          ? '/worker/support'
-                          : workspacePath
-                        : '/login'
-                    )
-                  }
-                  className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] cursor-pointer"
-                >
-                  {isSignedIn ? 'Open Workspace Support Desk' : 'Sign In to Open Support Ticket'}
-                </a>
-              </div>
-            </div>
-          </div>
+          <SupportPortalView mode="public" onNavigate={onNavigate} />
         ) : null}
       </main>
 
