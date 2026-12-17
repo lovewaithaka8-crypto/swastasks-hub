@@ -1,6 +1,7 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { NetworkStatusBanner } from './components/common/NetworkStatusBanner';
+import { VersionUpdateBanner } from './components/common/VersionUpdateBanner';
 import type { ClientTab } from './components/marketplace/ClientDashboard';
 import type { WorkerTab } from './components/marketplace/WorkerDashboard';
 import { PublicHomepage } from './components/public/PublicHomepage';
@@ -8,44 +9,46 @@ import type { PublicRouteKey } from './components/public/PublicHeader';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { PlatformConfigProvider } from './context/PlatformConfigContext';
 import { SupportConfigProvider } from './context/SupportConfigContext';
+import { restorePreservedDraftsAfterReload } from './lib/draftPreservation';
+import { lazyWithRetry } from './lib/lazyWithRetry';
 import { applyRouteSeo } from './lib/seo';
 import { extractNextPathFromSearch } from './lib/universalLinks';
 import type { DepartmentId } from './types/admin';
 
-const ControlCentreWorkspace = lazy(() =>
+const ControlCentreWorkspace = lazyWithRetry(() =>
   import('./components/layout/ControlCentreWorkspace').then((m) => ({
     default: m.ControlCentreWorkspace,
   }))
 );
-const ClientDashboard = lazy(() =>
+const ClientDashboard = lazyWithRetry(() =>
   import('./components/marketplace/ClientDashboard').then((m) => ({
     default: m.ClientDashboard,
   }))
 );
-const WorkerDashboard = lazy(() =>
+const WorkerDashboard = lazyWithRetry(() =>
   import('./components/marketplace/WorkerDashboard').then((m) => ({
     default: m.WorkerDashboard,
   }))
 );
-const LoginView = lazy(() =>
+const LoginView = lazyWithRetry(() =>
   import('./components/auth/LoginView').then((m) => ({ default: m.LoginView }))
 );
-const PublicRegisterView = lazy(() =>
+const PublicRegisterView = lazyWithRetry(() =>
   import('./components/auth/PublicRegisterView').then((m) => ({
     default: m.PublicRegisterView,
   }))
 );
-const InviteRegisterView = lazy(() =>
+const InviteRegisterView = lazyWithRetry(() =>
   import('./components/auth/InviteRegisterView').then((m) => ({
     default: m.InviteRegisterView,
   }))
 );
-const FirebaseActionHandlerView = lazy(() =>
+const FirebaseActionHandlerView = lazyWithRetry(() =>
   import('./components/auth/FirebaseActionHandlerView').then((m) => ({
     default: m.FirebaseActionHandlerView,
   }))
 );
-const UniversalDeepLinkPage = lazy(() =>
+const UniversalDeepLinkPage = lazyWithRetry(() =>
   import('./components/common/UniversalDeepLinkPage').then((m) => ({
     default: m.UniversalDeepLinkPage,
   }))
@@ -267,6 +270,7 @@ function UnifiedRouter() {
 
   useEffect(() => {
     captureReferralQueryParam();
+    restorePreservedDraftsAfterReload();
     const syncLocation = () => {
       captureReferralQueryParam();
       setLocationPath(window.location.pathname || '/');
@@ -546,6 +550,7 @@ export default function App() {
       <AuthProvider>
         <PlatformConfigProvider>
           <SupportConfigProvider>
+            <VersionUpdateBanner />
             <NetworkStatusBanner />
             <UnifiedRouter />
           </SupportConfigProvider>

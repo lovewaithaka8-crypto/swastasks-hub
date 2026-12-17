@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Briefcase,
   CheckCircle2,
+  Clock,
   Eye,
   EyeOff,
   LogOut,
@@ -135,6 +136,12 @@ export function PublicRegisterView({
     email: string;
     role: 'client' | 'worker';
     initialWarning?: string;
+  } | null>(null);
+  const [reviewPending, setReviewPending] = useState<{
+    email: string;
+    role: string;
+    registrationDate?: string;
+    canonicalStatus?: string;
   } | null>(null);
   const [resendingEmail, setResendingEmail] = useState(false);
   const [checkingVerified, setCheckingVerified] = useState(false);
@@ -440,6 +447,22 @@ export function PublicRegisterView({
         setCooldownSec(getVerificationCooldownSeconds(auth.currentUser.uid));
         return;
       }
+      if (
+        res.pendingReview ||
+        res.canonicalStatus === 'PENDING_REVIEW' ||
+        resolved?.canonicalStatus === 'PENDING_REVIEW' ||
+        resolved?.accountStatus === 'PENDING_REVIEW' ||
+        !resolved?.success
+      ) {
+        setReviewPending({
+          email: auth.currentUser?.email || normalizedEmail,
+          role: res.role || accountType,
+          registrationDate: res.profile?.registrationDate || res.profile?.createdAt || new Date().toISOString(),
+          canonicalStatus: resolved?.canonicalStatus || res.canonicalStatus || 'PENDING_REVIEW',
+        });
+        setSuccessMsg('Registration submitted for administrator review.');
+        return;
+      }
       const safeNext = extractNextPathFromSearch();
       setSuccessMsg('Account created successfully. Redirecting to your workspace...');
       onRegistered(safeNext || resolved?.redirectTo || res.redirectTo);
@@ -488,7 +511,13 @@ export function PublicRegisterView({
         if (resolved?.success && resolved.redirectTo) {
           onRegistered(safeNext || resolved.redirectTo);
         } else {
-          onRegistered(safeNext ? `/login?verified=1&next=${encodeURIComponent(safeNext)}` : '/login?verified=1');
+          setVerificationPending(null);
+          setReviewPending({
+            email: auth.currentUser.email || verificationPending?.email || '',
+            role: resolved?.requestedAccountType || verificationPending?.role || accountType,
+            registrationDate: resolved?.registrationDate || new Date().toISOString(),
+            canonicalStatus: resolved?.canonicalStatus || resolved?.accountStatus || 'PENDING_REVIEW',
+          });
         }
         return;
       }
@@ -531,6 +560,22 @@ export function PublicRegisterView({
         // ignore
       }
       const resolved = await refreshProfile();
+      if (
+        res.pendingReview ||
+        res.canonicalStatus === 'PENDING_REVIEW' ||
+        resolved?.canonicalStatus === 'PENDING_REVIEW' ||
+        resolved?.accountStatus === 'PENDING_REVIEW' ||
+        !resolved?.success
+      ) {
+        setReviewPending({
+          email: auth.currentUser?.email || email,
+          role: res.role || accountType,
+          registrationDate: res.profile?.registrationDate || res.profile?.createdAt || new Date().toISOString(),
+          canonicalStatus: resolved?.canonicalStatus || res.canonicalStatus || 'PENDING_REVIEW',
+        });
+        setSuccessMsg('Registration submitted for administrator review.');
+        return;
+      }
       setSuccessMsg('Account created successfully. Redirecting to your workspace...');
       onRegistered(resolved?.redirectTo || res.redirectTo);
     } catch (err) {
@@ -581,7 +626,78 @@ export function PublicRegisterView({
               </div>
             ) : null}
 
-            {verificationPending ? (
+            {reviewPending ? (
+              <div className="mt-6 space-y-5">
+                <div className="rounded-[12px] border border-[#f0d590] bg-[#fff8e6] p-5 flex items-start gap-3.5">
+                  <Clock className="w-6 h-6 text-[#d99527] shrink-0 mt-0.5" />
+                  <div className="space-y-1.5 text-[13px] text-[#7a5200]">
+                    <p className="text-[15px] font-bold text-[#5c3d00]">
+                      Registration Received — Pending Administrator Review
+                    </p>
+                    <p>
+                      Your SWAS TASKS <strong className="capitalize">{reviewPending.role}</strong> application for{' '}
+                      <strong className="font-mono text-[#172b46]">{reviewPending.email}</strong> has been submitted and your email is confirmed.
+                    </p>
+                    <p>
+                      To protect marketplace quality and financial safety, a SWAS TASKS administrator reviews every new registration before workspace access is unlocked. You will receive an automated confirmation email from{' '}
+                      <span className="font-mono">{OFFICIAL_PLATFORM_EMAIL}</span> as soon as your account is approved.
+                    </p>
+                  </div>
+                </div>
+
+                <dl className="rounded-[10px] bg-[#f8fbff] border border-[#dce5f0] p-4 text-[13px] space-y-2">
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-[#5b6d85]">Current Status</dt>
+                    <dd className="font-semibold text-[#b7791f]">
+                      {reviewPending.canonicalStatus || 'PENDING_REVIEW'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-[#5b6d85]">Requested Account Type</dt>
+                    <dd className="font-semibold capitalize text-[#172b46]">{reviewPending.role}</dd>
+                  </div>
+                  {reviewPending.registrationDate ? (
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-[#5b6d85]">Submitted On</dt>
+                      <dd className="font-medium text-[#172b46] tabular-nums">
+                        {new Date(reviewPending.registrationDate).toLocaleString()}
+                      </dd>
+                    </div>
+                  ) : null}
+                </dl>
+
+                <WhatsAppSupportWidget
+                  variant="inline"
+                  category="Account Review Inquiry"
+                  title="Need Assistance With Your Application?"
+                  description="Our support team can answer questions regarding account verification and review timelines."
+                  fallbackPath="/contact"
+                  onNavigate={onNavigate}
+                />
+
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/login')}
+                    className="min-h-[44px] py-2.5 px-4 swas-btn-primary swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <span>Check Status / Sign In</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewPending(null);
+                      void logout();
+                    }}
+                    className="min-h-[44px] py-2.5 px-4 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#5b6d85] swas-btn-text rounded-[9px] inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              </div>
+            ) : verificationPending ? (
               <div className="mt-6 space-y-5">
                 <div className="rounded-[12px] border border-[#15966b]/30 bg-[#eaf8f2] p-5 flex items-start gap-3.5">
                   <MailCheck className="w-6 h-6 text-[#15966b] shrink-0 mt-0.5" />

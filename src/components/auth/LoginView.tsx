@@ -25,6 +25,8 @@ import {
   extractNextPathFromSearch,
   sanitizeNextPath,
 } from '../../lib/universalLinks';
+import { submitReviewClarificationResponse } from '../../services/firestoreService';
+import { StatusText } from '../common/StatusText';
 import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { PublicFooter } from '../public/PublicFooter';
 import { PublicHeader } from '../public/PublicHeader';
@@ -79,6 +81,12 @@ export function LoginView({
   } = useAuth();
 
   const [refreshingStatus, setRefreshingStatus] = useState(false);
+  const [clarificationText, setClarificationText] = useState('');
+  const [submittingClarification, setSubmittingClarification] = useState(false);
+  const [clarificationNotice, setClarificationNotice] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
   const [resendingVerification, setResendingVerification] = useState(false);
   const [verificationSent, setVerificationSent] = useState<string | null>(null);
   const [verificationError, setVerificationError] = useState<string | null>(null);
@@ -340,32 +348,99 @@ export function LoginView({
                     />
                   </div>
                 </div>
-              ) : accountStatusInfo?.status === 'pending_verification' ||
-                accountStatusInfo?.status === 'pending' ? (
+              ) : (accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'INFO_REQUESTED' ||
+                accountStatusInfo?.status === 'INFO_REQUESTED' ? (
                 <div>
-                  <div className="flex items-center gap-2.5 text-[#d99527] mb-2">
-                    <Clock className="w-5 h-5 shrink-0" />
-                    <h1 className="swas-heading-page">Account Pending Verification</h1>
+                  <div className="flex items-center gap-2.5 text-[#1265c8] mb-2">
+                    <AlertCircle className="w-5 h-5 shrink-0" />
+                    <h1 className="swas-heading-page">Additional Information Requested</h1>
                   </div>
                   <p className="swas-desc leading-relaxed">
-                    Signed in as <strong className="text-[#172b46]">{firebaseUser.email}</strong>. Your account is currently awaiting verification before full access is enabled.
+                    Signed in as <strong className="text-[#172b46]">{firebaseUser.email}</strong>. An administrator reviewed your application and requested additional details before approving workspace access.
                   </p>
-                  {accountStatusInfo.department ? (
-                    <div className="mt-4 p-3.5 rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] space-y-1.5 text-[13px]">
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#5b6d85]">Assigned Department</span>
-                        <span className="font-semibold text-[#172b46]">
-                          {EIGHT_DEPARTMENTS.find((d) => d.id === accountStatusInfo.department)?.label ||
-                            accountStatusInfo.department}
-                        </span>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <span className="text-[#5b6d85]">Status</span>
-                        <span className="font-semibold text-[#d99527]">Pending Approval</span>
-                      </div>
+
+                  {accountStatusInfo?.infoRequestMessage ? (
+                    <div className="mt-4 p-3.5 rounded-[10px] bg-[#e9f2ff] border border-[#b7cff0] text-[13px] text-[#102b50]">
+                      <p className="font-semibold mb-1">Administrator Request</p>
+                      <p>{accountStatusInfo.infoRequestMessage}</p>
                     </div>
                   ) : null}
-                  <div className="mt-5 space-y-2.5">
+
+                  {clarificationNotice ? (
+                    <div
+                      className={`mt-4 p-3 rounded-[9px] text-[13px] border ${
+                        clarificationNotice.type === 'ok'
+                          ? 'bg-[#eaf8f2] border-[#bce8d4] text-[#15966b]'
+                          : 'bg-[#fff0f0] border-[#f1c7c7] text-[#d34552]'
+                      }`}
+                    >
+                      {clarificationNotice.text}
+                    </div>
+                  ) : null}
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      const msg = clarificationText.trim();
+                      if (msg.length < 5) {
+                        setClarificationNotice({
+                          type: 'err',
+                          text: 'Please provide at least 5 characters explaining the requested details.',
+                        });
+                        return;
+                      }
+                      setSubmittingClarification(true);
+                      setClarificationNotice(null);
+                      try {
+                        await submitReviewClarificationResponse(msg);
+                        setClarificationText('');
+                        setClarificationNotice({
+                          type: 'ok',
+                          text: 'Your response has been submitted and your account has returned to Pending Review.',
+                        });
+                        await refreshProfile();
+                      } catch (err) {
+                        setClarificationNotice({
+                          type: 'err',
+                          text: err instanceof Error ? err.message : 'Unable to submit response.',
+                        });
+                      } finally {
+                        setSubmittingClarification(false);
+                      }
+                    }}
+                    className="mt-4 space-y-3"
+                  >
+                    <div>
+                      <label htmlFor="clarification-msg" className="block swas-label mb-1.5">
+                        Your Clarification Response
+                      </label>
+                      <textarea
+                        id="clarification-msg"
+                        rows={4}
+                        required
+                        minLength={5}
+                        maxLength={1500}
+                        value={clarificationText}
+                        onChange={(e) => setClarificationText(e.target.value)}
+                        placeholder="Provide your verification clarification, skills summary, or requested business information..."
+                        className="w-full px-3.5 py-2.5 swas-input bg-[#f9fbfe] border border-[#d7e2ef] rounded-[9px] focus:outline-none focus:bg-white focus:border-[#1265c8]"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={submittingClarification}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] disabled:opacity-60 cursor-pointer"
+                    >
+                      <span>
+                        {submittingClarification
+                          ? 'Submitting Response...'
+                          : 'Submit Clarification for Review'}
+                      </span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </form>
+
+                  <div className="mt-3 space-y-2.5">
                     <button
                       type="button"
                       disabled={refreshingStatus}
@@ -374,13 +449,15 @@ export function LoginView({
                         try {
                           const res = await refreshProfile();
                           if (res?.success && res.redirectTo && onAuthResolved) {
-                            onAuthResolved(res.redirectTo);
+                            onAuthResolved(
+                              resolvePostLoginDestination(res.redirectTo, res.role, fallbackNextPath)
+                            );
                           }
                         } finally {
                           setRefreshingStatus(false);
                         }
                       }}
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] disabled:opacity-60 cursor-pointer"
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] disabled:opacity-60 cursor-pointer"
                     >
                       <RefreshCw className={`w-4 h-4 ${refreshingStatus ? 'animate-spin' : ''}`} />
                       <span>{refreshingStatus ? 'Checking Status...' : 'Refresh Status'}</span>
@@ -395,24 +472,135 @@ export function LoginView({
                     </button>
                   </div>
                 </div>
+              ) : accountStatusInfo?.status === 'pending_verification' ||
+                (accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'PENDING_REVIEW' ||
+                accountStatusInfo?.status === 'PENDING_REVIEW' ||
+                accountStatusInfo?.status === 'pending' ? (
+                <div>
+                  <div className="flex items-center gap-2.5 text-[#d99527] mb-2">
+                    <Clock className="w-5 h-5 shrink-0" />
+                    <h1 className="swas-heading-page">
+                      {accountStatusInfo?.department || accountStatusInfo?.role === 'staff'
+                        ? 'Account Pending Verification'
+                        : 'Account Pending Administrator Review'}
+                    </h1>
+                  </div>
+                  <p className="swas-desc leading-relaxed">
+                    Signed in as <strong className="text-[#172b46]">{firebaseUser.email}</strong>.{' '}
+                    {accountStatusInfo?.department || accountStatusInfo?.role === 'staff'
+                      ? 'Your staff account is awaiting administrator verification before Control Centre access is enabled.'
+                      : `Your registration is currently under administrator review. An automated notification will be sent from ${OFFICIAL_PLATFORM_EMAIL} once approved.`}
+                  </p>
+                  <div className="mt-4 p-3.5 rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] space-y-2 text-[13px]">
+                    {accountStatusInfo?.department ? (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#5b6d85]">Assigned Department</span>
+                        <span className="font-semibold text-[#172b46]">
+                          {EIGHT_DEPARTMENTS.find((d) => d.id === accountStatusInfo?.department)?.label ||
+                            accountStatusInfo?.department}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#5b6d85]">Requested Account Type</span>
+                        <span className="font-semibold capitalize text-[#172b46]">
+                          {accountStatusInfo?.requestedAccountType || accountStatusInfo?.role || 'Member'}
+                        </span>
+                      </div>
+                    )}
+                    {accountStatusInfo?.registrationDate ? (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-[#5b6d85]">Registration Date</span>
+                        <span className="font-medium text-[#172b46] tabular-nums">
+                          {new Date(accountStatusInfo.registrationDate).toLocaleString()}
+                        </span>
+                      </div>
+                    ) : null}
+                    <div className="flex justify-between items-center gap-2">
+                      <span className="text-[#5b6d85]">Review Status</span>
+                      <StatusText
+                        status={accountStatusInfo?.canonicalStatus || accountStatusInfo?.status || 'pending_review'}
+                      />
+                    </div>
+                  </div>
+                  {accountStatusInfo?.infoResponseMessage ? (
+                    <div className="mt-3 p-3 rounded-[9px] bg-[#f3f6fa] border border-[#dce5f0] text-[12px] text-[#42556f]">
+                      <p className="font-semibold text-[#172b46] mb-0.5">Submitted Clarification</p>
+                      <p>{accountStatusInfo.infoResponseMessage}</p>
+                    </div>
+                  ) : null}
+                  <div className="mt-5 space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={refreshingStatus}
+                      onClick={async () => {
+                        setRefreshingStatus(true);
+                        try {
+                          const res = await refreshProfile();
+                          if (res?.success && res.redirectTo && onAuthResolved) {
+                            onAuthResolved(
+                              resolvePostLoginDestination(res.redirectTo, res.role, fallbackNextPath)
+                            );
+                          }
+                        } finally {
+                          setRefreshingStatus(false);
+                        }
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] disabled:opacity-60 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${refreshingStatus ? 'animate-spin' : ''}`} />
+                      <span>{refreshingStatus ? 'Checking Status...' : 'Refresh Review Status'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void logout()}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#42556f] swas-btn-text rounded-[9px] cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Sign Out and Switch Account</span>
+                    </button>
+                  </div>
+                  <div className="mt-4">
+                    <WhatsAppSupportWidget
+                      variant="inline"
+                      category="Account Review Help"
+                      title="Questions About Account Review?"
+                      description="Contact SWAS TASKS Customer Support if you need assistance while your account is under review."
+                      fallbackPath="/contact"
+                      onNavigate={navigate}
+                    />
+                  </div>
+                </div>
               ) : (
                 <div>
                   <div className="flex items-center gap-2.5 text-[#d34552] mb-2">
-                    {accountStatusInfo?.status === 'rejected' ? (
+                    {(accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'REJECTED' ||
+                    accountStatusInfo?.status === 'rejected' ||
+                    accountStatusInfo?.status === 'REJECTED' ? (
                       <XCircle className="w-5 h-5 shrink-0" />
                     ) : (
                       <AlertCircle className="w-5 h-5 shrink-0" />
                     )}
-                    <h1 className="swas-heading-page">Account Access Restricted</h1>
+                    <h1 className="swas-heading-page">
+                      {(accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'REJECTED' ||
+                      accountStatusInfo?.status === 'rejected' ||
+                      accountStatusInfo?.status === 'REJECTED'
+                        ? 'Account Registration Rejected'
+                        : (accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'SUSPENDED' ||
+                          accountStatusInfo?.status === 'suspended' ||
+                          accountStatusInfo?.status === 'SUSPENDED'
+                        ? 'Account Suspended'
+                        : 'Account Access Restricted'}
+                    </h1>
                   </div>
                   <p className="swas-desc leading-relaxed">
                     Signed in as <strong className="text-[#172b46]">{firebaseUser.email}</strong>.{' '}
                     {authError || 'This account is currently inactive or restricted.'}
                   </p>
-                  {accountStatusInfo?.rejectionReason ? (
+                  {accountStatusInfo?.reviewReason || accountStatusInfo?.rejectionReason ? (
                     <div className="mt-4 p-3 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552]">
-                      <p className="font-semibold mb-0.5">Recorded Reason</p>
-                      <p>{accountStatusInfo.rejectionReason}</p>
+                      <p className="font-semibold mb-0.5">Administrator Decision Reason</p>
+                      <p>{accountStatusInfo.reviewReason || accountStatusInfo.rejectionReason}</p>
                     </div>
                   ) : null}
                   <div className="mt-4">
@@ -420,7 +608,7 @@ export function LoginView({
                       variant="inline"
                       category="Restricted Account Support"
                       title="Account Access Support"
-                      description="Contact SWAS TASKS Customer Support on WhatsApp to review your account restriction or verification status."
+                      description="Contact SWAS TASKS Customer Support on WhatsApp to appeal or review your account decision."
                       fallbackPath="/contact"
                       onNavigate={navigate}
                     />

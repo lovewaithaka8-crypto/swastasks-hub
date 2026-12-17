@@ -1,11 +1,13 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import {
   EIGHT_DEPARTMENTS,
   EMAIL_CENTRE_SUBDEPARTMENTS,
   STAFF_MANAGEMENT_SUBDEPARTMENTS,
 } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
+import { lazyWithRetry } from '../../lib/lazyWithRetry';
 import {
+  fetchAdminOverviewMetrics,
   processDueScheduledEmailsNow,
   subscribeCollection,
   subscribeDepartmentEmailCollection,
@@ -33,6 +35,7 @@ import type {
   EmailLogRecord,
   EmailTemplateRecord,
   JobFundingRecord,
+  OverviewMetricsSummary,
   PlatformSetting,
   SecurityEvent,
   StaffInvitation,
@@ -53,53 +56,53 @@ import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { AdminShell } from './AdminShell';
 import { GlobalSearchModal } from './GlobalSearchModal';
 
-const ActivityLogsView = lazy(() =>
+const ActivityLogsView = lazyWithRetry(() =>
   import('../departments/ActivityLogsView').then((m) => ({ default: m.ActivityLogsView }))
 );
-const ApiManagementView = lazy(() =>
+const ApiManagementView = lazyWithRetry(() =>
   import('../departments/ApiManagementView').then((m) => ({ default: m.ApiManagementView }))
 );
-const BidsAssignmentsView = lazy(() =>
+const BidsAssignmentsView = lazyWithRetry(() =>
   import('../departments/BidsAssignmentsView').then((m) => ({ default: m.BidsAssignmentsView }))
 );
-const ClientManagementView = lazy(() =>
+const ClientManagementView = lazyWithRetry(() =>
   import('../departments/ClientManagementView').then((m) => ({ default: m.ClientManagementView }))
 );
-const DepartmentWorkplacePanels = lazy(() =>
+const DepartmentWorkplacePanels = lazyWithRetry(() =>
   import('../departments/DepartmentWorkplacePanels').then((m) => ({
     default: m.DepartmentWorkplacePanels,
   }))
 );
-const EmailCentreView = lazy(() =>
+const EmailCentreView = lazyWithRetry(() =>
   import('../departments/EmailCentreView').then((m) => ({ default: m.EmailCentreView }))
 );
-const FinanceControlView = lazy(() =>
+const FinanceControlView = lazyWithRetry(() =>
   import('../departments/FinanceControlView').then((m) => ({ default: m.FinanceControlView }))
 );
-const GoogleDriveView = lazy(() =>
+const GoogleDriveView = lazyWithRetry(() =>
   import('../departments/GoogleDriveView').then((m) => ({ default: m.GoogleDriveView }))
 );
-const MainDashboard = lazy(() =>
+const MainDashboard = lazyWithRetry(() =>
   import('../departments/MainDashboard').then((m) => ({ default: m.MainDashboard }))
 );
-const PlatformSettingsView = lazy(() =>
+const PlatformSettingsView = lazyWithRetry(() =>
   import('../departments/PlatformSettingsView').then((m) => ({ default: m.PlatformSettingsView }))
 );
-const StaffManagementView = lazy(() =>
+const StaffManagementView = lazyWithRetry(() =>
   import('../departments/StaffManagementView').then((m) => ({ default: m.StaffManagementView }))
 );
-const SupportAnnouncementsView = lazy(() =>
+const SupportAnnouncementsView = lazyWithRetry(() =>
   import('../departments/SupportAnnouncementsView').then((m) => ({
     default: m.SupportAnnouncementsView,
   }))
 );
-const SystemHealthView = lazy(() =>
+const SystemHealthView = lazyWithRetry(() =>
   import('../departments/SystemHealthView').then((m) => ({ default: m.SystemHealthView }))
 );
-const TaskMonitoringView = lazy(() =>
+const TaskMonitoringView = lazyWithRetry(() =>
   import('../departments/TaskMonitoringView').then((m) => ({ default: m.TaskMonitoringView }))
 );
-const UserManagementView = lazy(() =>
+const UserManagementView = lazyWithRetry(() =>
   import('../departments/UserManagementView').then((m) => ({ default: m.UserManagementView }))
 );
 
@@ -240,6 +243,7 @@ export function ControlCentreWorkspace({ pathname }: { pathname: string }) {
     latencyMs: number;
     firestoreReachable: boolean;
   } | null>(null);
+  const [overviewMetrics, setOverviewMetrics] = useState<OverviewMetricsSummary | null>(null);
 
   const resolveAllowedDept = useCallback(
     (requested: DepartmentId): DepartmentId => {
@@ -355,21 +359,27 @@ export function ControlCentreWorkspace({ pathname }: { pathname: string }) {
 
   const refreshStatus = useCallback(async () => {
     try {
-      const res = await fetch('/api/v1/platform/status');
-      const data = (await res.json()) as {
+      const statusPromise = fetch('/api/v1/platform/status').then((res) => res.json()) as Promise<{
         status: string;
         latencyMs: number;
         firebase: { firestoreReachable: boolean };
-      };
+      }>;
+      const overviewPromise = isSuperAdmin
+        ? fetchAdminOverviewMetrics().catch(() => null)
+        : Promise.resolve(null);
+      const [data, overviewData] = await Promise.all([statusPromise, overviewPromise]);
       setApiStatus({
         status: data.status,
         latencyMs: data.latencyMs,
         firestoreReachable: data.firebase.firestoreReachable,
       });
+      if (overviewData?.metrics) {
+        setOverviewMetrics(overviewData.metrics);
+      }
     } catch {
       setApiStatus({ status: 'degraded', latencyMs: 0, firestoreReachable: false });
     }
-  }, []);
+  }, [isSuperAdmin]);
 
   useEffect(() => {
     if (!firebaseUser || !adminProfile) return;
@@ -674,6 +684,10 @@ export function ControlCentreWorkspace({ pathname }: { pathname: string }) {
             withdrawals={withdrawals}
             activityLogs={activityLogs}
             securityEvents={securityEvents}
+            adminUsers={adminUsers}
+            workSubmissions={workSubmissions}
+            emailLogs={emailLogs}
+            overviewMetrics={overviewMetrics}
             apiStatus={apiStatus}
             onRefresh={refreshStatus}
             onNavigate={navigate}

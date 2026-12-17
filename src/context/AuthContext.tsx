@@ -15,7 +15,7 @@ import {
   verifyBeforeUpdateEmail,
   type User,
 } from 'firebase/auth';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, updateDoc } from 'firebase/firestore';
 import {
   auth,
   createBasicGoogleAuthProvider,
@@ -40,6 +40,7 @@ import type {
   AccountResolutionResponse,
   AdminAction,
   AdminUser,
+  CanonicalAccountReviewStatus,
   ClientAccount,
   DepartmentId,
   EightDepartmentId,
@@ -53,9 +54,15 @@ import type {
 export interface AccountStatusInfo {
   role?: UnifiedRole;
   status: string;
+  canonicalStatus?: CanonicalAccountReviewStatus | string;
+  requestedAccountType?: string;
+  registrationDate?: string;
   verificationStatus?: string;
   accessStatus?: string;
   rejectionReason?: string;
+  reviewReason?: string;
+  infoRequestMessage?: string;
+  infoResponseMessage?: string;
   department?: string;
   adminRole?: string;
   emailVerified?: boolean;
@@ -172,9 +179,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAccountStatusInfo({
           role: resolved.role,
           status: resolved.accountStatus || String(profObj.status || 'unregistered'),
+          canonicalStatus:
+            resolved.canonicalStatus ||
+            (typeof profObj.accountStatus === 'string' ? profObj.accountStatus : undefined),
+          requestedAccountType:
+            resolved.requestedAccountType ||
+            (typeof profObj.requestedAccountType === 'string'
+              ? profObj.requestedAccountType
+              : typeof profObj.accountType === 'string'
+              ? profObj.accountType
+              : undefined),
+          registrationDate:
+            resolved.registrationDate ||
+            (typeof profObj.registrationDate === 'string'
+              ? profObj.registrationDate
+              : typeof profObj.createdAt === 'string'
+              ? profObj.createdAt
+              : undefined),
           verificationStatus: resolved.verificationStatus,
           accessStatus: resolved.accessStatus,
-          rejectionReason: resolved.rejectionReason,
+          rejectionReason:
+            resolved.rejectionReason ||
+            (typeof profObj.rejectionReason === 'string' ? profObj.rejectionReason : undefined),
+          reviewReason:
+            resolved.reviewReason ||
+            (typeof profObj.reviewReason === 'string' ? profObj.reviewReason : undefined),
+          infoRequestMessage:
+            resolved.infoRequestMessage ||
+            (typeof profObj.infoRequestMessage === 'string' ? profObj.infoRequestMessage : undefined),
+          infoResponseMessage:
+            resolved.infoResponseMessage ||
+            (typeof profObj.infoResponseMessage === 'string' ? profObj.infoResponseMessage : undefined),
           department:
             resolved.department ||
             (typeof profObj.primaryDepartment === 'string'
@@ -253,7 +288,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               setAuthError('Please verify your email address before accessing your workspace.');
               return null;
             }
-            if (userData.status === 'active') {
+            const rawAcctStatus = String(userData.accountStatus || '').toUpperCase();
+            const isApproved =
+              userData.status === 'active' &&
+              (!rawAcctStatus || rawAcctStatus === 'ACTIVE' || rawAcctStatus === 'APPROVED');
+            if (isApproved) {
               const nowIso = new Date().toISOString();
               const syncedUser: UserAccount =
                 userData.verificationStatus === 'pending'
@@ -276,8 +315,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               setResolvedRedirect(role === 'client' ? '/client/dashboard' : '/worker/dashboard');
               return null;
             }
-            setAccountStatusInfo({ role, status: userData.status });
-            setAuthError(`Account status is '${userData.status}'.`);
+            const derivedCanonical =
+              rawAcctStatus === 'INFO_REQUESTED'
+                ? 'INFO_REQUESTED'
+                : rawAcctStatus === 'REJECTED' || userData.status === 'banned'
+                ? 'REJECTED'
+                : rawAcctStatus === 'SUSPENDED' || userData.status === 'suspended'
+                ? 'SUSPENDED'
+                : 'PENDING_REVIEW';
+            setAdminProfile(null);
+            setUserProfile(null);
+            setClientProfile(null);
+            setAccountStatusInfo({
+              role,
+              status: derivedCanonical,
+              canonicalStatus: derivedCanonical,
+              requestedAccountType: userData.requestedAccountType || userData.accountType,
+              registrationDate: userData.registrationDate || userData.createdAt,
+              verificationStatus: userData.verificationStatus,
+              rejectionReason: userData.rejectionReason,
+              reviewReason: userData.reviewReason,
+              infoRequestMessage: userData.infoRequestMessage,
+              infoResponseMessage: userData.infoResponseMessage,
+              emailVerified: user.emailVerified,
+            });
+            setAuthError(`Account status is '${derivedCanonical}'.`);
             return null;
           }
         } catch {
@@ -326,6 +388,126 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
     return () => unsub();
   }, [verifyUnifiedAccount]);
+
+  // Real-time account & subaccount status/permission synchronization
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const uid = firebaseUser.uid;
+    const unsubs: Array<() => void> = [];
+
+    if (resolvedRole === 'super_admin' || resolvedRole === 'staff') {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'admin_users', uid),
+          (snap) => {
+            if (!snap.exists()) return;
+            const docData = snap.data() as AdminUser;
+            const role: UnifiedRole = docData.role === 'SUPER_ADMIN' ? 'super_admin' : 'staff';
+            setResolvedRole(role);
+            if (!firebaseUser.emailVerified) return;
+            if (isProfileAccessActive(docData)) {
+              setAdminProfile(docData);
+              setAccountStatusInfo(null);
+              setAuthError(null);
+              setResolvedRedirect(
+                role === 'super_admin'
+                  ? '/control-centre'
+                  : `/staff/${docData.primaryDepartment || 'user_management'}`
+              );
+            } else {
+              setAdminProfile(null);
+              setAccountStatusInfo({
+                role,
+                status: docData.status,
+                verificationStatus: docData.verificationStatus,
+                accessStatus: docData.accessStatus,
+                rejectionReason: docData.rejectionReason,
+                department: docData.primaryDepartment,
+                adminRole: docData.role,
+                emailVerified: firebaseUser.emailVerified,
+              });
+              setAuthError('Your administrator or staff account status or access permissions changed.');
+            }
+          },
+          () => {
+            // keep existing session state if listener temporarily disconnects
+          }
+        )
+      );
+    }
+
+    if (resolvedRole === 'client' || resolvedRole === 'worker' || resolvedRole === null) {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'users', uid),
+          (snap) => {
+            if (!snap.exists()) return;
+            const userData = snap.data() as UserAccount;
+            const role: UnifiedRole = userData.accountType === 'client' ? 'client' : 'worker';
+            setResolvedRole(role);
+            if (!firebaseUser.emailVerified) return;
+
+            const rawAcctStatus = String(userData.accountStatus || '').toUpperCase();
+            const isApproved =
+              userData.status === 'active' &&
+              (!rawAcctStatus || rawAcctStatus === 'ACTIVE' || rawAcctStatus === 'APPROVED');
+
+            if (isApproved) {
+              setUserProfile(userData);
+              setAccountStatusInfo(null);
+              setAuthError(null);
+              setResolvedRedirect(role === 'client' ? '/client/dashboard' : '/worker/dashboard');
+            } else {
+              const derivedCanonical: CanonicalAccountReviewStatus =
+                rawAcctStatus === 'INFO_REQUESTED'
+                  ? 'INFO_REQUESTED'
+                  : rawAcctStatus === 'REJECTED' || userData.status === 'banned'
+                  ? 'REJECTED'
+                  : rawAcctStatus === 'SUSPENDED' || userData.status === 'suspended'
+                  ? 'SUSPENDED'
+                  : 'PENDING_REVIEW';
+              setUserProfile(null);
+              setAccountStatusInfo({
+                role,
+                status: derivedCanonical,
+                canonicalStatus: derivedCanonical,
+                requestedAccountType: userData.requestedAccountType || userData.accountType,
+                registrationDate: userData.registrationDate || userData.createdAt,
+                verificationStatus: userData.verificationStatus,
+                rejectionReason: userData.rejectionReason,
+                reviewReason: userData.reviewReason,
+                infoRequestMessage: userData.infoRequestMessage,
+                infoResponseMessage: userData.infoResponseMessage,
+                emailVerified: firebaseUser.emailVerified,
+              });
+            }
+          },
+          () => {
+            // keep existing session state if listener temporarily disconnects
+          }
+        )
+      );
+    }
+
+    if (resolvedRole === 'client' || userProfile?.accountType === 'hybrid') {
+      unsubs.push(
+        onSnapshot(
+          doc(db, 'clients', uid),
+          (snap) => {
+            if (!snap.exists()) return;
+            setClientProfile(snap.data() as ClientAccount);
+          },
+          () => {
+            // keep existing clientProfile if listener temporarily disconnects
+          }
+        )
+      );
+    }
+
+    return () => {
+      for (const u of unsubs) u();
+    };
+  }, [firebaseUser, resolvedRole, userProfile?.accountType]);
 
   // Idle session expiration monitor
   useEffect(() => {

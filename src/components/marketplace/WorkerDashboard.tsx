@@ -504,6 +504,14 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
       subscribeFilteredCollection<TaskRecord>('tasks', [{ field: 'status', op: 'in', value: ['published', 'open_for_proposals'] }], setPublishedTasks, warn('tasks')),
       subscribeFilteredCollection<TaskCategory>('task_categories', [{ field: 'active', op: '==', value: true }], setCategories, warn('task_categories')),
       subscribeFilteredCollection<BidRecord>('bids', [{ field: 'workerUid', op: '==', value: uid }], setBids, warn('bids')),
+      subscribeFilteredCollection<TaskProposal>(
+        'task_proposals',
+        [{ field: 'workerUid', op: '==', value: uid }],
+        (rows) => {
+          setStructuredProposals([...rows].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))));
+        },
+        warn('task_proposals')
+      ),
       subscribeFilteredCollection<AssignmentRecord>('assignments', [{ field: 'workerUid', op: '==', value: uid }], setLeadAssignments, warn('assignments')),
       subscribeFilteredCollection<AssignmentRecord>('assignments', [{ field: 'teamMemberUids', op: 'array-contains', value: uid }], setTeamAssignments, warn('assignments_team')),
       subscribeFilteredCollection<WorkSubmission>('work_submissions', [{ field: 'workerUid', op: '==', value: uid }], setSubmissions, warn('work_submissions')),
@@ -532,7 +540,7 @@ export function WorkerDashboard({ initialTab = 'overview', onNavigate }: WorkerD
 
   useEffect(() => {
     reloadProposals();
-  }, [uid, bids.length]);
+  }, [uid]);
 
   const proposalMetaMap = useMemo(() => {
     const map = new Map<string, TaskProposal>();

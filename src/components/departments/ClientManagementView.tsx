@@ -25,13 +25,16 @@ import {
   actOnAdminReferral,
   apiFetch,
   exportRecordsToCsv,
+  fetchAccountReviewHistory,
   fetchAdminReferrals,
+  submitAccountReviewDecision,
   updateAdminReferralSettings,
   updateClientRecord,
   updateSupportTicketStatus,
   type AdminReferralsResponse,
 } from '../../services/firestoreService';
 import type {
+  AccountReviewDecisionRecord,
   ActivityLog,
   ClientAccount,
   EmailTemplateRecord,
@@ -44,6 +47,22 @@ import { EmptyState } from '../common/EmptyState';
 import { StatusText } from '../common/StatusText';
 import { TablePagination, usePaginatedList } from '../common/TablePagination';
 import { DepartmentEmailModal, type DepartmentEmailTarget } from './DepartmentEmailModal';
+
+function resolveClientCanonicalStatus(c: ClientAccount): string {
+  const raw = String(c.accountStatus || '').toUpperCase();
+  if (
+    raw === 'PENDING_REVIEW' ||
+    raw === 'INFO_REQUESTED' ||
+    raw === 'APPROVED' ||
+    raw === 'REJECTED' ||
+    raw === 'SUSPENDED'
+  ) {
+    return raw;
+  }
+  if (c.status === 'active') return 'APPROVED';
+  if (c.status === 'suspended' || c.status === 'restricted') return 'SUSPENDED';
+  return 'PENDING_REVIEW';
+}
 
 interface ClientManagementViewProps {
   subId: string;
@@ -73,14 +92,19 @@ export function ClientManagementView({
 
   const [search, setSearch] = useState('');
   const [selectedClient, setSelectedClient] = useState<ClientAccount | null>(null);
+  const [reviewHistory, setReviewHistory] = useState<AccountReviewDecisionRecord[]>([]);
+  const [loadingReviewHistory, setLoadingReviewHistory] = useState(false);
   const [emailTarget, setEmailTarget] = useState<DepartmentEmailTarget | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
     title: string;
     description: string;
+    confirmLabel?: string;
     danger: boolean;
-    onConfirm: () => Promise<void>;
+    requireReason?: boolean;
+    reasonLabel?: string;
+    onConfirm: (reason: string) => Promise<void>;
   } | null>(null);
 
   // Client Invitations state
@@ -378,9 +402,17 @@ export function ClientManagementView({
   const filteredClients = useMemo(() => {
     const q = search.trim().toLowerCase();
     return clients.filter((c) => {
+      const canonical = resolveClientCanonicalStatus(c);
       if (subId === 'business_accounts' && c.accountTier === 'individual') return false;
       if (subId === 'client_verification' && c.verificationStatus === 'verified') return false;
-      if (subId === 'client_approvals' && c.status !== 'pending') return false;
+      if (
+        subId === 'client_approvals' &&
+        canonical !== 'PENDING_REVIEW' &&
+        canonical !== 'INFO_REQUESTED' &&
+        canonical !== 'REJECTED'
+      ) {
+        return false;
+      }
       if (subId === 'client_complaints' && Number(c.openComplaints || 0) <= 0) return false;
       if (subId === 'client_restrictions' && c.status !== 'restricted' && c.status !== 'suspended') {
         return false;
@@ -428,13 +460,38 @@ export function ClientManagementView({
     return { byTier, verified, totalComplaints };
   }, [clients]);
 
+  useEffect(() => {
+    if (!selectedClient) {
+      setReviewHistory([]);
+      return;
+    }
+    let active = true;
+    const targetUid = selectedClient.ownerUid || selectedClient.clientId;
+    setLoadingReviewHistory(true);
+    fetchAccountReviewHistory(targetUid)
+      .then((res) => {
+        if (active) setReviewHistory(res.decisions || []);
+      })
+      .catch(() => {
+        if (active) setReviewHistory([]);
+      })
+      .finally(() => {
+        if (active) setLoadingReviewHistory(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedClient?.clientId, selectedClient?.ownerUid]);
+
   const handleClientUpdate = (
     client: ClientAccount,
     updates: Parameters<typeof updateClientRecord>[2],
     actionLabel: string,
     title: string,
     description: string,
-    danger = false
+    danger = false,
+    requireReason = false,
+    reasonLabel = 'Administrative reason'
   ) => {
     if (!adminProfile) return;
     setConfirmState({
@@ -442,10 +499,17 @@ export function ClientManagementView({
       title,
       description,
       danger,
-      onConfirm: async () => {
+      requireReason,
+      reasonLabel,
+      onConfirm: async (reason: string) => {
         setFeedback(null);
         try {
-          await updateClientRecord(adminProfile, client.clientId, updates, actionLabel);
+          await updateClientRecord(
+            adminProfile,
+            client.clientId,
+            { ...updates, ...(reason ? { reason } : {}) },
+            actionLabel
+          );
           setFeedback({ type: 'ok', text: `Updated client ${client.name} (${actionLabel}).` });
           setConfirmState(null);
           if (selectedClient?.clientId === client.clientId) {
@@ -455,6 +519,98 @@ export function ClientManagementView({
           setFeedback({
             type: 'err',
             text: err instanceof Error ? err.message : 'Client update failed',
+          });
+          setConfirmState(null);
+        }
+      },
+    });
+  };
+
+  const triggerClientReviewAction = (
+    client: ClientAccount,
+    action: 'approve' | 'reject' | 'request_info' | 'suspend' | 'reactivate'
+  ) => {
+    if (!adminProfile) return;
+    const targetUid = client.ownerUid || client.clientId;
+    const configMap: Record<
+      typeof action,
+      {
+        title: string;
+        description: string;
+        confirmLabel: string;
+        danger: boolean;
+        requireReason: boolean;
+        reasonLabel: string;
+      }
+    > = {
+      approve: {
+        title: 'Approve Client Account',
+        description: `Approve ${client.name} (${client.email}) for client workspace access and notify them by email?`,
+        confirmLabel: 'Approve Client',
+        danger: false,
+        requireReason: false,
+        reasonLabel: 'Optional approval note',
+      },
+      reject: {
+        title: 'Reject Client Application',
+        description: `Reject ${client.name} (${client.email}). Enter a clear rejection reason for the applicant and audit history.`,
+        confirmLabel: 'Reject Client',
+        danger: true,
+        requireReason: true,
+        reasonLabel: 'Mandatory Rejection Reason',
+      },
+      request_info: {
+        title: 'Request Additional Client Information',
+        description: `Move ${client.name} (${client.email}) to INFO_REQUESTED and send a clarification request.`,
+        confirmLabel: 'Request Information',
+        danger: false,
+        requireReason: true,
+        reasonLabel: 'Information Requested from Client',
+      },
+      suspend: {
+        title: 'Suspend Client Account',
+        description: `Suspend ${client.name} (${client.email}). They will lose access until reactivated.`,
+        confirmLabel: 'Suspend Client',
+        danger: true,
+        requireReason: true,
+        reasonLabel: 'Mandatory Suspension Reason',
+      },
+      reactivate: {
+        title: 'Reactivate Client Account',
+        description: `Restore active approved status for ${client.name} (${client.email})?`,
+        confirmLabel: 'Reactivate Client',
+        danger: false,
+        requireReason: false,
+        reasonLabel: 'Reactivation note',
+      },
+    };
+    const cfg = configMap[action];
+    setConfirmState({
+      open: true,
+      title: cfg.title,
+      description: cfg.description,
+      confirmLabel: cfg.confirmLabel,
+      danger: cfg.danger,
+      requireReason: cfg.requireReason,
+      reasonLabel: cfg.reasonLabel,
+      onConfirm: async (reason: string) => {
+        setFeedback(null);
+        try {
+          const outcome = await submitAccountReviewDecision(targetUid, action, reason);
+          setFeedback({
+            type: 'ok',
+            text: `Client ${client.name} updated (${outcome.previousStatus} → ${outcome.canonicalStatus}).`,
+          });
+          setConfirmState(null);
+          if (selectedClient?.clientId === client.clientId && outcome.client) {
+            setSelectedClient(outcome.client);
+            const hist = await fetchAccountReviewHistory(targetUid).catch(() => ({ decisions: [] }));
+            setReviewHistory(hist.decisions || []);
+          }
+        } catch (err) {
+          setFeedback({
+            type: 'err',
+            text: err instanceof Error ? err.message : 'Client review action failed.',
           });
           setConfirmState(null);
         }
@@ -570,7 +726,10 @@ export function ClientManagementView({
                 {
                   id: 'client_approvals',
                   label: 'Pending Client Approvals',
-                  count: clients.filter((c) => c.status === 'pending').length,
+                  count: clients.filter((c) => {
+                    const st = resolveClientCanonicalStatus(c);
+                    return st === 'PENDING_REVIEW' || st === 'INFO_REQUESTED';
+                  }).length,
                   icon: CheckCircle2,
                 },
                 {
@@ -1468,112 +1627,119 @@ export function ClientManagementView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {clientPagination.pagedItems.map((c) => (
-                      <tr key={c.clientId} className="hover:bg-slate-50">
-                        <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedClient(c)}
-                            className="text-left group"
-                          >
-                            <p className="font-medium text-[#172B46] group-hover:text-[#1265C8]">
-                              {c.name}
-                            </p>
-                            <p className="typo-meta text-[#75869D]">
-                              {c.companyName ? `${c.companyName} · ` : ''}
-                              {c.email}
-                            </p>
-                          </button>
-                        </td>
-                        <td className="px-4 py-3 capitalize">{c.accountTier}</td>
-                        <td className="px-4 py-3">
-                          <StatusText status={c.verificationStatus} />
-                        </td>
-                        <td className="px-4 py-3">
-                          <StatusText status={c.status} />
-                        </td>
-                        <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
-                          {hasAction('approve') && c.verificationStatus !== 'verified' ? (
+                    {clientPagination.pagedItems.map((c) => {
+                      const canonical = resolveClientCanonicalStatus(c);
+                      const isPendingReview =
+                        canonical === 'PENDING_REVIEW' || canonical === 'INFO_REQUESTED';
+                      return (
+                        <tr key={c.clientId} className="hover:bg-slate-50">
+                          <td className="px-4 py-3">
                             <button
                               type="button"
-                              onClick={() =>
-                                handleClientUpdate(
-                                  c,
-                                  { verificationStatus: 'verified', status: 'active' },
-                                  'VERIFY_CLIENT',
-                                  'Verify Client Account',
-                                  `Approve and verify ${c.name}?`
-                                )
-                              }
-                              className="text-xs font-medium text-[#15966B] hover:underline"
+                              onClick={() => setSelectedClient(c)}
+                              className="text-left group"
                             >
-                              Verify
+                              <p className="font-medium text-[#172B46] group-hover:text-[#1265C8]">
+                                {c.name}
+                              </p>
+                              <p className="typo-meta text-[#75869D]">
+                                {c.companyName ? `${c.companyName} · ` : ''}
+                                {c.email}
+                              </p>
                             </button>
-                          ) : null}
-                          {hasAction('suspend') && c.status === 'active' ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleClientUpdate(
-                                  c,
-                                  { status: 'suspended' },
-                                  'SUSPEND_CLIENT',
-                                  'Suspend Client Account',
-                                  `Suspend client ${c.name}?`,
-                                  true
-                                )
-                              }
-                              className="text-xs font-medium text-[#D34552] hover:underline"
-                            >
-                              Suspend
-                            </button>
-                          ) : null}
-                          {hasAction('update') && (c.status === 'suspended' || c.status === 'restricted') ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleClientUpdate(
-                                  c,
-                                  { status: 'active' },
-                                  'REACTIVATE_CLIENT',
-                                  'Reactivate Client',
-                                  `Restore active status for ${c.name}?`
-                                )
-                              }
-                              className="text-xs font-medium text-[#1265C8] hover:underline"
-                            >
-                              Reactivate
-                            </button>
-                          ) : null}
-                          {canEmail && c.email ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEmailTarget({
-                                  name: c.name,
-                                  email: c.email,
-                                  uid: c.ownerUid || c.clientId,
-                                  recipientType: 'client',
-                                  sourceRecord: `clients/${c.clientId}`,
-                                  vars: {
-                                    client_name: c.name,
-                                    first_name: c.name.split(' ')[0] || c.name,
+                          </td>
+                          <td className="px-4 py-3 capitalize">{c.accountTier}</td>
+                          <td className="px-4 py-3">
+                            <StatusText status={c.verificationStatus} />
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusText status={canonical.toLowerCase()} />
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                            {hasAction('approve') && (isPendingReview || canonical === 'REJECTED') ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerClientReviewAction(c, 'approve')}
+                                className="text-xs font-semibold text-[#15966B] hover:underline"
+                              >
+                                Approve
+                              </button>
+                            ) : null}
+                            {(hasAction('approve') || hasAction('update')) && isPendingReview ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerClientReviewAction(c, 'request_info')}
+                                className="text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                Request Info
+                              </button>
+                            ) : null}
+                            {hasAction('reject') && isPendingReview ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerClientReviewAction(c, 'reject')}
+                                className="text-xs font-medium text-[#D34552] hover:underline"
+                              >
+                                Reject
+                              </button>
+                            ) : null}
+                            {hasAction('approve') && !isPendingReview && c.verificationStatus !== 'verified' ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerClientReviewAction(c, 'approve')}
+                                className="text-xs font-medium text-[#15966B] hover:underline"
+                              >
+                                Verify
+                              </button>
+                            ) : null}
+                            {hasAction('suspend') && canonical === 'APPROVED' ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerClientReviewAction(c, 'suspend')}
+                                className="text-xs font-medium text-[#D34552] hover:underline"
+                              >
+                                Suspend
+                              </button>
+                            ) : null}
+                            {hasAction('update') && canonical === 'SUSPENDED' ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerClientReviewAction(c, 'reactivate')}
+                                className="text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                Reactivate
+                              </button>
+                            ) : null}
+                            {canEmail && c.email ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEmailTarget({
+                                    name: c.name,
                                     email: c.email,
-                                    account_id: c.clientId,
-                                    account_status: c.status,
-                                    company_name: c.companyName || 'SWAS TASKS',
-                                  },
-                                })
-                              }
-                              className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
-                            >
-                              <Mail className="w-3 h-3" />
-                              Email
-                            </button>
-                          ) : null}
-                        </td>
-                      </tr>
-                    ))}
+                                    uid: c.ownerUid || c.clientId,
+                                    recipientType: 'client',
+                                    sourceRecord: `clients/${c.clientId}`,
+                                    vars: {
+                                      client_name: c.name,
+                                      first_name: c.name.split(' ')[0] || c.name,
+                                      email: c.email,
+                                      account_id: c.clientId,
+                                      account_status: canonical,
+                                      company_name: c.companyName || 'SWAS TASKS',
+                                    },
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                <Mail className="w-3 h-3" />
+                                Email
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1628,12 +1794,97 @@ export function ClientManagementView({
                 </dd>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-100">
-                <dt className="text-[#75869D]">Status</dt>
+                <dt className="text-[#75869D]">Review Status</dt>
                 <dd>
-                  <StatusText status={selectedClient.status} />
+                  <StatusText status={resolveClientCanonicalStatus(selectedClient).toLowerCase()} />
+                </dd>
+              </div>
+              <div className="flex justify-between py-1 border-b border-slate-100">
+                <dt className="text-[#75869D]">Registered</dt>
+                <dd className="tabular-nums typo-meta text-[#172B46]">
+                  {new Date(
+                    selectedClient.registrationDate || selectedClient.createdAt
+                  ).toLocaleString()}
                 </dd>
               </div>
             </dl>
+
+            {selectedClient.infoRequestMessage ? (
+              <div className="mt-4 p-3 rounded-md bg-[#E9F2FF] border border-[#1265C8]/25 text-xs text-[#102B50]">
+                <p className="font-semibold mb-0.5">Requested Additional Information</p>
+                <p>{selectedClient.infoRequestMessage}</p>
+              </div>
+            ) : null}
+            {selectedClient.infoResponseMessage ? (
+              <div className="mt-3 p-3 rounded-md bg-emerald-50 border border-emerald-200 text-xs text-[#0c6949]">
+                <p className="font-semibold mb-0.5">Client Clarification Submitted</p>
+                <p>{selectedClient.infoResponseMessage}</p>
+              </div>
+            ) : null}
+            {selectedClient.reviewReason || selectedClient.rejectionReason ? (
+              <div className="mt-3 p-3 rounded-md bg-slate-50 border border-slate-200 text-xs text-[#172B46]">
+                <p className="font-semibold mb-0.5">Latest Decision Reason</p>
+                <p>{selectedClient.reviewReason || selectedClient.rejectionReason}</p>
+              </div>
+            ) : null}
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              {hasAction('approve') &&
+              ['PENDING_REVIEW', 'INFO_REQUESTED', 'REJECTED'].includes(
+                resolveClientCanonicalStatus(selectedClient)
+              ) ? (
+                <button
+                  type="button"
+                  onClick={() => triggerClientReviewAction(selectedClient, 'approve')}
+                  className="px-3 py-1.5 typo-button text-white bg-[#15966B] hover:bg-[#117a57] rounded-md"
+                >
+                  Approve Client
+                </button>
+              ) : null}
+              {(hasAction('approve') || hasAction('update')) &&
+              ['PENDING_REVIEW', 'INFO_REQUESTED'].includes(
+                resolveClientCanonicalStatus(selectedClient)
+              ) ? (
+                <button
+                  type="button"
+                  onClick={() => triggerClientReviewAction(selectedClient, 'request_info')}
+                  className="px-3 py-1.5 typo-button text-[#1265C8] bg-[#E9F2FF] hover:bg-blue-100 rounded-md"
+                >
+                  Request Info
+                </button>
+              ) : null}
+              {hasAction('reject') &&
+              ['PENDING_REVIEW', 'INFO_REQUESTED'].includes(
+                resolveClientCanonicalStatus(selectedClient)
+              ) ? (
+                <button
+                  type="button"
+                  onClick={() => triggerClientReviewAction(selectedClient, 'reject')}
+                  className="px-3 py-1.5 typo-button text-white bg-[#D34552] hover:bg-[#b53743] rounded-md"
+                >
+                  Reject
+                </button>
+              ) : null}
+              {hasAction('suspend') && resolveClientCanonicalStatus(selectedClient) === 'APPROVED' ? (
+                <button
+                  type="button"
+                  onClick={() => triggerClientReviewAction(selectedClient, 'suspend')}
+                  className="px-3 py-1.5 typo-button text-white bg-[#E6A23C] hover:bg-[#c88a2e] rounded-md"
+                >
+                  Suspend
+                </button>
+              ) : null}
+              {hasAction('update') && resolveClientCanonicalStatus(selectedClient) === 'SUSPENDED' ? (
+                <button
+                  type="button"
+                  onClick={() => triggerClientReviewAction(selectedClient, 'reactivate')}
+                  className="px-3 py-1.5 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md"
+                >
+                  Reactivate
+                </button>
+              ) : null}
+            </div>
+
             {canEmail && selectedClient.email ? (
               <div className="mt-4">
                 <button
@@ -1662,6 +1913,40 @@ export function ClientManagementView({
                 </button>
               </div>
             ) : null}
+
+            <div className="mt-6">
+              <h4 className="typo-card-heading text-[#75869D] mb-2">
+                Account Review Decision Timeline
+              </h4>
+              {loadingReviewHistory ? (
+                <p className="typo-meta text-[#75869D]">Loading decision timeline...</p>
+              ) : reviewHistory.length === 0 ? (
+                <p className="typo-meta text-[#75869D]">No formal review decisions recorded yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {reviewHistory.map((dec) => (
+                    <div key={dec.decisionId} className="p-2.5 rounded border border-slate-200 typo-meta">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#172B46] uppercase">
+                          {dec.decision.replace(/_/g, ' ')}
+                        </span>
+                        <span className="text-[#75869D] font-mono text-[11px]">
+                          {dec.previousStatus} → {dec.newStatus}
+                        </span>
+                      </div>
+                      {dec.reason || dec.messageToUser ? (
+                        <p className="text-[#42556f] mt-1">{dec.reason || dec.messageToUser}</p>
+                      ) : null}
+                      <p className="text-[#75869D] tabular-nums mt-1 text-[11px]">
+                        {dec.actorEmail || dec.actorUid} ({dec.actorType}) ·{' '}
+                        {new Date(dec.createdAt).toLocaleString()}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <div className="mt-6">
               <h4 className="typo-card-heading text-[#75869D] mb-2">
                 Tasks Posted by Client ({selectedClientTasks.length})
@@ -1690,7 +1975,10 @@ export function ClientManagementView({
           open={confirmState.open}
           title={confirmState.title}
           description={confirmState.description}
+          confirmLabel={confirmState.confirmLabel}
           danger={confirmState.danger}
+          requireReason={confirmState.requireReason}
+          reasonLabel={confirmState.reasonLabel}
           onCancel={() => setConfirmState(null)}
           onConfirm={confirmState.onConfirm}
         />

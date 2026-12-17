@@ -8,6 +8,10 @@ import {
   buildProposalUrl,
   buildPublicTaskUrl,
 } from '../../src/config/platformIdentity.ts';
+import {
+  isApprovedAccountDoc,
+  resolveCanonicalAccountStatus,
+} from '../services/workflowEngine.ts';
 import { verifyFirebaseIdToken } from '../firebaseAuth.ts';
 import {
   firestoreDeleteDoc,
@@ -133,11 +137,15 @@ async function authenticateCaller(
       if (!required) return { ok: true, caller: null };
       return { ok: false, status: 403, error: 'Account profile not found.' };
     }
-    if (String(userDoc.status || '') !== 'active') {
+    if (!isApprovedAccountDoc(userDoc)) {
+      const canonical = resolveCanonicalAccountStatus(userDoc);
       return {
         ok: false,
         status: 403,
-        error: `Account status is '${String(userDoc.status)}'. Action not permitted.`,
+        error:
+          canonical === 'PENDING_REVIEW' || canonical === 'INFO_REQUESTED'
+            ? `Account status is '${canonical}'. Administrator approval is required before accessing marketplace workflows.`
+            : `Account status is '${canonical}'. Action not permitted.`,
       };
     }
 

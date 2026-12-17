@@ -524,6 +524,31 @@ export interface EmailRecipientOption {
   sourceRecord?: string;
 }
 
+export type CanonicalAccountReviewStatus =
+  | 'PENDING_REVIEW'
+  | 'INFO_REQUESTED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'SUSPENDED';
+
+export interface AccountReviewDecisionRecord {
+  decisionId: string;
+  targetUid: string;
+  targetEmail: string;
+  targetName: string;
+  targetRole: 'worker' | 'client' | 'hybrid';
+  decision: 'registered' | 'approved' | 'rejected' | 'info_requested' | 'info_submitted' | 'suspended' | 'reactivated';
+  previousStatus: string;
+  newStatus: string;
+  reason?: string;
+  messageToUser?: string;
+  actorUid: string;
+  actorEmail?: string;
+  actorRole: string;
+  actorType: 'human' | 'automation';
+  createdAt: string;
+}
+
 export interface UserAccount {
   uid: string;
   email: string;
@@ -542,8 +567,9 @@ export interface UserAccount {
   specialization?: string;
   portfolioUrl?: string;
   accountType: 'worker' | 'client' | 'hybrid';
+  requestedAccountType?: 'worker' | 'client' | 'hybrid';
   status: 'pending' | 'active' | 'suspended' | 'banned' | 'recovery_requested';
-  accountStatus?: string;
+  accountStatus?: CanonicalAccountReviewStatus | string;
   verificationStatus: 'unverified' | 'pending' | 'verified' | 'rejected';
   emailVerified?: boolean;
   role?: string;
@@ -551,6 +577,17 @@ export interface UserAccount {
   reportCount?: number;
   rating?: number;
   completedTasks?: number;
+  registrationDate?: string;
+  reviewedAt?: string;
+  reviewedByUid?: string;
+  reviewedByEmail?: string;
+  reviewReason?: string;
+  infoRequestMessage?: string;
+  infoResponseMessage?: string;
+  infoRespondedAt?: string;
+  rejectionReason?: string;
+  approvedAt?: string;
+  approvedByUid?: string;
   lastLoginAt?: string;
   referralCode?: string;
   referredByCode?: string;
@@ -575,9 +612,21 @@ export interface ClientAccount {
   businessDescription?: string;
   accountTier: 'individual' | 'business' | 'enterprise';
   status: 'pending' | 'active' | 'restricted' | 'suspended';
+  accountStatus?: CanonicalAccountReviewStatus | string;
   verificationStatus: 'unverified' | 'pending' | 'verified' | 'rejected';
   totalProjects?: number;
   openComplaints?: number;
+  registrationDate?: string;
+  reviewedAt?: string;
+  reviewedByUid?: string;
+  reviewedByEmail?: string;
+  reviewReason?: string;
+  infoRequestMessage?: string;
+  infoResponseMessage?: string;
+  infoRespondedAt?: string;
+  rejectionReason?: string;
+  approvedAt?: string;
+  approvedByUid?: string;
   referralCode?: string;
   referredByCode?: string;
   referredByUid?: string;
@@ -1329,8 +1378,13 @@ export interface ActivityLog {
   actorId: string;
   actorEmail?: string;
   actorRole: string;
+  actorType?: 'human' | 'automation';
+  department?: string;
   action: string;
   affectedRecord: string;
+  previousStatus?: string;
+  newStatus?: string;
+  reason?: string;
   result: 'success' | 'denied' | 'failed';
   correlationId?: string;
   metadata?: Record<string, unknown>;
@@ -1469,9 +1523,15 @@ export interface AccountResolutionResponse {
   departments?: string[];
   permissions: string[];
   accountStatus: string;
+  canonicalStatus?: CanonicalAccountReviewStatus | string;
+  requestedAccountType?: 'worker' | 'client' | 'hybrid';
+  registrationDate?: string;
   verificationStatus?: string;
   accessStatus?: string;
   rejectionReason?: string;
+  reviewReason?: string;
+  infoRequestMessage?: string;
+  infoResponseMessage?: string;
   emailVerified?: boolean;
   email?: string;
   displayName?: string;
@@ -1479,6 +1539,29 @@ export interface AccountResolutionResponse {
   error?: string;
   profile?: AdminUser | UserAccount | Record<string, unknown>;
   clientProfile?: ClientAccount | null;
+}
+
+export interface OverviewMetricsSummary {
+  totalUsers: number;
+  totalClients: number;
+  totalWorkers: number;
+  staffAccounts: number;
+  pendingRegistrations: number;
+  approvedAccounts: number;
+  rejectedAccounts: number;
+  suspendedAccounts: number;
+  publishedJobs: number;
+  pendingTasks: number;
+  activeAssignments: number;
+  completedTasks: number;
+  pendingBids: number;
+  pendingWorkSubmissions: number;
+  pendingPayments: number;
+  verifiedPaymentsTotalKes: number;
+  pendingWithdrawalsCount: number;
+  emailDeliveryIssues: number;
+  failedAutomatedOps: number;
+  recentErrors: number;
 }
 
 export type UniversalLinkEntityType =
@@ -2002,3 +2085,50 @@ export interface MailAuditLogRecord {
   metadata?: Record<string, unknown>;
   createdAt: string;
 }
+
+export interface ReleaseManifestConfig {
+  currentVersion: string;
+  previousVersion: string | null;
+  deploymentDate: string;
+  commitSha: string | null;
+  branch: string;
+  deploymentStatus: 'READY' | 'BUILDING' | 'ERROR' | 'CANCELED' | 'ROLLED_BACK';
+  releaseNotes: string;
+  publishedByEmail: string;
+  vercelDeploymentId: string | null;
+  failedDeployments: Array<{
+    deploymentId: string;
+    commitSha: string | null;
+    branch: string;
+    state: string;
+    createdAt: string;
+    reason: string;
+  }>;
+  rollbackHistory: Array<{
+    rollbackId: string;
+    targetDeploymentId: string;
+    targetVersion: string;
+    previousVersion: string;
+    actorEmail: string;
+    status: string;
+    timestamp: string;
+    note: string;
+  }>;
+}
+
+export interface SystemReleaseRecord {
+  releaseId: string;
+  version: string;
+  previousVersion: string | null;
+  commitSha: string | null;
+  branch: string;
+  deploymentStatus: 'READY' | 'BUILDING' | 'ERROR' | 'CANCELED' | 'ROLLED_BACK';
+  deploymentDate: string;
+  releaseNotes: string;
+  source: 'build' | 'vercel_sync' | 'manual_publish' | 'rollback';
+  vercelDeploymentId: string | null;
+  publishedByUid: string;
+  publishedByEmail: string;
+  createdAt: string;
+}
+

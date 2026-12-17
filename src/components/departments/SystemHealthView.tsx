@@ -4,11 +4,14 @@ import {
   AlertTriangle,
   CheckCircle2,
   Database,
+  Download,
   ExternalLink,
   GitBranch,
   Globe,
+  History,
   Mail,
   RefreshCw,
+  Rocket,
   RotateCcw,
   Server,
   ShieldAlert,
@@ -16,10 +19,18 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { firebaseRuntimeConfig, testConnection } from '../../lib/firebase';
 import {
+  exportSystemBackupSnapshot,
+  fetchAdminReleases,
   fetchAdminSystemSyncReport,
+  publishPlatformRelease,
+  syncPlatformReleasesFromVercel,
   triggerVercelRollback,
 } from '../../services/firestoreService';
-import type { SystemSyncReport } from '../../types/admin';
+import type {
+  ReleaseManifestConfig,
+  SystemReleaseRecord,
+  SystemSyncReport,
+} from '../../types/admin';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { StatusText } from '../common/StatusText';
 
@@ -47,18 +58,46 @@ export function SystemHealthView() {
     type: 'ok' | 'err';
     text: string;
   } | null>(null);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [backupFeedback, setBackupFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+
+  const [releaseInfo, setReleaseInfo] = useState<{
+    runtime: {
+      version: string;
+      builtAt: string;
+      commitSha: string | null;
+      branch: string;
+    };
+    manifest: ReleaseManifestConfig;
+    releases: SystemReleaseRecord[];
+  } | null>(null);
+  const [releaseNotesInput, setReleaseNotesInput] = useState('');
+  const [publishingRelease, setPublishingRelease] = useState(false);
+  const [syncingRelease, setSyncingRelease] = useState(false);
+  const [releaseFeedback, setReleaseFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   const runHealthChecks = useCallback(async () => {
     setChecking(true);
     setLoadError(null);
     try {
-      const [syncReport, clientRes] = await Promise.all([
+      const [syncReport, clientRes, releasesRes] = await Promise.all([
         fetchAdminSystemSyncReport(),
         testConnection(),
+        fetchAdminReleases().catch(() => null),
       ]);
       setReport(syncReport);
       setClientFirestoreOk(clientRes.ok);
       setClientFirestoreErr(clientRes.error || null);
+      if (releasesRes) {
+        setReleaseInfo(releasesRes);
+        setReleaseNotesInput((prev) => prev || releasesRes.manifest.releaseNotes || '');
+      }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load system status report.');
     } finally {
@@ -69,6 +108,59 @@ export function SystemHealthView() {
   useEffect(() => {
     void runHealthChecks();
   }, [runHealthChecks]);
+
+  const handlePublishRelease = async () => {
+    if (!releaseNotesInput.trim() || releaseNotesInput.trim().length < 3) {
+      setReleaseFeedback({
+        type: 'err',
+        text: 'Please enter short release notes (minimum 3 characters) before notifying subaccounts.',
+      });
+      return;
+    }
+    setPublishingRelease(true);
+    setReleaseFeedback(null);
+    try {
+      const published = await publishPlatformRelease({
+        version: releaseInfo?.runtime.version,
+        commitSha: releaseInfo?.runtime.commitSha,
+        branch: releaseInfo?.runtime.branch,
+        releaseNotes: releaseNotesInput.trim(),
+        vercelDeploymentId: report?.vercel.latestProductionDeployment?.uid || null,
+      });
+      setReleaseFeedback({
+        type: 'ok',
+        text: `Published version ${published.manifest.currentVersion}. All connected Super Admin, Staff, Client, and Worker sessions now see the live update prompt.`,
+      });
+      await runHealthChecks();
+    } catch (err) {
+      setReleaseFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to publish platform release.',
+      });
+    } finally {
+      setPublishingRelease(false);
+    }
+  };
+
+  const handleSyncVercelReleases = async () => {
+    setSyncingRelease(true);
+    setReleaseFeedback(null);
+    try {
+      const res = await syncPlatformReleasesFromVercel();
+      setReleaseFeedback({
+        type: res.synced ? 'ok' : 'err',
+        text: res.message,
+      });
+      await runHealthChecks();
+    } catch (err) {
+      setReleaseFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to sync Vercel deployments.',
+      });
+    } finally {
+      setSyncingRelease(false);
+    }
+  };
 
   const executeRollback = async () => {
     if (!rollbackTarget) return;
@@ -99,6 +191,38 @@ export function SystemHealthView() {
     }
   };
 
+  const handleExportFullBackup = async () => {
+    setExportingBackup(true);
+    setBackupFeedback(null);
+    try {
+      const snapshot = await exportSystemBackupSnapshot();
+      const totalRecords = Object.values(snapshot.counts || {}).reduce(
+        (sum, count) => sum + Number(count || 0),
+        0
+      );
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `swas-tasks-full-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBackupFeedback({
+        type: 'ok',
+        text: `Full backup snapshot downloaded (${totalRecords.toLocaleString()} sanitized records across ${Object.keys(snapshot.counts || {}).length} collections).`,
+      });
+    } catch (err) {
+      setBackupFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Full database backup export failed.',
+      });
+    } finally {
+      setExportingBackup(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -111,21 +235,47 @@ export function SystemHealthView() {
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void runHealthChecks()}
-          disabled={checking}
-          className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
-          <span>{checking ? 'Refreshing Telemetry...' : 'Verify Connectivity'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {isSuperAdmin ? (
+            <button
+              type="button"
+              onClick={() => void handleExportFullBackup()}
+              disabled={exportingBackup}
+              className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#15966B] hover:bg-[#117a57] rounded-md disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{exportingBackup ? 'Exporting Backup...' : 'Download Full Backup (JSON)'}</span>
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            onClick={() => void runHealthChecks()}
+            disabled={checking}
+            className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
+            <span>{checking ? 'Refreshing Telemetry...' : 'Verify Connectivity'}</span>
+          </button>
+        </div>
       </div>
 
       {loadError ? (
         <div className="p-3.5 rounded-lg bg-red-50 border border-red-200 text-xs text-[#D34552] flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{loadError}</span>
+        </div>
+      ) : null}
+
+      {backupFeedback ? (
+        <div
+          className={`p-3.5 rounded-lg text-xs border ${
+            backupFeedback.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-[#15966B]'
+              : 'bg-red-50 border-red-200 text-[#D34552]'
+          }`}
+        >
+          {backupFeedback.text}
         </div>
       ) : null}
 
@@ -542,6 +692,164 @@ export function SystemHealthView() {
         </div>
       </div>
 
+      {/* Centralized Release Version Governance & Live Propagation */}
+      <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
+          <div className="flex items-center gap-2">
+            <Rocket className="w-4 h-4 text-[#1265C8]" />
+            <div>
+              <h2 className="typo-card-heading text-[#172B46]">
+                Release Governance &amp; Live Subaccount Updates
+              </h2>
+              <p className="typo-meta text-[#75869D]">
+                Only validated READY production deployments propagate update prompts across active subaccounts.
+              </p>
+            </div>
+          </div>
+
+          {isSuperAdmin ? (
+            <button
+              type="button"
+              disabled={syncingRelease}
+              onClick={() => void handleSyncVercelReleases()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-[#172B46] disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${syncingRelease ? 'animate-spin' : ''}`} />
+              <span>{syncingRelease ? 'Syncing Release...' : 'Sync READY Deployment'}</span>
+            </button>
+          ) : null}
+        </div>
+
+        {releaseFeedback ? (
+          <div
+            className={`p-3 rounded-lg text-xs border ${
+              releaseFeedback.type === 'ok'
+                ? 'bg-emerald-50 border-emerald-200 text-[#15966B]'
+                : 'bg-red-50 border-red-200 text-[#D34552]'
+            }`}
+          >
+            {releaseFeedback.text}
+          </div>
+        ) : null}
+
+        <dl className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 typo-meta">
+          <div className="p-3 rounded bg-[#F3F6FA] border border-slate-200">
+            <dt className="text-[#75869D]">Published Live Version</dt>
+            <dd className="mt-1 font-mono font-semibold text-[#172B46]">
+              {releaseInfo?.manifest.currentVersion || releaseInfo?.runtime.version || '—'}
+            </dd>
+          </div>
+          <div className="p-3 rounded bg-[#F3F6FA] border border-slate-200">
+            <dt className="text-[#75869D]">Previous Version</dt>
+            <dd className="mt-1 font-mono text-[#172B46]">
+              {releaseInfo?.manifest.previousVersion || '—'}
+            </dd>
+          </div>
+          <div className="p-3 rounded bg-[#F3F6FA] border border-slate-200">
+            <dt className="text-[#75869D]">Deployment Branch &amp; State</dt>
+            <dd className="mt-1 text-[#172B46]">
+              <span className="font-mono">{releaseInfo?.manifest.branch || 'main'}</span> ·{' '}
+              <StatusText
+                status={(releaseInfo?.manifest.deploymentStatus || 'READY').toLowerCase()}
+                label={releaseInfo?.manifest.deploymentStatus || 'READY'}
+              />
+            </dd>
+          </div>
+          <div className="p-3 rounded bg-[#F3F6FA] border border-slate-200">
+            <dt className="text-[#75869D]">Published At</dt>
+            <dd className="mt-1 text-[#172B46] tabular-nums">
+              {formatTs(releaseInfo?.manifest.deploymentDate || releaseInfo?.runtime.builtAt)}
+            </dd>
+          </div>
+        </dl>
+
+        {isSuperAdmin ? (
+          <div className="p-4 rounded-lg bg-[#F8FAFC] border border-slate-200 space-y-3">
+            <label className="block typo-label text-[#172B46]">
+              Broadcast Release Notes for Version {releaseInfo?.runtime.version || ''}
+            </label>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <input
+                type="text"
+                value={releaseNotesInput}
+                onChange={(e) => setReleaseNotesInput(e.target.value)}
+                placeholder="Describe approved platform updates for active users..."
+                className="flex-1 px-3 py-2 typo-input bg-white border border-slate-300 rounded-md focus:outline-none focus:border-[#1265C8]"
+              />
+              <button
+                type="button"
+                disabled={publishingRelease}
+                onClick={() => void handlePublishRelease()}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60 cursor-pointer shrink-0"
+              >
+                <Rocket className="w-3.5 h-3.5" />
+                <span>{publishingRelease ? 'Publishing...' : 'Publish Live Update'}</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="border border-slate-200 rounded-lg p-3.5 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#172B46]">
+              <History className="w-3.5 h-3.5 text-[#1265C8]" />
+              <span>Release &amp; Rollback Log ({releaseInfo?.releases.length || 0})</span>
+            </div>
+            {!releaseInfo || releaseInfo.releases.length === 0 ? (
+              <p className="typo-meta text-[#75869D]">
+                No manual release or rollback entries recorded yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
+                {releaseInfo.releases.slice(0, 8).map((rel) => (
+                  <div key={rel.releaseId} className="py-2 text-xs space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-[#172B46]">
+                        {rel.version} ({rel.source})
+                      </span>
+                      <span className="text-[11px] text-[#75869D] tabular-nums">
+                        {formatTs(rel.createdAt)}
+                      </span>
+                    </div>
+                    <p className="text-[#546881]">{rel.releaseNotes}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="border border-slate-200 rounded-lg p-3.5 space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#172B46]">
+              <AlertTriangle className="w-3.5 h-3.5 text-[#B45309]" />
+              <span>
+                Blocked / Failed Deployments ({releaseInfo?.manifest.failedDeployments.length || 0})
+              </span>
+            </div>
+            {!releaseInfo || releaseInfo.manifest.failedDeployments.length === 0 ? (
+              <p className="typo-meta text-[#15966B]">
+                Zero failed deployments recorded; only validated READY builds reach live users.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-48 overflow-y-auto">
+                {releaseInfo.manifest.failedDeployments.map((f) => (
+                  <div key={f.deploymentId} className="py-2 text-xs space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[#D34552]">
+                        {f.commitSha ? f.commitSha.slice(0, 7) : f.deploymentId} · {f.state}
+                      </span>
+                      <span className="text-[11px] text-[#75869D] tabular-nums">
+                        {formatTs(f.createdAt)}
+                      </span>
+                    </div>
+                    <p className="text-[#546881]">{f.reason}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
       {/* Firebase Config Sync & Queue Breakdown */}
       <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
         <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
@@ -617,13 +925,13 @@ export function SystemHealthView() {
 
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
           <h2 className="typo-card-heading text-[#172B46]">
-            Recent Configuration Sync Audits ({report?.recentConfigAudits.length || 0})
+            Recent Configuration Sync Audits ({report?.recentConfigAudits?.length || 0})
           </h2>
-          {!report || report.recentConfigAudits.length === 0 ? (
+          {!report || !report.recentConfigAudits || report.recentConfigAudits.length === 0 ? (
             <p className="typo-meta text-[#75869D]">No recent configuration audit events.</p>
           ) : (
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
-              {report.recentConfigAudits.map((audit) => (
+              {(report.recentConfigAudits || []).map((audit) => (
                 <div key={audit.eventId} className="p-3 space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[#172B46]">{audit.action}</span>

@@ -5,15 +5,19 @@ import { useAuth } from '../../context/AuthContext';
 import { useSupportConfig } from '../../context/SupportConfigContext';
 import type {
   ActivityLog,
+  AdminUser,
   AssignmentRecord,
   BidRecord,
   ClientAccount,
   DepartmentId,
+  EmailLogRecord,
+  OverviewMetricsSummary,
   SecurityEvent,
   TaskRecord,
   TransactionRecord,
   UserAccount,
   WithdrawalRequest,
+  WorkSubmission,
 } from '../../types/admin';
 import { StatusText } from '../common/StatusText';
 
@@ -27,12 +31,17 @@ interface MainDashboardProps {
   withdrawals: WithdrawalRequest[];
   activityLogs: ActivityLog[];
   securityEvents: SecurityEvent[];
+  adminUsers?: AdminUser[];
+  workSubmissions?: WorkSubmission[];
+  emailLogs?: EmailLogRecord[];
+  overviewMetrics?: OverviewMetricsSummary | null;
   apiStatus: { status: string; latencyMs: number; firestoreReachable: boolean } | null;
   onRefresh: () => Promise<void>;
   onNavigate: (dept: DepartmentId, subId?: string) => void;
 }
 
 type DateRangeKey = 'all' | '24h' | '7d' | '30d';
+type LogStatusFilter = 'all' | 'success' | 'failed' | 'denied';
 
 function isWithinRange(iso: string | undefined, range: DateRangeKey): boolean {
   if (range === 'all' || !iso) return true;
@@ -41,6 +50,33 @@ function isWithinRange(iso: string | undefined, range: DateRangeKey): boolean {
   const now = Date.now();
   const days = range === '24h' ? 1 : range === '7d' ? 7 : 30;
   return now - ts <= days * 24 * 60 * 60 * 1000;
+}
+
+function resolveCanonicalReviewState(record: {
+  accountStatus?: string;
+  status?: string;
+  verificationStatus?: string;
+}): string {
+  const upper = String(record.accountStatus || '').toUpperCase();
+  if (
+    upper === 'PENDING_REVIEW' ||
+    upper === 'INFO_REQUESTED' ||
+    upper === 'APPROVED' ||
+    upper === 'REJECTED' ||
+    upper === 'SUSPENDED'
+  ) {
+    return upper;
+  }
+  if (record.status === 'suspended' || record.status === 'banned' || record.status === 'restricted') {
+    return 'SUSPENDED';
+  }
+  if (record.verificationStatus === 'rejected') {
+    return 'REJECTED';
+  }
+  if (record.status === 'pending') {
+    return 'PENDING_REVIEW';
+  }
+  return 'APPROVED';
 }
 
 export function MainDashboard({
@@ -53,53 +89,135 @@ export function MainDashboard({
   withdrawals,
   activityLogs,
   securityEvents,
+  adminUsers = [],
+  workSubmissions = [],
+  emailLogs = [],
+  overviewMetrics,
   apiStatus,
   onRefresh,
   onNavigate,
 }: MainDashboardProps) {
-  const { adminProfile, hasDepartment } = useAuth();
+  const { adminProfile, canManageStaff, hasDepartment } = useAuth();
   const { supportConfig } = useSupportConfig();
   const [range, setRange] = useState<DateRangeKey>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<LogStatusFilter>('all');
   const [refreshing, setRefreshing] = useState(false);
 
   const stats = useMemo(() => {
+    const useBackendAllTime = range === 'all' && Boolean(overviewMetrics);
+
     const fUsers = users.filter((u) => isWithinRange(u.createdAt, range));
     const fClients = clients.filter((c) => isWithinRange(c.createdAt, range));
+    const fStaff = adminUsers.filter((s) => isWithinRange(s.createdAt, range));
     const fTasks = tasks.filter((t) => isWithinRange(t.createdAt, range));
     const fBids = bids.filter((b) => isWithinRange(b.createdAt, range));
     const fAssignments = assignments.filter((a) => isWithinRange(a.createdAt, range));
+    const fSubmissions = workSubmissions.filter((s) => isWithinRange(s.createdAt, range));
     const fTransactions = transactions.filter((t) => isWithinRange(t.createdAt, range));
     const fWithdrawals = withdrawals.filter((w) => isWithinRange(w.createdAt, range));
+    const fEmailLogs = emailLogs.filter((e) => isWithinRange(e.createdAt, range));
+    const fActivityLogs = activityLogs.filter((l) => isWithinRange(l.createdAt, range));
+    const fSecurity = securityEvents.filter((ev) => isWithinRange(ev.createdAt, range));
+
+    const userCanon = fUsers.map(resolveCanonicalReviewState);
+    const clientCanon = fClients.map(resolveCanonicalReviewState);
+    const allCanon = [...userCanon, ...clientCanon];
 
     const verifiedPaymentsKes = fTransactions
       .filter((t) => t.status === 'verified')
       .reduce((sum, t) => sum + Number(t.amountKes || 0), 0);
 
+    const localPendingRegistrations = allCanon.filter(
+      (s) => s === 'PENDING_REVIEW' || s === 'INFO_REQUESTED'
+    ).length;
+    const localApprovedAccounts = allCanon.filter((s) => s === 'APPROVED').length;
+    const localRejectedAccounts = allCanon.filter((s) => s === 'REJECTED').length;
+    const localSuspendedAccounts = allCanon.filter((s) => s === 'SUSPENDED').length;
+
+    const localPendingPayments = fTransactions.filter((t) => t.status === 'pending').length;
+    const localPendingWithdrawals = fWithdrawals.filter((w) => w.status === 'pending').length;
+    const localPendingSubmissions = fSubmissions.filter(
+      (s) => s.status === 'submitted' || s.status === 'under_admin_review'
+    ).length;
+    const localEmailIssues = fEmailLogs.filter(
+      (e) => e.status === 'failed' || e.status === 'not_configured'
+    ).length;
+    const localFailedOps = fActivityLogs.filter(
+      (l) => l.result === 'failed' || l.result === 'denied'
+    ).length;
+    const localRecentErrors = fSecurity.filter(
+      (s) => !s.resolved && (s.severity === 'critical' || s.severity === 'warning')
+    ).length;
+
+    if (useBackendAllTime && overviewMetrics) {
+      return {
+        totalUsers: overviewMetrics.totalUsers,
+        totalClients: overviewMetrics.totalClients,
+        totalWorkers: overviewMetrics.totalWorkers,
+        staffAccounts: overviewMetrics.staffAccounts,
+        pendingRegistrations: overviewMetrics.pendingRegistrations,
+        approvedAccounts: overviewMetrics.approvedAccounts,
+        rejectedAccounts: overviewMetrics.rejectedAccounts,
+        suspendedAccounts: overviewMetrics.suspendedAccounts,
+        publishedJobs: overviewMetrics.publishedJobs,
+        pendingTasks: overviewMetrics.pendingTasks,
+        activeAssignments: overviewMetrics.activeAssignments,
+        completedTasks: overviewMetrics.completedTasks,
+        pendingBids: overviewMetrics.pendingBids,
+        pendingWorkSubmissions: overviewMetrics.pendingWorkSubmissions,
+        verifiedPaymentsKes: overviewMetrics.verifiedPaymentsTotalKes,
+        pendingPayments: overviewMetrics.pendingPayments,
+        pendingWithdrawals: overviewMetrics.pendingWithdrawalsCount,
+        emailDeliveryIssues: overviewMetrics.emailDeliveryIssues,
+        failedAutomatedOps: overviewMetrics.failedAutomatedOps,
+        recentErrors: overviewMetrics.recentErrors,
+      };
+    }
+
     return {
       totalUsers: fUsers.length,
+      totalClients: fClients.length,
       totalWorkers: fUsers.filter((u) => u.accountType === 'worker' || u.accountType === 'hybrid')
         .length,
-      totalClients: fClients.length,
-      activeAccounts:
-        fUsers.filter((u) => u.status === 'active').length +
-        fClients.filter((c) => c.status === 'active').length,
-      suspendedAccounts:
-        fUsers.filter((u) => u.status === 'suspended').length +
-        fClients.filter((c) => c.status === 'suspended').length,
-      publishedTasks: fTasks.filter((t) => t.status === 'published').length,
+      staffAccounts: fStaff.length,
+      pendingRegistrations: localPendingRegistrations,
+      approvedAccounts: localApprovedAccounts,
+      rejectedAccounts: localRejectedAccounts,
+      suspendedAccounts: localSuspendedAccounts,
+      publishedJobs: fTasks.filter((t) => t.status === 'published').length,
       pendingTasks: fTasks.filter((t) => t.status === 'pending').length,
       activeAssignments: fAssignments.filter(
         (a) => a.status === 'active' || a.status === 'submitted'
       ).length,
-      completedAssignments: fAssignments.filter(
-        (a) => a.status === 'completed' || a.status === 'approved'
-      ).length,
+      completedTasks:
+        fTasks.filter((t) => t.status === 'completed').length ||
+        fAssignments.filter((a) => a.status === 'completed' || a.status === 'approved').length,
       pendingBids: fBids.filter((b) => b.status === 'pending').length,
+      pendingWorkSubmissions: localPendingSubmissions,
       verifiedPaymentsKes,
-      pendingWithdrawals: fWithdrawals.filter((w) => w.status === 'pending').length,
+      pendingPayments: localPendingPayments,
+      pendingWithdrawals: localPendingWithdrawals,
+      emailDeliveryIssues: localEmailIssues,
+      failedAutomatedOps: localFailedOps,
+      recentErrors: localRecentErrors,
     };
-  }, [users, clients, tasks, bids, assignments, transactions, withdrawals, range]);
+  }, [
+    range,
+    overviewMetrics,
+    users,
+    clients,
+    adminUsers,
+    tasks,
+    bids,
+    assignments,
+    workSubmissions,
+    transactions,
+    withdrawals,
+    emailLogs,
+    activityLogs,
+    securityEvents,
+  ]);
 
   const filteredActivity = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -108,13 +226,16 @@ export function MainDashboard({
       .filter(
         (log) =>
           isWithinRange(log.createdAt, range) &&
+          (statusFilter === 'all' || log.result === statusFilter) &&
           (!q ||
             log.action.toLowerCase().includes(q) ||
             (log.actorEmail || '').toLowerCase().includes(q) ||
+            (log.department || '').toLowerCase().includes(q) ||
+            (log.reason || '').toLowerCase().includes(q) ||
             log.affectedRecord.toLowerCase().includes(q))
       )
-      .slice(0, 8);
-  }, [activityLogs, range, searchQuery]);
+      .slice(0, 10);
+  }, [activityLogs, range, searchQuery, statusFilter]);
 
   const filteredSecurity = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -139,24 +260,130 @@ export function MainDashboard({
     }
   };
 
-  const kpiCards = [
-    { label: 'Total Registered Users', value: stats.totalUsers.toLocaleString(), dept: 'user_management' as DepartmentId },
-    { label: 'Total Workers', value: stats.totalWorkers.toLocaleString(), dept: 'user_management' as DepartmentId },
-    { label: 'Total Clients', value: stats.totalClients.toLocaleString(), dept: 'client_management' as DepartmentId },
-    { label: 'Active Accounts', value: stats.activeAccounts.toLocaleString(), dept: 'user_management' as DepartmentId },
-    { label: 'Suspended Accounts', value: stats.suspendedAccounts.toLocaleString(), dept: 'user_management' as DepartmentId },
-    { label: 'Published Tasks', value: stats.publishedTasks.toLocaleString(), dept: 'task_monitoring' as DepartmentId },
-    { label: 'Pending Tasks', value: stats.pendingTasks.toLocaleString(), dept: 'task_monitoring' as DepartmentId },
-    { label: 'Active Assignments', value: stats.activeAssignments.toLocaleString(), dept: 'bids_assignments' as DepartmentId },
-    { label: 'Completed Assignments', value: stats.completedAssignments.toLocaleString(), dept: 'bids_assignments' as DepartmentId },
-    { label: 'Pending Bids', value: stats.pendingBids.toLocaleString(), dept: 'bids_assignments' as DepartmentId },
+  const totalAlertsCount =
+    stats.emailDeliveryIssues + stats.failedAutomatedOps + stats.recentErrors;
+
+  const kpiCards: Array<{
+    label: string;
+    value: string;
+    hint?: string;
+    dept: DepartmentId;
+    subId?: string;
+    tone?: 'default' | 'warning' | 'danger' | 'success';
+  }> = [
+    {
+      label: 'Total Registered Users',
+      value: stats.totalUsers.toLocaleString(),
+      dept: 'user_management',
+      subId: 'all_users',
+    },
+    {
+      label: 'Total Clients',
+      value: stats.totalClients.toLocaleString(),
+      dept: 'client_management',
+      subId: 'all_clients',
+    },
+    {
+      label: 'Total Workers',
+      value: stats.totalWorkers.toLocaleString(),
+      dept: 'user_management',
+      subId: 'worker_accounts',
+    },
+    {
+      label: 'Staff Accounts',
+      value: stats.staffAccounts.toLocaleString(),
+      dept: 'staff_management',
+      subId: 'all_staff',
+    },
+    {
+      label: 'Pending Registrations',
+      value: stats.pendingRegistrations.toLocaleString(),
+      hint: 'Awaiting review or clarification',
+      dept: 'user_management',
+      subId: 'account_approvals',
+      tone: stats.pendingRegistrations > 0 ? 'warning' : 'default',
+    },
+    {
+      label: 'Approved Accounts',
+      value: stats.approvedAccounts.toLocaleString(),
+      dept: 'user_management',
+      subId: 'all_users',
+      tone: 'success',
+    },
+    {
+      label: 'Rejected Accounts',
+      value: stats.rejectedAccounts.toLocaleString(),
+      dept: 'user_management',
+      subId: 'account_approvals',
+    },
+    {
+      label: 'Suspended Accounts',
+      value: stats.suspendedAccounts.toLocaleString(),
+      dept: 'user_management',
+      subId: 'suspended_accounts',
+      tone: stats.suspendedAccounts > 0 ? 'danger' : 'default',
+    },
+    {
+      label: 'Published Jobs',
+      value: stats.publishedJobs.toLocaleString(),
+      dept: 'task_monitoring',
+      subId: 'published_tasks',
+    },
+    {
+      label: 'Pending Tasks',
+      value: stats.pendingTasks.toLocaleString(),
+      dept: 'task_monitoring',
+      subId: 'pending_tasks',
+    },
+    {
+      label: 'Active Assignments',
+      value: stats.activeAssignments.toLocaleString(),
+      dept: 'bids_assignments',
+      subId: 'active_assignments',
+    },
+    {
+      label: 'Completed Tasks',
+      value: stats.completedTasks.toLocaleString(),
+      dept: 'task_monitoring',
+      subId: 'completed_tasks',
+    },
+    {
+      label: 'Pending Bids & Proposals',
+      value: stats.pendingBids.toLocaleString(),
+      dept: 'bids_assignments',
+      subId: 'pending_bids',
+    },
+    {
+      label: 'Pending Work Submissions',
+      value: stats.pendingWorkSubmissions.toLocaleString(),
+      dept: 'bids_assignments',
+      subId: 'work_submissions',
+      tone: stats.pendingWorkSubmissions > 0 ? 'warning' : 'default',
+    },
     {
       label: 'Verified Payments',
-      value: `KES ${stats.verifiedPaymentsKes.toLocaleString('en-KE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
-      dept: 'finance_control' as DepartmentId,
+      value: `KES ${stats.verifiedPaymentsKes.toLocaleString('en-KE', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`,
+      hint: `${stats.pendingPayments} pending payments · ${stats.pendingWithdrawals} pending withdrawals`,
+      dept: 'finance_control',
+      subId: 'transactions',
+      tone: 'success',
     },
-    { label: 'Pending Withdrawals', value: stats.pendingWithdrawals.toLocaleString(), dept: 'finance_control' as DepartmentId },
+    {
+      label: 'Email & System Alerts',
+      value: totalAlertsCount.toLocaleString(),
+      hint: `${stats.emailDeliveryIssues} email · ${stats.failedAutomatedOps} failed ops · ${stats.recentErrors} errors`,
+      dept: 'system_health',
+      tone: totalAlertsCount > 0 ? 'danger' : 'default',
+    },
   ];
+
+  const isCardClickable = (dept: DepartmentId) => {
+    if (dept === 'staff_management') return canManageStaff;
+    return hasDepartment(dept);
+  };
 
   return (
     <div className="space-y-6">
@@ -167,8 +394,8 @@ export function MainDashboard({
             Central Control Overview
           </h1>
           <p className="mt-1 typo-body text-[#75869D]">
-            Live Firestore operational metrics for {adminProfile?.displayName} · All figures reflect
-            verified database records.
+            Live Firestore operational metrics for {adminProfile?.displayName} · All 16 indicators
+            reflect verified database records.
           </p>
         </div>
 
@@ -233,23 +460,38 @@ export function MainDashboard({
         </div>
       </div>
 
-      {/* Live Metrics Grid */}
+      {/* Live 16-Metric Grid */}
       <section aria-label="Platform Statistics">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {kpiCards.map((card) => (
-            <button
-              key={card.label}
-              type="button"
-              disabled={!hasDepartment(card.dept)}
-              onClick={() => onNavigate(card.dept)}
-              className="bg-white border border-slate-200 rounded-lg p-4 text-left hover:border-[#1265C8] transition-colors disabled:opacity-60 disabled:cursor-default"
-            >
-              <p className="typo-meta font-medium text-[#75869D]">{card.label}</p>
-              <p className="mt-2 font-sans tabular-nums text-[20px] font-semibold text-[#172B46] leading-snug">
-                {card.value}
-              </p>
-            </button>
-          ))}
+          {kpiCards.map((card) => {
+            const valueColor =
+              card.tone === 'warning'
+                ? 'text-[#B45309]'
+                : card.tone === 'danger'
+                ? 'text-[#D34552]'
+                : card.tone === 'success'
+                ? 'text-[#15966B]'
+                : 'text-[#172B46]';
+            return (
+              <button
+                key={card.label}
+                type="button"
+                disabled={!isCardClickable(card.dept)}
+                onClick={() => onNavigate(card.dept, card.subId)}
+                className="bg-white border border-slate-200 rounded-lg p-4 text-left hover:border-[#1265C8] transition-colors disabled:opacity-60 disabled:cursor-default"
+              >
+                <p className="typo-meta font-medium text-[#75869D]">{card.label}</p>
+                <p
+                  className={`mt-2 font-sans tabular-nums text-[20px] font-semibold leading-snug ${valueColor}`}
+                >
+                  {card.value}
+                </p>
+                {card.hint ? (
+                  <p className="mt-1 text-[11px] text-[#75869D] leading-snug">{card.hint}</p>
+                ) : null}
+              </button>
+            );
+          })}
         </div>
       </section>
 
@@ -258,7 +500,7 @@ export function MainDashboard({
         <div className="bg-white border border-slate-200 rounded-lg p-5">
           <div className="flex items-center justify-between">
             <h2 className="typo-card-heading text-[#172B46]">
-              System & API Health
+              System &amp; API Health
             </h2>
             <StatusText status={apiStatus?.status || 'degraded'} />
           </div>
@@ -277,6 +519,10 @@ export function MainDashboard({
                   label={apiStatus?.firestoreReachable ? 'Connected' : 'Unreachable'}
                 />
               </dd>
+            </div>
+            <div className="flex items-center justify-between py-1.5 border-b border-slate-100">
+              <dt className="text-[#75869D]">Email Delivery Issues</dt>
+              <dd className="font-mono text-[#172B46]">{stats.emailDeliveryIssues}</dd>
             </div>
             <div className="flex items-center justify-between py-1.5">
               <dt className="text-[#75869D]">Auth Enforcement</dt>
@@ -349,20 +595,33 @@ export function MainDashboard({
         </div>
       </div>
 
-      {/* Search Bar for Activity & Security Tables */}
+      {/* Search & Filter Bar for Activity & Security Tables */}
       <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-4 h-4 text-[#75869D] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter recent administrative actions or security events..."
-            className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md focus:outline-none focus:border-[#1265C8]"
-          />
+        <div className="flex flex-1 flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[220px] max-w-md">
+            <Search className="w-4 h-4 text-[#75869D] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Filter recent administrative actions, status changes, or security events..."
+              className="w-full pl-9 pr-3 py-1.5 text-sm border border-slate-200 rounded-md focus:outline-none focus:border-[#1265C8]"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as LogStatusFilter)}
+            aria-label="Filter activity log result"
+            className="px-3 py-1.5 text-sm border border-slate-200 rounded-md bg-white text-[#172B46]"
+          >
+            <option value="all">All Results</option>
+            <option value="success">Success</option>
+            <option value="failed">Failed</option>
+            <option value="denied">Denied</option>
+          </select>
         </div>
         <span className="text-xs text-[#75869D]">
-          Showing live records from <span className="font-mono">activity_logs</span> &{' '}
+          Showing live records from <span className="font-mono">activity_logs</span> &amp;{' '}
           <span className="font-mono">security_events</span>
         </span>
       </div>
@@ -372,7 +631,7 @@ export function MainDashboard({
         <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
             <h2 className="typo-card-heading text-[#172B46]">
-              Recent Administrative Activity
+              Recent Administrative Activity &amp; Workflow Changes
             </h2>
             {hasDepartment('activity_logs') ? (
               <button
@@ -393,7 +652,7 @@ export function MainDashboard({
               <table className="w-full typo-table">
                 <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                   <tr>
-                    <th className="px-4 py-2.5 font-medium">Action</th>
+                    <th className="px-4 py-2.5 font-medium">Action &amp; Transition</th>
                     <th className="px-4 py-2.5 font-medium">Actor</th>
                     <th className="px-4 py-2.5 font-medium">Result</th>
                     <th className="px-4 py-2.5 font-medium text-right">Time</th>
@@ -403,12 +662,29 @@ export function MainDashboard({
                   {filteredActivity.map((log) => (
                     <tr key={log.eventId} className="hover:bg-slate-50">
                       <td className="px-4 py-2.5 font-medium text-[#172B46]">
-                        {log.action}
+                        <div>{log.action}</div>
                         <div className="typo-small font-mono text-[#75869D]">
                           {log.affectedRecord}
                         </div>
+                        {log.previousStatus || log.newStatus ? (
+                          <div className="text-[11px] text-[#1265C8]">
+                            {log.previousStatus || '—'} → {log.newStatus || '—'}
+                          </div>
+                        ) : null}
+                        {log.reason ? (
+                          <div className="text-[11px] text-[#546881] truncate max-w-[240px]">
+                            Reason: {log.reason}
+                          </div>
+                        ) : null}
                       </td>
-                      <td className="px-4 py-2.5 text-[#75869D]">{log.actorEmail || log.actorId}</td>
+                      <td className="px-4 py-2.5 text-[#75869D]">
+                        <div>{log.actorEmail || log.actorId}</div>
+                        {log.department ? (
+                          <div className="text-[11px] font-mono text-[#75869D]">
+                            {log.department}
+                          </div>
+                        ) : null}
+                      </td>
                       <td className="px-4 py-2.5">
                         <StatusText status={log.result} />
                       </td>

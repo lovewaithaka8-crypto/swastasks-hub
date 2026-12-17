@@ -108,11 +108,30 @@ import {
   sanitizePublicTaskRecord as buildSanitizedPublicTask,
   sanitizeReferenceAttachmentMeta,
 } from '../services/marketplace.ts';
+import fs from 'node:fs';
+import path from 'node:path';
 import { ensureEntityUniversalLink } from '../services/universalLinks.ts';
 import { buildSanitizedSupportSettings, supportRouter } from './support.ts';
 import { gmailSyncRouter } from './gmailSync.ts';
 import { buildMailAccountId, loadMailSettings } from '../services/gmailInbox.ts';
 import { executeVercelRollback, getSystemSyncReport } from '../services/systemSync.ts';
+import {
+  getAdminReleasesOverview,
+  getPublicSystemVersionPayload,
+  publishVerifiedRelease,
+  recordRollbackInManifest,
+  syncReleaseManifestFromVercel,
+} from '../services/releaseManager.ts';
+import {
+  buildSystemBackupSnapshot,
+  executeAccountReviewDecision,
+  getAccountReviewDecisions,
+  isApprovedAccountDoc,
+  listActiveReviewAdmins,
+  recordAccountReviewDecision,
+  recordWorkflowAudit,
+  resolveCanonicalAccountStatus,
+} from '../services/workflowEngine.ts';
 import { normalizeInternationalPhone } from '../../src/lib/phone.ts';
 
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|apikey|api_key|credential|privatekey|private_key|refresh_token)/i;
@@ -508,6 +527,10 @@ async function appendAuditLog(
   if (!req.admin) return;
   const eventId = `evt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
   const now = new Date().toISOString();
+  const previousStatus =
+    typeof metadata.previousStatus === 'string' ? metadata.previousStatus : undefined;
+  const newStatus = typeof metadata.newStatus === 'string' ? metadata.newStatus : undefined;
+  const reason = typeof metadata.reason === 'string' ? metadata.reason.slice(0, 500) : undefined;
   try {
     await firestoreSetDoc(
       'activity_logs',
@@ -518,9 +541,13 @@ async function appendAuditLog(
         actorId: req.admin.uid,
         actorEmail: req.admin.email,
         actorRole: req.admin.role,
+        actorType: 'human',
         department: req.admin.primaryDepartment,
         action,
         affectedRecord,
+        ...(previousStatus ? { previousStatus } : {}),
+        ...(newStatus ? { newStatus } : {}),
+        ...(reason ? { reason } : {}),
         result,
         correlationId: req.correlationId || crypto.randomUUID(),
         metadata,
@@ -532,6 +559,54 @@ async function appendAuditLog(
     console.error('Audit log write failed:', err);
   }
 }
+
+// Public Platform Build Version & Centralized Release Manifest Endpoint
+v1Router.get('/system/version', async (_req, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  try {
+    const payload = await getPublicSystemVersionPayload();
+    res.json(payload);
+    return;
+  } catch {
+    // Fallback to file/env metadata
+  }
+  try {
+    const versionFile = path.resolve(process.cwd(), 'dist', 'version.json');
+    if (fs.existsSync(versionFile)) {
+      const parsed = JSON.parse(fs.readFileSync(versionFile, 'utf8')) as {
+        version?: string;
+        builtAt?: string;
+        commitSha?: string | null;
+        branch?: string;
+      };
+      res.json({
+        version: parsed.version || process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) || '1.0.0',
+        builtAt: parsed.builtAt || new Date().toISOString(),
+        commitSha: parsed.commitSha || process.env.VERCEL_GIT_COMMIT_SHA || null,
+        branch: parsed.branch || process.env.VERCEL_GIT_COMMIT_REF || 'main',
+        releaseNotes: 'Production build active.',
+        deploymentDate: parsed.builtAt || new Date().toISOString(),
+        deploymentStatus: 'READY',
+        previousVersion: null,
+      });
+      return;
+    }
+  } catch {
+    // Fallback to environment build version
+  }
+  const now = new Date().toISOString();
+  res.json({
+    version: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 12) || process.env.npm_package_version || '1.0.0',
+    builtAt: now,
+    commitSha: process.env.VERCEL_GIT_COMMIT_SHA || null,
+    branch: process.env.VERCEL_GIT_COMMIT_REF || 'main',
+    releaseNotes: 'Production build active.',
+    deploymentDate: now,
+    deploymentStatus: 'READY',
+    previousVersion: null,
+  });
+});
 
 // Public Platform Health & Connectivity Endpoint
 v1Router.get('/platform/status', async (_req, res: Response) => {
@@ -2804,7 +2879,7 @@ v1Router.patch('/admin/me/profile', requireAdminAuth, async (req: AuthenticatedR
   }
 });
 
-// Main Dashboard Overview (Super Admin Only — Calculated from real Firestore records)
+// Main Dashboard Overview (Super Admin Only — 16+ Live Metrics from verified Firestore records)
 v1Router.get('/admin/overview', requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
   if (req.admin!.role !== 'SUPER_ADMIN') {
     res.status(403).json({ error: 'Central overview is restricted to Super Administrator.' });
@@ -2812,43 +2887,133 @@ v1Router.get('/admin/overview', requireAdminAuth, async (req: AuthenticatedReque
   }
   const token = req.admin!.idToken;
   try {
-    const [users, clients, tasks, bids, assignments, transactions, withdrawals, logs, securityEvents] =
-      await Promise.all([
-        firestoreListCollection('users', token).catch(() => []),
-        firestoreListCollection('clients', token).catch(() => []),
-        firestoreListCollection('tasks', token).catch(() => []),
-        firestoreListCollection('bids', token).catch(() => []),
-        firestoreListCollection('assignments', token).catch(() => []),
-        firestoreListCollection('transactions', token).catch(() => []),
-        firestoreListCollection('withdrawals', token).catch(() => []),
-        firestoreListCollection('activity_logs', token).catch(() => []),
-        firestoreListCollection('security_events', token).catch(() => []),
-      ]);
+    const [
+      users,
+      clients,
+      adminUsers,
+      tasks,
+      bids,
+      taskProposals,
+      assignments,
+      workSubmissions,
+      transactions,
+      withdrawals,
+      clientWithdrawals,
+      logs,
+      securityEvents,
+      emailLogs,
+      emailQueue,
+      notificationFailures,
+    ] = await Promise.all([
+      firestoreListCollection('users', token, 500).catch(() => []),
+      firestoreListCollection('clients', token, 500).catch(() => []),
+      firestoreListCollection('admin_users', token, 200).catch(() => []),
+      firestoreListCollection('tasks', token, 500).catch(() => []),
+      firestoreListCollection('bids', token, 500).catch(() => []),
+      firestoreListCollection('task_proposals', token, 500).catch(() => []),
+      firestoreListCollection('assignments', token, 500).catch(() => []),
+      firestoreListCollection('work_submissions', token, 500).catch(() => []),
+      firestoreListCollection('transactions', token, 500).catch(() => []),
+      firestoreListCollection('withdrawals', token, 500).catch(() => []),
+      firestoreListCollection('client_withdrawal_requests', token, 500).catch(() => []),
+      firestoreListCollection('activity_logs', token, 300).catch(() => []),
+      firestoreListCollection('security_events', token, 200).catch(() => []),
+      firestoreListCollection('email_logs', token, 300).catch(() => []),
+      firestoreListCollection('emailQueue', token, 300).catch(() => []),
+      firestoreListCollection('notificationFailures', token, 200).catch(() => []),
+    ]);
 
     const verifiedPaymentsTotalKes = transactions
       .filter((t) => t.status === 'verified')
       .reduce((sum, t) => sum + Number(t.amountKes || 0), 0);
+
+    const pendingRegistrations = users.filter((u) => {
+      const c = resolveCanonicalAccountStatus(u);
+      return c === 'PENDING_REVIEW' || c === 'INFO_REQUESTED';
+    }).length;
+    const approvedAccounts = users.filter((u) => resolveCanonicalAccountStatus(u) === 'APPROVED').length;
+    const rejectedAccounts = users.filter((u) => resolveCanonicalAccountStatus(u) === 'REJECTED').length;
+    const suspendedAccounts =
+      users.filter((u) => resolveCanonicalAccountStatus(u) === 'SUSPENDED').length +
+      clients.filter((c) => c.status === 'suspended' && !users.some((u) => u.uid === c.ownerUid)).length;
+
+    const publishedJobs = tasks.filter((t) =>
+      ['published', 'open_for_proposals'].includes(String(t.status || ''))
+    ).length;
+    const pendingTasks = tasks.filter((t) => String(t.status || '') === 'pending').length;
+    const activeAssignments = assignments.filter((a) =>
+      ['active', 'in_progress', 'submitted', 'revision_requested', 'under_admin_review'].includes(
+        String(a.status || '')
+      )
+    ).length;
+    const completedTasks = tasks.filter((t) =>
+      ['completed', 'approved'].includes(String(t.status || ''))
+    ).length;
+    const completedAssignments = assignments.filter((a) =>
+      ['completed', 'approved'].includes(String(a.status || ''))
+    ).length;
+
+    const pendingBids =
+      bids.filter((b) => String(b.status || '') === 'pending').length +
+      taskProposals.filter((p) =>
+        ['submitted', 'pending', 'under_review', 'shortlisted'].includes(String(p.status || ''))
+      ).length;
+
+    const pendingWorkSubmissions = workSubmissions.filter((s) =>
+      ['submitted', 'under_review', 'under_admin_review', 'resubmitted'].includes(String(s.status || ''))
+    ).length;
+
+    const pendingWithdrawalsCount =
+      withdrawals.filter((w) => ['pending', 'approved'].includes(String(w.status || ''))).length +
+      clientWithdrawals.filter((w) =>
+        ['pending', 'under_review', 'approved', 'processing'].includes(String(w.status || ''))
+      ).length;
+    const pendingTransactionsCount = transactions.filter((t) => String(t.status || '') === 'pending').length;
+    const pendingPayments = pendingWithdrawalsCount + pendingTransactionsCount;
+
+    const emailDeliveryIssues =
+      emailLogs.filter((l) => ['failed', 'bounced', 'rejected'].includes(String(l.status || ''))).length +
+      emailQueue.filter((q) => String(q.status || '') === 'dead_letter').length +
+      notificationFailures.filter((f) => String(f.status || '') === 'dead_letter').length;
+
+    const failedAutomatedOps =
+      logs.filter((l) => String(l.result || '') === 'failed').length +
+      emailQueue.filter((q) => String(q.status || '') === 'dead_letter').length;
+
+    const recentErrors =
+      securityEvents.filter((s) => !s.resolved && s.severity !== 'info').length + failedAutomatedOps;
+
+    const sortedLogs = [...logs].sort((a, b) =>
+      String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+    );
 
     res.json({
       metrics: {
         totalUsers: users.length,
         totalWorkers: users.filter((u) => u.accountType === 'worker' || u.accountType === 'hybrid').length,
         totalClients: clients.length,
-        activeAccounts:
-          users.filter((u) => u.status === 'active').length +
-          clients.filter((c) => c.status === 'active').length,
-        suspendedAccounts:
-          users.filter((u) => u.status === 'suspended').length +
-          clients.filter((c) => c.status === 'suspended').length,
-        publishedTasks: tasks.filter((t) => t.status === 'published').length,
-        pendingTasks: tasks.filter((t) => t.status === 'pending').length,
-        activeAssignments: assignments.filter((a) => a.status === 'active' || a.status === 'submitted').length,
-        completedAssignments: assignments.filter((a) => a.status === 'completed' || a.status === 'approved').length,
-        pendingBids: bids.filter((b) => b.status === 'pending').length,
+        staffAccounts: adminUsers.length,
+        pendingRegistrations,
+        approvedAccounts,
+        rejectedAccounts,
+        suspendedAccounts,
+        activeAccounts: approvedAccounts + clients.filter((c) => c.status === 'active').length,
+        publishedTasks: publishedJobs,
+        publishedJobs,
+        pendingTasks,
+        activeAssignments,
+        completedAssignments,
+        completedTasks,
+        pendingBids,
+        pendingWorkSubmissions,
+        pendingPayments,
         verifiedPaymentsTotalKes,
-        pendingWithdrawalsCount: withdrawals.filter((w) => w.status === 'pending').length,
+        pendingWithdrawalsCount,
+        emailDeliveryIssues,
+        failedAutomatedOps,
+        recentErrors,
       },
-      recentActivity: logs.slice(0, 10),
+      recentActivity: sortedLogs.slice(0, 15),
       recentSecurityEvents: securityEvents.slice(0, 10),
     });
   } catch (err) {
@@ -2872,6 +3037,120 @@ v1Router.get(
   }
 );
 
+const accountReviewDecisionSchema = z.object({
+  action: z.enum(['approve', 'reject', 'request_info', 'suspend', 'reactivate']),
+  reason: z.string().trim().max(600).optional().default(''),
+});
+
+function canReviewAccounts(admin: AuthenticatedRequest['admin']): boolean {
+  if (!admin) return false;
+  if (admin.role === 'SUPER_ADMIN') return true;
+  const hasReviewDept =
+    admin.departments.includes('user_management') || admin.departments.includes('client_management');
+  if (!hasReviewDept) return false;
+  return ['view', 'read', 'approve', 'reject', 'edit', 'update', 'suspend', 'manage'].some((a) =>
+    admin.actions.includes(a)
+  );
+}
+
+v1Router.get('/admin/account-reviews', requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+  if (!canReviewAccounts(req.admin)) {
+    res.status(403).json({ error: 'Insufficient permissions to inspect account approvals.' });
+    return;
+  }
+  const token = req.admin!.idToken;
+  try {
+    const [users, clients, decisions] = await Promise.all([
+      firestoreListCollection('users', token, 500).catch(() => []),
+      firestoreListCollection('clients', token, 500).catch(() => []),
+      getAccountReviewDecisions(token).catch(() => []),
+    ]);
+    res.json({ users, clients, decisions });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to load account review queue.',
+    });
+  }
+});
+
+v1Router.get(
+  '/admin/account-reviews/:uid/history',
+  requireAdminAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    if (!canReviewAccounts(req.admin)) {
+      res.status(403).json({ error: 'Insufficient permissions to view review history.' });
+      return;
+    }
+    const uid = String(req.params.uid || '');
+    if (!validateSafeId(uid)) {
+      res.status(400).json({ error: 'Invalid account UID.' });
+      return;
+    }
+    try {
+      const decisions = await getAccountReviewDecisions(req.admin!.idToken, uid);
+      res.json({ decisions });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load account decision history.',
+      });
+    }
+  }
+);
+
+v1Router.post(
+  '/admin/account-reviews/:uid/decision',
+  requireAdminAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.admin;
+    if (
+      !admin ||
+      !(
+        admin.role === 'SUPER_ADMIN' ||
+        ((admin.departments.includes('user_management') || admin.departments.includes('client_management')) &&
+          ['approve', 'reject', 'suspend', 'edit', 'update', 'manage'].some((a) =>
+            admin.actions.includes(a)
+          ))
+      )
+    ) {
+      res.status(403).json({ error: 'Insufficient permissions to decide account reviews.' });
+      return;
+    }
+    const targetUid = String(req.params.uid || '');
+    if (!validateSafeId(targetUid)) {
+      res.status(400).json({ error: 'Invalid target account UID.' });
+      return;
+    }
+    const parsed = accountReviewDecisionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide a valid review decision action.' });
+      return;
+    }
+    try {
+      const outcome = await executeAccountReviewDecision({
+        targetUid,
+        action: parsed.data.action,
+        reason: parsed.data.reason,
+        actorUid: admin.uid,
+        actorEmail: admin.email,
+        actorRole: admin.role,
+        actorDepartment: admin.departments.includes('client_management')
+          ? 'client_management'
+          : 'user_management',
+        idToken: admin.idToken,
+        correlationId: req.correlationId,
+      });
+      res.json({
+        success: true,
+        ...outcome,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Account review decision failed.';
+      const status = msg.includes('not found') ? 404 : msg.includes('required') || msg.includes('specify') ? 400 : 500;
+      res.status(status).json({ error: msg });
+    }
+  }
+);
+
 v1Router.post(
   '/admin/users/:id/suspend',
   requireAdminAuth,
@@ -2882,54 +3161,26 @@ v1Router.post(
       res.status(400).json({ error: 'Invalid user ID format.' });
       return;
     }
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim().slice(0, 400)
+        : 'Administrative compliance suspension';
     try {
-      const existing = await firestoreGetDoc('users', userId, req.admin!.idToken);
-      if (!existing) {
-        res.status(404).json({ error: 'User account not found.' });
-        return;
-      }
-      const now = new Date().toISOString();
-      const updated = await firestorePatchFields(
-        'users',
-        userId,
-        { status: 'suspended', updatedAt: now },
-        req.admin!.idToken
-      );
-      await appendAuditLog(req, 'admin', 'SUSPEND_USER', `users/${userId}`, 'success', {
-        previousStatus: existing.status,
+      const outcome = await executeAccountReviewDecision({
+        targetUid: userId,
+        action: 'suspend',
+        reason,
+        actorUid: req.admin!.uid,
+        actorEmail: req.admin!.email,
+        actorRole: req.admin!.role,
+        actorDepartment: 'user_management',
+        idToken: req.admin!.idToken,
+        correlationId: req.correlationId,
       });
-
-      if (typeof existing.email === 'string') {
-        const displayName = String(existing.fullName || 'Member');
-        void triggerAutomaticWorkflowEmail({
-          toEmail: existing.email,
-          recipientName: displayName,
-          recipientUid: userId,
-          recipientType: existing.accountType === 'worker' ? 'worker' : 'user',
-          department: 'user_management',
-          eventType: 'account_suspended',
-          subject: 'SWAS TASKS – Account Suspension Notice',
-          title: 'Account Suspended',
-          greeting: `Hello ${displayName},`,
-          bodyText: `Your SWAS TASKS account has been suspended following administrative review. Contact sswastasksorg@gmail.com if you wish to appeal.`,
-          ctaLabel: 'Contact Support',
-          ctaUrl: `${OFFICIAL_PLATFORM_URL}/contact`,
-          vars: {
-            DISPLAY_NAME: displayName,
-            EMAIL: existing.email,
-            LINK: `${OFFICIAL_PLATFORM_URL}/contact`,
-          },
-          sourceRecord: `users/${userId}`,
-          idempotencyKey: `user_suspend_${userId}_${now.slice(0, 16)}`,
-          triggeredByUid: req.admin!.uid,
-          triggeredByEmail: req.admin!.email,
-          idToken: req.admin!.idToken,
-        });
-      }
-
-      res.json({ user: updated });
+      res.json({ user: outcome.user, client: outcome.client });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Suspend failed' });
+      const msg = err instanceof Error ? err.message : 'Suspend failed';
+      res.status(msg.includes('not found') ? 404 : 500).json({ error: msg });
     }
   }
 );
@@ -2956,55 +3207,29 @@ v1Router.post(
       res.status(400).json({ error: 'Invalid user ID format.' });
       return;
     }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 400) : '';
     try {
       const existing = await firestoreGetDoc('users', userId, req.admin!.idToken);
       if (!existing) {
         res.status(404).json({ error: 'User account not found.' });
         return;
       }
-      const now = new Date().toISOString();
-      const updated = await firestorePatchFields(
-        'users',
-        userId,
-        { status: 'active', updatedAt: now },
-        req.admin!.idToken
-      );
-      await appendAuditLog(req, 'admin', 'ACTIVATE_USER', `users/${userId}`, 'success', {
-        previousStatus: existing.status,
+      const prevCanonical = resolveCanonicalAccountStatus(existing);
+      const outcome = await executeAccountReviewDecision({
+        targetUid: userId,
+        action: prevCanonical === 'PENDING_REVIEW' || prevCanonical === 'INFO_REQUESTED' ? 'approve' : 'reactivate',
+        reason,
+        actorUid: req.admin!.uid,
+        actorEmail: req.admin!.email,
+        actorRole: req.admin!.role,
+        actorDepartment: 'user_management',
+        idToken: req.admin!.idToken,
+        correlationId: req.correlationId,
       });
-
-      if (typeof existing.email === 'string') {
-        const displayName = String(existing.fullName || 'Member');
-        const portalUrl = `${OFFICIAL_PLATFORM_URL}/${existing.accountType === 'client' ? 'client' : 'worker'}/dashboard`;
-        void triggerAutomaticWorkflowEmail({
-          toEmail: existing.email,
-          recipientName: displayName,
-          recipientUid: userId,
-          recipientType: existing.accountType === 'worker' ? 'worker' : 'user',
-          department: 'user_management',
-          eventType: 'account_reactivated',
-          subject: 'SWAS TASKS – Account Reactivated',
-          title: 'Account Reactivated',
-          greeting: `Hello ${displayName},`,
-          bodyText: `Your SWAS TASKS account status is now active. You may access all authorized platform features.`,
-          ctaLabel: 'Open Workspace',
-          ctaUrl: portalUrl,
-          vars: {
-            DISPLAY_NAME: displayName,
-            EMAIL: existing.email,
-            LINK: portalUrl,
-          },
-          sourceRecord: `users/${userId}`,
-          idempotencyKey: `user_activate_${userId}_${now.slice(0, 16)}`,
-          triggeredByUid: req.admin!.uid,
-          triggeredByEmail: req.admin!.email,
-          idToken: req.admin!.idToken,
-        });
-      }
-
-      res.json({ user: updated });
+      res.json({ user: outcome.user, client: outcome.client });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Activate failed' });
+      const msg = err instanceof Error ? err.message : 'Activate failed';
+      res.status(msg.includes('not found') ? 404 : 500).json({ error: msg });
     }
   }
 );
@@ -3051,36 +3276,129 @@ v1Router.post(
         return;
       }
       const now = new Date().toISOString();
-      const updates: Record<string, unknown> = { updatedAt: now };
+      const prevCanonical = resolveCanonicalAccountStatus(existing);
+      const updates: Record<string, unknown> = {
+        updatedAt: now,
+        reviewedAt: now,
+        reviewedByUid: req.admin!.uid,
+        reviewedByEmail: req.admin!.email,
+      };
       if (parsed.data.status) updates.status = parsed.data.status;
       if (parsed.data.verificationStatus) updates.verificationStatus = parsed.data.verificationStatus;
+      if (parsed.data.reason) updates.reviewReason = parsed.data.reason;
+
+      if (parsed.data.status === 'active') {
+        updates.accountStatus = 'APPROVED';
+        updates.approvedAt = now;
+        updates.approvedByUid = req.admin!.uid;
+      } else if (parsed.data.verificationStatus === 'rejected') {
+        updates.accountStatus = 'REJECTED';
+        updates.rejectionReason = parsed.data.reason || 'Verification rejected';
+      } else if (parsed.data.status === 'suspended' || parsed.data.status === 'banned') {
+        updates.accountStatus = 'SUSPENDED';
+      } else if (parsed.data.status === 'pending') {
+        updates.accountStatus = 'PENDING_REVIEW';
+      }
 
       const updated = await firestorePatchFields('users', userId, updates, req.admin!.idToken);
-      await appendAuditLog(req, 'admin', 'UPDATE_USER_STATUS', `users/${userId}`, 'success', updates);
+      const nextCanonical = resolveCanonicalAccountStatus(updated);
+
+      // Keep linked client profile synchronized when user status changes
+      const linkedClient = await firestoreGetDoc('clients', userId, req.admin!.idToken).catch(() => null);
+      if (linkedClient) {
+        const clientSyncPatch: Record<string, unknown> = {
+          updatedAt: now,
+          reviewedAt: now,
+          reviewedByUid: req.admin!.uid,
+          reviewedByEmail: req.admin!.email,
+        };
+        if (parsed.data.status === 'active') {
+          clientSyncPatch.status = 'active';
+          clientSyncPatch.accountStatus = 'APPROVED';
+          clientSyncPatch.approvedAt = now;
+          clientSyncPatch.approvedByUid = req.admin!.uid;
+        } else if (parsed.data.status === 'suspended' || parsed.data.status === 'banned') {
+          clientSyncPatch.status = 'suspended';
+          clientSyncPatch.accountStatus =
+            parsed.data.verificationStatus === 'rejected' ? 'REJECTED' : 'SUSPENDED';
+        } else if (parsed.data.status === 'pending') {
+          clientSyncPatch.status = 'pending';
+          clientSyncPatch.accountStatus = 'PENDING_REVIEW';
+        }
+        if (parsed.data.verificationStatus) {
+          clientSyncPatch.verificationStatus = parsed.data.verificationStatus;
+        }
+        await firestorePatchFields('clients', userId, clientSyncPatch, req.admin!.idToken).catch(() => undefined);
+      }
+
+      await appendAuditLog(req, 'admin', 'UPDATE_USER_STATUS', `users/${userId}`, 'success', {
+        ...updates,
+        previousStatus: prevCanonical,
+        newStatus: nextCanonical,
+        reason: parsed.data.reason || '',
+      });
+
+      if (prevCanonical !== nextCanonical) {
+        const targetRole =
+          existing.accountType === 'hybrid'
+            ? 'hybrid'
+            : existing.accountType === 'client'
+              ? 'client'
+              : 'worker';
+        await recordAccountReviewDecision({
+          idToken: req.admin!.idToken,
+          targetUid: userId,
+          targetEmail: String(existing.email || ''),
+          targetName: String(existing.fullName || 'Member'),
+          targetRole,
+          decision:
+            nextCanonical === 'APPROVED'
+              ? prevCanonical === 'PENDING_REVIEW' || prevCanonical === 'INFO_REQUESTED'
+                ? 'approved'
+                : 'reactivated'
+              : nextCanonical === 'REJECTED'
+                ? 'rejected'
+                : 'suspended',
+          previousStatus: prevCanonical,
+          newStatus: nextCanonical,
+          reason: parsed.data.reason,
+          actorUid: req.admin!.uid,
+          actorEmail: req.admin!.email,
+          actorRole: req.admin!.role,
+          actorType: 'human',
+        });
+      }
 
       if (typeof existing.email === 'string') {
         const displayName = String(existing.fullName || 'Member');
         const portalUrl = `${OFFICIAL_PLATFORM_URL}/${existing.accountType === 'client' ? 'client' : 'worker'}/dashboard`;
+        const isRejectedEvent = parsed.data.verificationStatus === 'rejected';
         const isVerifiedEvent = parsed.data.verificationStatus === 'verified';
         const isSuspendedEvent = parsed.data.status === 'suspended' || parsed.data.status === 'banned';
         const isReactivatedEvent = parsed.data.status === 'active';
-        const eventType = isSuspendedEvent
-          ? 'account_suspended'
+        const eventType = isRejectedEvent
+          ? 'account_rejected'
+          : isSuspendedEvent
+            ? 'account_suspended'
+            : isVerifiedEvent || (isReactivatedEvent && prevCanonical === 'PENDING_REVIEW')
+              ? 'account_approved'
+              : isReactivatedEvent
+                ? 'account_reactivated'
+                : 'account_activated';
+        const subject = isRejectedEvent
+          ? 'SWAS TASKS – Account Verification Rejected'
           : isVerifiedEvent
-          ? 'account_activated'
-          : isReactivatedEvent
-          ? 'account_reactivated'
-          : 'account_activated';
-        const subject = isVerifiedEvent
-          ? 'SWAS TASKS – Identity Verification Approved'
-          : isSuspendedEvent
-          ? `SWAS TASKS – Account ${parsed.data.status === 'banned' ? 'Banned' : 'Suspended'}`
-          : 'SWAS TASKS – Account Status Updated';
-        const bodyText = isVerifiedEvent
-          ? `Your SWAS TASKS account verification has been approved and your account is now verified.`
-          : isSuspendedEvent
-          ? `Your SWAS TASKS account status has been changed to ${parsed.data.status}.${parsed.data.reason ? ` Reason: ${parsed.data.reason}` : ''}`
-          : `Your SWAS TASKS account has been updated (status: ${String(updated.status)}, verification: ${String(updated.verificationStatus)}).`;
+            ? 'SWAS TASKS – Identity Verification Approved'
+            : isSuspendedEvent
+              ? `SWAS TASKS – Account ${parsed.data.status === 'banned' ? 'Banned' : 'Suspended'}`
+              : 'SWAS TASKS – Account Status Updated';
+        const bodyText = isRejectedEvent
+          ? `Your SWAS TASKS account verification was declined.${parsed.data.reason ? ` Reason: ${parsed.data.reason}` : ''}`
+          : isVerifiedEvent
+            ? `Your SWAS TASKS account verification has been approved and your account is now verified.`
+            : isSuspendedEvent
+              ? `Your SWAS TASKS account status has been changed to ${parsed.data.status}.${parsed.data.reason ? ` Reason: ${parsed.data.reason}` : ''}`
+              : `Your SWAS TASKS account has been updated (status: ${String(updated.status)}, verification: ${String(updated.verificationStatus)}).`;
 
         void triggerAutomaticWorkflowEmail({
           toEmail: existing.email,
@@ -3093,12 +3411,13 @@ v1Router.post(
           title: 'Account Update',
           greeting: `Hello ${displayName},`,
           bodyText,
-          ctaLabel: isSuspendedEvent ? 'Contact Support' : 'Open Workspace',
-          ctaUrl: isSuspendedEvent ? `${OFFICIAL_PLATFORM_URL}/contact` : portalUrl,
+          ctaLabel: isSuspendedEvent || isRejectedEvent ? 'Contact Support' : 'Open Workspace',
+          ctaUrl: isSuspendedEvent || isRejectedEvent ? `${OFFICIAL_PLATFORM_URL}/support-portal` : portalUrl,
           vars: {
             DISPLAY_NAME: displayName,
             EMAIL: existing.email,
-            LINK: isSuspendedEvent ? `${OFFICIAL_PLATFORM_URL}/contact` : portalUrl,
+            REJECTION_REASON: parsed.data.reason || 'Administrative review update',
+            LINK: isSuspendedEvent || isRejectedEvent ? `${OFFICIAL_PLATFORM_URL}/support-portal` : portalUrl,
           },
           sourceRecord: `users/${userId}`,
           idempotencyKey: `user_status_${userId}_${JSON.stringify(updates)}_${now.slice(0, 16)}`,
@@ -3171,50 +3490,147 @@ v1Router.post(
         return;
       }
       const now = new Date().toISOString();
-      const updates: Record<string, unknown> = { updatedAt: now };
+      const prevCanonical = resolveCanonicalAccountStatus(existing);
+      const updates: Record<string, unknown> = {
+        updatedAt: now,
+        reviewedAt: now,
+        reviewedByUid: req.admin!.uid,
+        reviewedByEmail: req.admin!.email,
+      };
       if (parsed.data.status) updates.status = parsed.data.status;
       if (parsed.data.verificationStatus) updates.verificationStatus = parsed.data.verificationStatus;
+      if (parsed.data.reason) updates.reviewReason = parsed.data.reason;
+      if (parsed.data.status === 'active') {
+        updates.accountStatus = 'APPROVED';
+        updates.approvedAt = now;
+        updates.approvedByUid = req.admin!.uid;
+      } else if (parsed.data.verificationStatus === 'rejected') {
+        updates.accountStatus = 'REJECTED';
+        updates.rejectionReason = parsed.data.reason || 'Client verification rejected';
+      } else if (parsed.data.status === 'suspended' || parsed.data.status === 'restricted') {
+        updates.accountStatus = 'SUSPENDED';
+      } else if (parsed.data.status === 'pending') {
+        updates.accountStatus = 'PENDING_REVIEW';
+      }
 
       const updated = await firestorePatchFields('clients', clientId, updates, req.admin!.idToken);
-      await appendAuditLog(req, 'client', 'UPDATE_CLIENT_STATUS', `clients/${clientId}`, 'success', updates);
+      const nextCanonical = resolveCanonicalAccountStatus(updated);
+
+      // Sync linked user profile when ownerUid matches
+      const ownerUid = String(existing.ownerUid || clientId);
+      const linkedUser = await firestoreGetDoc('users', ownerUid, req.admin!.idToken).catch(() => null);
+      if (linkedUser) {
+        const userPatch: Record<string, unknown> = {
+          updatedAt: now,
+          reviewedAt: now,
+          reviewedByUid: req.admin!.uid,
+          reviewedByEmail: req.admin!.email,
+        };
+        if (parsed.data.status === 'active') {
+          userPatch.status = 'active';
+          userPatch.accountStatus = 'APPROVED';
+          userPatch.approvedAt = now;
+          userPatch.approvedByUid = req.admin!.uid;
+        } else if (parsed.data.status === 'suspended' || parsed.data.status === 'restricted') {
+          userPatch.status = 'suspended';
+          userPatch.accountStatus =
+            parsed.data.verificationStatus === 'rejected' ? 'REJECTED' : 'SUSPENDED';
+        } else if (parsed.data.status === 'pending') {
+          userPatch.status = 'pending';
+          userPatch.accountStatus = 'PENDING_REVIEW';
+        }
+        if (parsed.data.verificationStatus) {
+          userPatch.verificationStatus = parsed.data.verificationStatus;
+        }
+        if (parsed.data.reason) {
+          userPatch.reviewReason = parsed.data.reason;
+        }
+        await firestorePatchFields('users', ownerUid, userPatch, req.admin!.idToken).catch(() => undefined);
+      }
+
+      await appendAuditLog(req, 'client', 'UPDATE_CLIENT_STATUS', `clients/${clientId}`, 'success', {
+        ...updates,
+        previousStatus: prevCanonical,
+        newStatus: nextCanonical,
+        reason: parsed.data.reason || '',
+      });
+
+      if (prevCanonical !== nextCanonical) {
+        await recordAccountReviewDecision({
+          idToken: req.admin!.idToken,
+          targetUid: ownerUid,
+          targetEmail: String(existing.email || ''),
+          targetName: String(existing.name || existing.companyName || 'Client'),
+          targetRole: 'client',
+          decision:
+            nextCanonical === 'APPROVED'
+              ? prevCanonical === 'PENDING_REVIEW' || prevCanonical === 'INFO_REQUESTED'
+                ? 'approved'
+                : 'reactivated'
+              : nextCanonical === 'REJECTED'
+                ? 'rejected'
+                : 'suspended',
+          previousStatus: prevCanonical,
+          newStatus: nextCanonical,
+          reason: parsed.data.reason,
+          actorUid: req.admin!.uid,
+          actorEmail: req.admin!.email,
+          actorRole: req.admin!.role,
+          actorType: 'human',
+        });
+      }
 
       if (typeof existing.email === 'string') {
         const displayName = String(existing.name || existing.companyName || 'Client');
+        const isRejected = parsed.data.verificationStatus === 'rejected';
         const isVerified = parsed.data.verificationStatus === 'verified';
         const isRestricted = parsed.data.status === 'restricted' || parsed.data.status === 'suspended';
         const isReactivated = parsed.data.status === 'active';
         void triggerAutomaticWorkflowEmail({
           toEmail: existing.email,
           recipientName: displayName,
-          recipientUid: String(existing.ownerUid || clientId),
+          recipientUid: ownerUid,
           recipientType: 'client',
           department: 'client_management',
-          eventType: isRestricted
-            ? 'account_suspended'
-            : isVerified
-            ? 'account_activated'
-            : isReactivated
-            ? 'account_reactivated'
-            : 'account_activated',
-          subject: isVerified
-            ? 'SWAS TASKS – Client Account Verified'
+          eventType: isRejected
+            ? 'account_rejected'
             : isRestricted
-            ? `SWAS TASKS – Client Account ${parsed.data.status === 'suspended' ? 'Suspended' : 'Restricted'}`
-            : 'SWAS TASKS – Client Profile Updated',
+              ? 'account_suspended'
+              : isVerified || (isReactivated && prevCanonical === 'PENDING_REVIEW')
+                ? 'account_approved'
+                : isReactivated
+                  ? 'account_reactivated'
+                  : 'account_activated',
+          subject: isRejected
+            ? 'SWAS TASKS – Client Account Verification Declined'
+            : isVerified
+              ? 'SWAS TASKS – Client Account Verified'
+              : isRestricted
+                ? `SWAS TASKS – Client Account ${parsed.data.status === 'suspended' ? 'Suspended' : 'Restricted'}`
+                : 'SWAS TASKS – Client Profile Updated',
           title: 'Client Account Notice',
           greeting: `Hello ${displayName},`,
-          bodyText: isVerified
-            ? 'Your SWAS TASKS client profile has been verified. You can now publish tasks and manage assignments.'
-            : isRestricted
-            ? `Your SWAS TASKS client account has been placed under '${parsed.data.status}' status.${parsed.data.reason ? ` Note: ${parsed.data.reason}` : ''}`
-            : `Your SWAS TASKS client profile status is now '${String(updated.status)}' (verification: ${String(updated.verificationStatus)}).`,
-          ctaLabel: isRestricted ? 'Contact Support' : 'Open Client Dashboard',
-          ctaUrl: isRestricted ? `${OFFICIAL_PLATFORM_URL}/contact` : `${OFFICIAL_PLATFORM_URL}/client/dashboard`,
+          bodyText: isRejected
+            ? `Your SWAS TASKS client account verification was declined.${parsed.data.reason ? ` Reason: ${parsed.data.reason}` : ''}`
+            : isVerified
+              ? 'Your SWAS TASKS client profile has been verified. You can now publish tasks and manage assignments.'
+              : isRestricted
+                ? `Your SWAS TASKS client account has been placed under '${parsed.data.status}' status.${parsed.data.reason ? ` Note: ${parsed.data.reason}` : ''}`
+                : `Your SWAS TASKS client profile status is now '${String(updated.status)}' (verification: ${String(updated.verificationStatus)}).`,
+          ctaLabel: isRestricted || isRejected ? 'Contact Support' : 'Open Client Dashboard',
+          ctaUrl:
+            isRestricted || isRejected
+              ? `${OFFICIAL_PLATFORM_URL}/support-portal`
+              : `${OFFICIAL_PLATFORM_URL}/client/dashboard`,
           vars: {
             DISPLAY_NAME: displayName,
             CLIENT_NAME: displayName,
             EMAIL: existing.email,
-            LINK: isRestricted ? `${OFFICIAL_PLATFORM_URL}/contact` : `${OFFICIAL_PLATFORM_URL}/client/dashboard`,
+            REJECTION_REASON: parsed.data.reason || 'Administrative review update',
+            LINK:
+              isRestricted || isRejected
+                ? `${OFFICIAL_PLATFORM_URL}/support-portal`
+                : `${OFFICIAL_PLATFORM_URL}/client/dashboard`,
           },
           sourceRecord: `clients/${clientId}`,
           idempotencyKey: `client_status_${clientId}_${JSON.stringify(updates)}_${now.slice(0, 16)}`,
@@ -8593,7 +9009,7 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
       const rawAccountType = String(userDoc.accountType || userDoc.role || 'worker').toLowerCase();
       const isHybrid = rawAccountType === 'hybrid';
       const role: 'client' | 'worker' = rawAccountType === 'client' ? 'client' : 'worker';
-      const status = String(userDoc.status || 'active');
+      const canonicalStatus = resolveCanonicalAccountStatus(userDoc);
       const clientDoc =
         role === 'client' || isHybrid
           ? await firestoreGetDoc('clients', decoded.uid, idToken).catch(() => null)
@@ -8606,6 +9022,14 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
           department: null,
           permissions: [],
           accountStatus: 'email_unverified',
+          canonicalStatus,
+          requestedAccountType:
+            (userDoc.requestedAccountType as 'client' | 'worker' | 'hybrid' | undefined) ||
+            (rawAccountType as 'client' | 'worker' | 'hybrid'),
+          registrationDate:
+            typeof userDoc.registrationDate === 'string'
+              ? userDoc.registrationDate
+              : String(userDoc.createdAt || ''),
           verificationStatus: String(userDoc.verificationStatus || 'pending'),
           emailVerified: false,
           redirectTo: '/login',
@@ -8616,22 +9040,41 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         return;
       }
 
-      if (status !== 'active') {
+      if (!isApprovedAccountDoc(userDoc)) {
+        const statusMsg =
+          canonicalStatus === 'PENDING_REVIEW'
+            ? 'Your registration has been received and is pending administrator review before workspace access is enabled.'
+            : canonicalStatus === 'INFO_REQUESTED'
+              ? 'An administrator requested additional information before approving your account.'
+              : canonicalStatus === 'REJECTED'
+                ? 'Your account registration was not approved by administration.'
+                : 'Your account is currently suspended. Contact SWAS TASKS support for assistance.';
         res.json({
           success: false,
           role,
           department: null,
           permissions: [],
-          accountStatus: status,
-          verificationStatus: String(userDoc.verificationStatus || 'verified'),
+          accountStatus: canonicalStatus,
+          canonicalStatus,
+          requestedAccountType:
+            (userDoc.requestedAccountType as 'client' | 'worker' | 'hybrid' | undefined) ||
+            (rawAccountType as 'client' | 'worker' | 'hybrid'),
+          registrationDate:
+            typeof userDoc.registrationDate === 'string'
+              ? userDoc.registrationDate
+              : String(userDoc.createdAt || ''),
+          verificationStatus: String(userDoc.verificationStatus || 'pending'),
+          rejectionReason:
+            typeof userDoc.rejectionReason === 'string' ? userDoc.rejectionReason : undefined,
+          reviewReason:
+            typeof userDoc.reviewReason === 'string' ? userDoc.reviewReason : undefined,
+          infoRequestMessage:
+            typeof userDoc.infoRequestMessage === 'string' ? userDoc.infoRequestMessage : undefined,
+          infoResponseMessage:
+            typeof userDoc.infoResponseMessage === 'string' ? userDoc.infoResponseMessage : undefined,
           emailVerified,
           redirectTo: '/login',
-          error:
-            status === 'pending'
-              ? 'Your account is currently awaiting activation.'
-              : status === 'recovery_requested'
-              ? 'Account recovery is currently in progress. Contact support if needed.'
-              : `Your account is ${status}. Contact SWAS TASKS support for assistance.`,
+          error: statusMsg,
           profile: userDoc,
           clientProfile: clientDoc,
         });
@@ -8641,6 +9084,9 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
       const userPatch: Record<string, unknown> = { lastLoginAt: now, updatedAt: now };
       if (userDoc.verificationStatus !== 'verified') {
         userPatch.verificationStatus = 'verified';
+      }
+      if (!userDoc.accountStatus) {
+        userPatch.accountStatus = 'APPROVED';
       }
       void firestorePatchFields('users', decoded.uid, userPatch, idToken).catch(() => undefined);
 
@@ -8678,20 +9124,25 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         idToken,
       });
 
-      void finalUserDoc;
-      void finalClientDoc;
-
       res.json({
         success: true,
         role,
         department: null,
         permissions: [],
         accountStatus: 'active',
+        canonicalStatus: 'APPROVED',
+        requestedAccountType:
+          (finalUserDoc.requestedAccountType as 'client' | 'worker' | 'hybrid' | undefined) ||
+          (rawAccountType as 'client' | 'worker' | 'hybrid'),
+        registrationDate:
+          typeof finalUserDoc.registrationDate === 'string'
+            ? finalUserDoc.registrationDate
+            : String(finalUserDoc.createdAt || ''),
         verificationStatus: 'verified',
         emailVerified: true,
         redirectTo: role === 'client' ? '/client/dashboard' : '/worker/dashboard',
-        profile: { ...userDoc, verificationStatus: 'verified' },
-        clientProfile: clientDoc ? { ...clientDoc, verificationStatus: 'verified' } : null,
+        profile: { ...finalUserDoc, verificationStatus: 'verified' },
+        clientProfile: finalClientDoc ? { ...finalClientDoc, verificationStatus: 'verified' } : null,
       });
       return;
     }
@@ -8699,7 +9150,8 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
     // 3. Fallback check clients collection in case a client record exists without users/{uid}
     const orphanClient = await firestoreGetDoc('clients', decoded.uid, idToken).catch(() => null);
     if (orphanClient) {
-      const status = String(orphanClient.status || 'active');
+      const canonicalStatus = resolveCanonicalAccountStatus(orphanClient);
+      const isApproved = isApprovedAccountDoc(orphanClient);
       if (!emailVerified) {
         res.json({
           success: false,
@@ -8707,6 +9159,12 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
           department: null,
           permissions: [],
           accountStatus: 'email_unverified',
+          canonicalStatus,
+          requestedAccountType: 'client',
+          registrationDate:
+            typeof orphanClient.registrationDate === 'string'
+              ? orphanClient.registrationDate
+              : String(orphanClient.createdAt || ''),
           verificationStatus: String(orphanClient.verificationStatus || 'pending'),
           emailVerified: false,
           redirectTo: '/login',
@@ -8717,7 +9175,8 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
             fullName: String(orphanClient.name || decoded.name || 'Client'),
             accountType: 'client',
             role: 'client',
-            status,
+            status: String(orphanClient.status || 'pending'),
+            accountStatus: canonicalStatus,
             verificationStatus: String(orphanClient.verificationStatus || 'pending'),
             createdAt: String(orphanClient.createdAt || now),
             updatedAt: String(orphanClient.updatedAt || now),
@@ -8727,7 +9186,7 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         return;
       }
 
-      if (status === 'active' && orphanClient.verificationStatus !== 'verified') {
+      if (isApproved && orphanClient.verificationStatus !== 'verified') {
         void firestorePatchFields(
           'clients',
           decoded.uid,
@@ -8737,22 +9196,50 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
       }
 
       res.json({
-        success: status === 'active',
+        success: isApproved,
         role: 'client',
         department: null,
         permissions: [],
-        accountStatus: status,
-        verificationStatus: status === 'active' ? 'verified' : String(orphanClient.verificationStatus || 'verified'),
+        accountStatus: isApproved ? 'active' : canonicalStatus,
+        canonicalStatus,
+        requestedAccountType: 'client',
+        registrationDate:
+          typeof orphanClient.registrationDate === 'string'
+            ? orphanClient.registrationDate
+            : String(orphanClient.createdAt || ''),
+        verificationStatus: isApproved ? 'verified' : String(orphanClient.verificationStatus || 'pending'),
+        rejectionReason:
+          typeof orphanClient.rejectionReason === 'string' ? orphanClient.rejectionReason : undefined,
+        reviewReason:
+          typeof orphanClient.reviewReason === 'string' ? orphanClient.reviewReason : undefined,
+        infoRequestMessage:
+          typeof orphanClient.infoRequestMessage === 'string'
+            ? orphanClient.infoRequestMessage
+            : undefined,
+        infoResponseMessage:
+          typeof orphanClient.infoResponseMessage === 'string'
+            ? orphanClient.infoResponseMessage
+            : undefined,
         emailVerified: true,
-        redirectTo: status === 'active' ? '/client/dashboard' : '/login',
+        redirectTo: isApproved ? '/client/dashboard' : '/login',
+        error: isApproved
+          ? undefined
+          : canonicalStatus === 'PENDING_REVIEW'
+            ? 'Your client registration is pending administrator review.'
+            : canonicalStatus === 'INFO_REQUESTED'
+              ? 'An administrator requested additional information for your client account.'
+              : canonicalStatus === 'REJECTED'
+                ? 'Your client account application was rejected.'
+                : 'Your client account is currently suspended.',
         profile: {
           uid: decoded.uid,
           email: String(orphanClient.email || email),
           fullName: String(orphanClient.name || decoded.name || 'Client'),
           accountType: 'client',
           role: 'client',
-          status,
-          verificationStatus: status === 'active' ? 'verified' : String(orphanClient.verificationStatus || 'verified'),
+          status: String(orphanClient.status || 'pending'),
+          accountStatus: canonicalStatus,
+          verificationStatus: isApproved ? 'verified' : String(orphanClient.verificationStatus || 'pending'),
           createdAt: String(orphanClient.createdAt || now),
           updatedAt: String(orphanClient.updatedAt || now),
         },
@@ -8903,11 +9390,13 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
       region: parsed.data.region,
       town: parsed.data.town,
       accountType,
+      requestedAccountType: accountType,
       role: accountType,
-      status: 'active',
-      accountStatus: 'active',
+      status: 'pending',
+      accountStatus: 'PENDING_REVIEW',
       verificationStatus,
       emailVerified: Boolean(decoded.email_verified),
+      registrationDate: now,
       rating: 0,
       completedTasks: 0,
       reportCount: 0,
@@ -8954,8 +9443,10 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
           town: parsed.data.town,
           businessDescription: parsed.data.businessDescription,
           accountTier: parsed.data.businessName ? parsed.data.accountTier : 'individual',
-          status: 'active',
+          status: 'pending',
+          accountStatus: 'PENDING_REVIEW',
           verificationStatus,
+          registrationDate: now,
           totalProjects: 0,
           openComplaints: 0,
           createdAt: now,
@@ -8963,16 +9454,6 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
         },
         idToken
       );
-
-      const ownReferral = await ensureClientReferralProfile({
-        uid: decoded.uid,
-        fullName,
-        idToken,
-      }).catch(() => null);
-      if (ownReferral) {
-        savedUser = { ...savedUser, referralCode: ownReferral.referralCode };
-        savedClient = { ...savedClient, referralCode: ownReferral.referralCode };
-      }
 
       if (parsed.data.referralCode) {
         const attrRes = await attributeClientReferral({
@@ -9024,80 +9505,253 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
         notificationId: notifId,
         department: accountType === 'client' ? 'client_management' : 'user_management',
         type: accountType === 'client' ? 'client_registration' : 'user_registration',
-        title: accountType === 'client' ? 'New Client Registered' : 'New Worker Registered',
-        message: `${fullName} (${email}) joined SWAS TASKS as a ${accountType} from ${parsed.data.town}, ${parsed.data.country}.`,
+        title:
+          accountType === 'client'
+            ? 'New Client Pending Approval'
+            : accountType === 'hybrid'
+              ? 'New Hybrid Account Pending Approval'
+              : 'New Worker Pending Approval',
+        message: `${fullName} (${email}) registered as ${accountType} from ${parsed.data.town}, ${parsed.data.country} and is awaiting administrator review.`,
         read: false,
         createdAt: now,
       },
       idToken
     ).catch(() => undefined);
 
-    const evtId = `evt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    await firestoreSetDoc(
-      'activity_logs',
-      evtId,
-      {
-        eventId: evtId,
-        category: accountType === 'client' ? 'client' : 'worker',
-        actorId: decoded.uid,
-        actorEmail: email,
-        actorRole: accountType,
-        action: 'PUBLIC_USER_REGISTERED',
-        affectedRecord: `users/${decoded.uid}`,
-        result: 'success',
-        metadata: {
-          accountType,
-          country: parsed.data.country,
-          region: parsed.data.region,
-          ...(parsed.data.referralCode ? { referralCodeAttempted: parsed.data.referralCode } : {}),
-        },
-        createdAt: now,
+    await recordAccountReviewDecision({
+      idToken,
+      targetUid: decoded.uid,
+      targetEmail: email,
+      targetName: fullName,
+      targetRole: accountType,
+      decision: 'registered',
+      previousStatus: 'UNREGISTERED',
+      newStatus: 'PENDING_REVIEW',
+      reason: `Self-registration submitted (${accountType})`,
+      actorUid: decoded.uid,
+      actorEmail: email,
+      actorRole: accountType,
+      actorType: 'human',
+    });
+
+    await recordWorkflowAudit({
+      idToken,
+      category: accountType === 'client' ? 'client' : 'worker',
+      actorId: decoded.uid,
+      actorEmail: email,
+      actorRole: accountType,
+      actorType: 'human',
+      action: 'PUBLIC_USER_REGISTERED',
+      affectedRecord: `users/${decoded.uid}`,
+      previousStatus: 'UNREGISTERED',
+      newStatus: 'PENDING_REVIEW',
+      reason: `Self-registration submitted for ${accountType} account review`,
+      result: 'success',
+      correlationId: (req as { correlationId?: string }).correlationId,
+      metadata: {
+        accountType,
+        country: parsed.data.country,
+        region: parsed.data.region,
+        ...(parsed.data.referralCode ? { referralCodeAttempted: parsed.data.referralCode } : {}),
       },
-      idToken
-    ).catch(() => undefined);
+    });
 
     const emailRecipientType: 'client' | 'worker' = accountType === 'client' ? 'client' : 'worker';
 
-    void sendPlatformEmail({
+    void triggerAutomaticWorkflowEmail({
       toEmail: email,
       recipientName: fullName,
       recipientUid: decoded.uid,
       recipientType: emailRecipientType,
-      scope: 'public_website',
-      department: 'platform_settings',
-      kind: 'automatic',
-      eventType: 'welcome_user',
-      subject: `Welcome to SWAS TASKS, ${parsed.data.firstName}`,
-      title: `Your ${accountType === 'client' ? 'Client' : accountType === 'hybrid' ? 'Hybrid Client & Worker' : 'Worker'} Account Is Ready`,
+      department: 'user_management',
+      eventType: 'account_pending_review',
+      subject: `SWAS TASKS – Registration Received (${parsed.data.firstName})`,
+      title: 'Registration Received — Pending Administrator Review',
       greeting: `Hello ${fullName},`,
-      bodyText:
-        accountType === 'client'
-          ? 'Your SWAS TASKS Client account has been created. You can now post tasks, review worker bids, and manage project deliverables.'
-          : accountType === 'hybrid'
-            ? 'Your SWAS TASKS Hybrid account has been created. You can manage client tasks and also browse published jobs, submit proposals, and manage your KES wallet.'
-            : 'Your SWAS TASKS Worker account has been created. You can now browse published tasks, submit bids, and manage your KES wallet.',
-      ctaLabel: accountType === 'client' ? 'Open Client Dashboard' : 'Open Worker Dashboard',
-      ctaUrl: `${OFFICIAL_PLATFORM_URL}/${accountType === 'client' ? 'client' : 'worker'}/dashboard`,
+      bodyText: `Thank you for registering with SWAS TASKS as a ${accountType}. Your account is currently PENDING_REVIEW by our Administration team. You will receive an email update as soon as your account is approved or if additional clarification is requested.`,
+      ctaLabel: 'Check Registration Status',
+      ctaUrl: `${OFFICIAL_PLATFORM_URL}/login`,
       vars: {
         DISPLAY_NAME: fullName,
         EMAIL: email,
-        LINK: `${OFFICIAL_PLATFORM_URL}/${accountType === 'client' ? 'client' : 'worker'}/dashboard`,
+        INVITATION_ROLE: accountType,
+        LINK: `${OFFICIAL_PLATFORM_URL}/login`,
       },
+      sourceRecord: `users/${decoded.uid}`,
+      idempotencyKey: `acct_pending_review_${decoded.uid}`,
       triggeredByUid: decoded.uid,
+      triggeredByEmail: email,
       idToken,
-      persistLog: true,
     }).catch(() => undefined);
+
+    // Notify Super Admins / User Management reviewers if active admin session token is cached
+    const cachedToken = getCachedAdminIdToken();
+    if (cachedToken) {
+      void listActiveReviewAdmins(cachedToken)
+        .then((admins) => {
+          for (const adm of admins.slice(0, 5)) {
+            const adminEmail = typeof adm.email === 'string' ? adm.email : '';
+            if (!adminEmail || !adminEmail.includes('@')) continue;
+            void triggerAutomaticWorkflowEmail({
+              toEmail: adminEmail,
+              recipientName: String(adm.displayName || 'Administrator'),
+              recipientUid: String(adm.uid || ''),
+              recipientType: 'admin',
+              department: 'user_management',
+              eventType: 'admin_pending_registration_alert',
+              subject: `SWAS TASKS Control Centre – New Registration Pending Review (${fullName})`,
+              title: 'New Account Awaiting Review',
+              greeting: `Hello ${String(adm.displayName || 'Administrator')},`,
+              bodyText: `${fullName} (${email}) registered as a ${accountType} from ${parsed.data.town}, ${parsed.data.country} and requires account approval in the Control Centre.`,
+              ctaLabel: 'Open Account Approvals',
+              ctaUrl: `${OFFICIAL_PLATFORM_URL}/control-centre#/user_management/account_approvals`,
+              vars: {
+                DISPLAY_NAME: String(adm.displayName || 'Administrator'),
+                EMAIL: email,
+                INVITATION_ROLE: accountType,
+                LINK: `${OFFICIAL_PLATFORM_URL}/control-centre#/user_management/account_approvals`,
+              },
+              sourceRecord: `users/${decoded.uid}`,
+              idempotencyKey: `admin_pending_reg_${decoded.uid}_${String(adm.uid || adminEmail)}`,
+              triggeredByUid: decoded.uid,
+              triggeredByEmail: email,
+              idToken: cachedToken,
+            }).catch(() => undefined);
+          }
+        })
+        .catch(() => undefined);
+    }
 
     res.status(201).json({
       success: true,
+      pendingReview: true,
+      accountStatus: 'PENDING_REVIEW',
       role: accountType,
-      redirectTo: accountType === 'client' ? '/client/dashboard' : '/worker/dashboard',
+      redirectTo: '/login',
       profile: savedUser,
       clientProfile: savedClient,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Public registration failed.';
     res.status(500).json({ error: message });
+  }
+});
+
+const reviewResponseSchema = z.object({
+  message: z.string().trim().min(5).max(1500),
+});
+
+v1Router.post('/auth/submit-review-response', authAttemptRateLimiter, async (req, res: Response) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Authorization Bearer token required.' });
+    return;
+  }
+  const parsed = reviewResponseSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please enter a clear response message (at least 5 characters).' });
+    return;
+  }
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  try {
+    const decoded = await verifyFirebaseIdToken(idToken);
+    const [userDoc, clientDoc] = await Promise.all([
+      firestoreGetDoc('users', decoded.uid, idToken).catch(() => null),
+      firestoreGetDoc('clients', decoded.uid, idToken).catch(() => null),
+    ]);
+    if (!userDoc && !clientDoc) {
+      res.status(404).json({ error: 'Account record not found.' });
+      return;
+    }
+    const primary = userDoc || clientDoc;
+    const prevStatus = resolveCanonicalAccountStatus(primary);
+    if (prevStatus !== 'INFO_REQUESTED' && prevStatus !== 'PENDING_REVIEW') {
+      res.status(409).json({
+        error: `Account status is currently '${prevStatus}'. Additional information can only be submitted during review.`,
+      });
+      return;
+    }
+    const now = new Date().toISOString();
+    const patch = {
+      status: 'pending',
+      accountStatus: 'PENDING_REVIEW',
+      infoResponseMessage: parsed.data.message,
+      infoRespondedAt: now,
+      updatedAt: now,
+    };
+    const updatedUser = userDoc
+      ? await firestorePatchFields('users', decoded.uid, patch, idToken)
+      : null;
+    const updatedClient = clientDoc
+      ? await firestorePatchFields('clients', decoded.uid, patch, idToken).catch(() => null)
+      : null;
+
+    const rawAcct = String(
+      userDoc?.accountType || userDoc?.role || (clientDoc ? 'client' : 'worker')
+    ).toLowerCase();
+    const targetRole: 'worker' | 'client' | 'hybrid' =
+      rawAcct === 'hybrid' ? 'hybrid' : rawAcct === 'client' ? 'client' : 'worker';
+    const email = String(userDoc?.email || clientDoc?.email || decoded.email || '').toLowerCase();
+    const fullName = String(userDoc?.fullName || clientDoc?.name || decoded.name || 'Member');
+
+    await recordAccountReviewDecision({
+      idToken,
+      targetUid: decoded.uid,
+      targetEmail: email,
+      targetName: fullName,
+      targetRole,
+      decision: 'info_submitted',
+      previousStatus: prevStatus,
+      newStatus: 'PENDING_REVIEW',
+      messageToUser: parsed.data.message,
+      actorUid: decoded.uid,
+      actorEmail: email,
+      actorRole: targetRole,
+      actorType: 'human',
+    });
+
+    await recordWorkflowAudit({
+      idToken,
+      category: targetRole === 'client' ? 'client' : 'user',
+      actorId: decoded.uid,
+      actorEmail: email,
+      actorRole: targetRole,
+      actorType: 'human',
+      action: 'ACCOUNT_INFO_RESUBMITTED',
+      affectedRecord: `users/${decoded.uid}`,
+      previousStatus: prevStatus,
+      newStatus: 'PENDING_REVIEW',
+      reason: parsed.data.message.slice(0, 300),
+      result: 'success',
+      correlationId: (req as { correlationId?: string }).correlationId,
+    });
+
+    const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    await firestoreSetDoc(
+      'notifications',
+      notifId,
+      {
+        notificationId: notifId,
+        department: targetRole === 'client' ? 'client_management' : 'user_management',
+        type: targetRole === 'client' ? 'client_registration' : 'user_registration',
+        title: 'Applicant Submitted Clarification',
+        message: `${fullName} (${email}) responded to the additional information request and returned to PENDING_REVIEW.`,
+        read: false,
+        createdAt: now,
+      },
+      idToken
+    ).catch(() => undefined);
+
+    res.json({
+      success: true,
+      accountStatus: 'PENDING_REVIEW',
+      profile: updatedUser,
+      clientProfile: updatedClient,
+    });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : 'Failed to submit clarification response.',
+    });
   }
 });
 
@@ -11038,37 +11692,178 @@ v1Router.post(
       return;
     }
     try {
-      const result = await executeVercelRollback(parsed.data.deploymentId);
+      const result = await executeVercelRollback({ deploymentId: parsed.data.deploymentId });
+      await recordRollbackInManifest({
+        adminUid: req.admin!.uid,
+        adminEmail: req.admin!.email,
+        adminIdToken: req.admin!.idToken,
+        deploymentId: result.deploymentId,
+        status: result.status,
+        note: result.detail,
+      }).catch(() => undefined);
       await appendAuditLog(
         req,
         'system',
         'VERCEL_PRODUCTION_ROLLBACK',
         `vercel_deployments/${parsed.data.deploymentId}`,
-        result.ok ? 'success' : 'failure',
+        'success',
         {
-          deploymentId: parsed.data.deploymentId,
-          promotedUrl: result.promotedUrl || null,
-          error: result.error || null,
+          deploymentId: result.deploymentId,
+          promotedUrl: result.targetUrl,
+          status: result.status,
         }
       );
-      if (!result.ok) {
-        res.status(result.error?.includes('Not Configured') ? 503 : 502).json({
-          ok: false,
-          error: result.error || 'Vercel rollback failed.',
-        });
-        return;
-      }
-      res.json(result);
+      res.json({
+        ok: true,
+        deploymentId: result.deploymentId,
+        promotedUrl: result.targetUrl,
+        message: result.detail,
+      });
     } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Failed to execute rollback.',
+      const message = err instanceof Error ? err.message : 'Failed to execute rollback.';
+      await appendAuditLog(
+        req,
+        'system',
+        'VERCEL_PRODUCTION_ROLLBACK',
+        `vercel_deployments/${parsed.data.deploymentId}`,
+        'failed',
+        {
+          deploymentId: parsed.data.deploymentId,
+          error: message,
+        }
+      );
+      res.status(message.includes('VERCEL_TOKEN') ? 503 : 502).json({
+        ok: false,
+        error: message,
       });
     }
   }
 );
 
+// --- Centralized Release Governance & Version Manifest (Super Admin) ---
+v1Router.get(
+  '/admin/releases',
+  requireAdminAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const overview = await getAdminReleasesOverview(req.admin!.idToken);
+      res.json(overview);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load release manifest.',
+      });
+    }
+  }
+);
 
+const publishReleaseSchema = z.object({
+  version: z.string().trim().min(1).max(64).optional(),
+  commitSha: z.string().trim().max(64).nullable().optional(),
+  branch: z.string().trim().min(1).max(80).optional(),
+  releaseNotes: z.string().trim().min(3).max(1000),
+  vercelDeploymentId: z.string().trim().max(128).nullable().optional(),
+});
 
+v1Router.post(
+  '/admin/releases/publish',
+  requireAdminAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = publishReleaseSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: 'Release notes (3-1000 chars) are required to publish a live release update.',
+        details: parsed.error.flatten(),
+      });
+      return;
+    }
+    try {
+      const published = await publishVerifiedRelease({
+        adminUid: req.admin!.uid,
+        adminEmail: req.admin!.email,
+        adminIdToken: req.admin!.idToken,
+        version: parsed.data.version,
+        commitSha: parsed.data.commitSha,
+        branch: parsed.data.branch,
+        releaseNotes: parsed.data.releaseNotes,
+        vercelDeploymentId: parsed.data.vercelDeploymentId,
+        source: 'manual_publish',
+      });
+      await appendAuditLog(
+        req,
+        'system',
+        'PLATFORM_RELEASE_PUBLISHED',
+        `system_releases/${published.release.releaseId}`,
+        'success',
+        {
+          version: published.manifest.currentVersion,
+          previousVersion: published.manifest.previousVersion,
+          commitSha: published.manifest.commitSha,
+        }
+      );
+      res.status(201).json(published);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to publish release manifest.';
+      res.status(msg.includes('Only READY') ? 409 : 500).json({ error: msg });
+    }
+  }
+);
 
+v1Router.post(
+  '/admin/releases/sync-vercel',
+  requireAdminAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const result = await syncReleaseManifestFromVercel({
+        adminUid: req.admin!.uid,
+        adminEmail: req.admin!.email,
+        adminIdToken: req.admin!.idToken,
+      });
+      await appendAuditLog(
+        req,
+        'system',
+        'PLATFORM_RELEASE_SYNCED',
+        'platform_settings/release_manifest',
+        result.synced ? 'success' : 'failed',
+        {
+          currentVersion: result.manifest.currentVersion,
+          deploymentStatus: result.manifest.deploymentStatus,
+          failedCount: result.manifest.failedDeployments.length,
+        }
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to synchronize Vercel releases.',
+      });
+    }
+  }
+);
 
+// --- Super Admin Sanitized Database Backup Snapshot Export ---
+v1Router.get(
+  '/admin/system-backup/export',
+  requireAdminAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const snapshot = await buildSystemBackupSnapshot(req.admin!.idToken, req.admin!.email);
+      await appendAuditLog(req, 'system', 'SYSTEM_BACKUP_EXPORTED', 'platform_backup/snapshot', 'success', {
+        counts: snapshot.counts,
+      });
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="swas-tasks-backup-${new Date().toISOString().slice(0, 10)}.json"`
+      );
+      res.json(snapshot);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to generate database backup snapshot.',
+      });
+    }
+  }
+);
 

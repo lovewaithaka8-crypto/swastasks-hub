@@ -18,6 +18,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import {
   addClientPayoutMethod,
   cancelClientWithdrawalRequest,
@@ -25,6 +26,7 @@ import {
   deleteClientPayoutMethodApi,
   fetchClientFinanceOverview,
   previewClientWithdrawalFee,
+  subscribeFilteredCollection,
   updateClientPayoutMethodApi,
   verifyClientPayoutMethodApi,
   type ClientFinanceOverviewResponse,
@@ -35,6 +37,7 @@ import type {
   ClientWithdrawalRequest,
   InstitutionAvailabilityStatus,
   PayoutInstitutionRecord,
+  WalletRecord,
 } from '../../types/admin';
 import { InstitutionLogo } from './InstitutionLogo';
 
@@ -121,6 +124,8 @@ export const ClientPayoutHub: React.FC<ClientPayoutHubProps> = ({
   onNavigateTab,
   platformFeePercent = 10,
 }) => {
+  const { firebaseUser } = useAuth();
+  const uid = firebaseUser?.uid || '';
   const [countryCode, setCountryCode] = useState<string>('KE');
   const [hasInitializedCountry, setHasInitializedCountry] = useState(false);
   const [data, setData] = useState<ClientFinanceOverviewResponse | null>(null);
@@ -205,6 +210,64 @@ export const ClientPayoutHub: React.FC<ClientPayoutHubProps> = ({
   useEffect(() => {
     void loadData(countryCode);
   }, [countryCode, loadData]);
+
+  // Real-time Firestore synchronization for wallet balance, withdrawal status updates, and payout methods
+  useEffect(() => {
+    if (!uid) return;
+    const unsubs = [
+      subscribeFilteredCollection<WalletRecord>(
+        'wallets',
+        [{ field: 'ownerUid', op: '==', value: uid }],
+        (rows) => {
+          const w = rows[0];
+          if (!w) return;
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  wallet: {
+                    ...prev.wallet,
+                    ...w,
+                    availableBalanceKes: Number(w.availableBalanceKes ?? prev.wallet?.availableBalanceKes ?? 0),
+                    reservedBalanceKes: Number(w.reservedBalanceKes ?? prev.wallet?.reservedBalanceKes ?? 0),
+                    totalWithdrawnKes: Number(w.totalWithdrawnKes ?? prev.wallet?.totalWithdrawnKes ?? 0),
+                    totalEarnedKes: Number(w.totalEarnedKes ?? prev.wallet?.totalEarnedKes ?? 0),
+                  },
+                }
+              : prev
+          );
+        },
+        () => undefined
+      ),
+      subscribeFilteredCollection<ClientWithdrawalRequest>(
+        'client_withdrawal_requests',
+        [{ field: 'clientUid', op: '==', value: uid }],
+        (rows) => {
+          const sorted = [...rows].sort((a, b) =>
+            String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+          );
+          setData((prev) => (prev ? { ...prev, withdrawals: sorted } : prev));
+        },
+        () => undefined
+      ),
+      subscribeFilteredCollection<ClientPayoutMethodRecord>(
+        'client_payout_methods',
+        [{ field: 'clientUid', op: '==', value: uid }],
+        (rows) => {
+          const sorted = [...rows].sort((a, b) =>
+            String(b.updatedAt || b.createdAt || '').localeCompare(
+              String(a.updatedAt || a.createdAt || '')
+            )
+          );
+          setData((prev) => (prev ? { ...prev, payoutMethods: sorted } : prev));
+        },
+        () => undefined
+      ),
+    ];
+    return () => {
+      for (const u of unsubs) u();
+    };
+  }, [uid]);
 
   useEffect(() => {
     if (!selectedInstitution && !editingMethod && !activeWithdrawal && !activeReceipt) return;

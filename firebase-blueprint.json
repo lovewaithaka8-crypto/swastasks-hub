@@ -216,8 +216,9 @@
         "specialization": { "type": "string", "maxLength": 160 },
         "portfolioUrl": { "type": "string", "maxLength": 500 },
         "accountType": { "type": "string", "enum": ["worker", "client", "hybrid"] },
+        "requestedAccountType": { "type": "string", "enum": ["worker", "client", "hybrid"] },
         "status": { "type": "string", "enum": ["pending", "active", "suspended", "banned", "recovery_requested"] },
-        "accountStatus": { "type": "string", "enum": ["pending", "active", "suspended", "banned", "recovery_requested"] },
+        "accountStatus": { "type": "string", "enum": ["pending", "active", "suspended", "banned", "recovery_requested", "PENDING_REVIEW", "INFO_REQUESTED", "APPROVED", "REJECTED", "SUSPENDED"] },
         "verificationStatus": { "type": "string", "enum": ["unverified", "pending", "verified", "rejected"] },
         "emailVerified": { "type": "boolean" },
         "role": { "type": "string", "enum": ["worker", "client", "hybrid"] },
@@ -225,6 +226,17 @@
         "reportCount": { "type": "number" },
         "rating": { "type": "number" },
         "completedTasks": { "type": "number" },
+        "registrationDate": { "type": "string", "maxLength": 64 },
+        "reviewedAt": { "type": "string", "maxLength": 64 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByEmail": { "type": "string", "maxLength": 254 },
+        "reviewReason": { "type": "string", "maxLength": 600 },
+        "infoRequestMessage": { "type": "string", "maxLength": 1000 },
+        "infoResponseMessage": { "type": "string", "maxLength": 1500 },
+        "infoRespondedAt": { "type": "string", "maxLength": 64 },
+        "rejectionReason": { "type": "string", "maxLength": 600 },
+        "approvedAt": { "type": "string", "maxLength": 64 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
         "referralCode": { "type": "string", "minLength": 5, "maxLength": 32 },
         "referredByCode": { "type": "string", "maxLength": 32 },
         "referredByUid": { "type": "string", "maxLength": 128 },
@@ -254,9 +266,21 @@
         "businessDescription": { "type": "string", "maxLength": 1000 },
         "accountTier": { "type": "string", "enum": ["individual", "business", "enterprise"] },
         "status": { "type": "string", "enum": ["pending", "active", "restricted", "suspended"] },
+        "accountStatus": { "type": "string", "enum": ["pending", "active", "restricted", "suspended", "PENDING_REVIEW", "INFO_REQUESTED", "APPROVED", "REJECTED", "SUSPENDED"] },
         "verificationStatus": { "type": "string", "enum": ["unverified", "pending", "verified", "rejected"] },
         "totalProjects": { "type": "number" },
         "openComplaints": { "type": "number" },
+        "registrationDate": { "type": "string", "maxLength": 64 },
+        "reviewedAt": { "type": "string", "maxLength": 64 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByEmail": { "type": "string", "maxLength": 254 },
+        "reviewReason": { "type": "string", "maxLength": 600 },
+        "infoRequestMessage": { "type": "string", "maxLength": 1000 },
+        "infoResponseMessage": { "type": "string", "maxLength": 1500 },
+        "infoRespondedAt": { "type": "string", "maxLength": 64 },
+        "rejectionReason": { "type": "string", "maxLength": 600 },
+        "approvedAt": { "type": "string", "maxLength": 64 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
         "referralCode": { "type": "string", "minLength": 5, "maxLength": 32 },
         "referredByCode": { "type": "string", "maxLength": 32 },
         "referredByUid": { "type": "string", "maxLength": 128 },
@@ -265,6 +289,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["clientId", "ownerUid", "name", "email", "accountTier", "status", "verificationStatus", "createdAt", "updatedAt"]
+    },
+    "AccountReviewDecision": {
+      "title": "AccountReviewDecision",
+      "description": "Immutable review decision audit record for new registrations and standing transitions.",
+      "type": "object",
+      "properties": {
+        "decisionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetEmail": { "type": "string", "maxLength": 254 },
+        "targetName": { "type": "string", "maxLength": 140 },
+        "targetRole": { "type": "string", "enum": ["worker", "client", "hybrid"] },
+        "decision": { "type": "string", "enum": ["registered", "approved", "rejected", "info_requested", "info_submitted", "suspended", "reactivated"] },
+        "previousStatus": { "type": "string", "maxLength": 64 },
+        "newStatus": { "type": "string", "maxLength": 64 },
+        "reason": { "type": "string", "maxLength": 600 },
+        "messageToUser": { "type": "string", "maxLength": 1500 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 254 },
+        "actorRole": { "type": "string", "maxLength": 64 },
+        "actorType": { "type": "string", "enum": ["human", "automation"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["decisionId", "targetUid", "decision", "previousStatus", "newStatus", "actorUid", "createdAt"]
     },
     "TaskRecord": {
       "title": "TaskRecord",
@@ -656,9 +703,13 @@
         "actorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "actorEmail": { "type": "string", "maxLength": 254 },
         "actorRole": { "type": "string", "maxLength": 64 },
+        "actorType": { "type": "string", "enum": ["human", "automation"] },
         "department": { "type": "string", "maxLength": 64 },
         "action": { "type": "string", "minLength": 1, "maxLength": 160 },
         "affectedRecord": { "type": "string", "maxLength": 200 },
+        "previousStatus": { "type": "string", "maxLength": 80 },
+        "newStatus": { "type": "string", "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 500 },
         "result": { "type": "string", "enum": ["success", "denied", "failed"] },
         "correlationId": { "type": "string", "maxLength": 128 },
         "metadata": { "type": "object" },
@@ -1601,6 +1652,27 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["auditId", "action", "actorUid", "actorEmail", "detail", "createdAt"]
+    },
+    "SystemRelease": {
+      "title": "SystemRelease",
+      "description": "Published SWAS TASKS release version record with commit metadata and rollback audit trail.",
+      "type": "object",
+      "properties": {
+        "releaseId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "previousVersion": { "type": "string", "maxLength": 64 },
+        "commitSha": { "type": "string", "maxLength": 64 },
+        "branch": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "deploymentStatus": { "type": "string", "enum": ["READY", "BUILDING", "ERROR", "CANCELED", "ROLLED_BACK"] },
+        "deploymentDate": { "type": "string", "format": "date-time" },
+        "releaseNotes": { "type": "string", "maxLength": 1000 },
+        "source": { "type": "string", "enum": ["build", "vercel_sync", "manual_publish", "rollback"] },
+        "vercelDeploymentId": { "type": "string", "maxLength": 128 },
+        "publishedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "publishedByEmail": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["releaseId", "version", "branch", "deploymentStatus", "deploymentDate", "releaseNotes", "source", "publishedByUid", "publishedByEmail", "createdAt"]
     }
   },
   "firestore": {
@@ -1919,6 +1991,14 @@
     "/mail_audit_logs/{auditId}": {
       "schema": { "$ref": "#/entities/MailAuditLog" },
       "description": "Immutable SWAS MAIL account, routing, and inbox audit events."
+    },
+    "/account_review_decisions/{decisionId}": {
+      "schema": { "$ref": "#/entities/AccountReviewDecision" },
+      "description": "Immutable audit records for registration review decisions and standing updates."
+    },
+    "/system_releases/{releaseId}": {
+      "schema": { "$ref": "#/entities/SystemRelease" },
+      "description": "Centralized production release versions, release notes, and rollback records."
     }
   }
 }

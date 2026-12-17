@@ -81,3 +81,17 @@ export function buildWhatsAppSupportUrl(
   const encodedText = encodeURIComponent(contextLines.join('\n').slice(0, 900));
   return `https://wa.me/${digits}?text=${encodedText}`;
 }
+
+export function buildTelSupportUrl(
+  config?: Partial<SystemSupportSettings> | null
+): string | null {
+  if (!config) return null;
+  const rawPhone = String(
+    config.supportPhoneInternational || config.supportPhone || config.whatsappNumber || ''
+  ).trim();
+  if (!rawPhone) return null;
+  const parsed = normalizeInternationalPhone(rawPhone, String(config.countryCode || '+254').trim());
+  if (!parsed.ok || !parsed.e164) return null;
+  return `tel:${parsed.e164}`;
+}
+

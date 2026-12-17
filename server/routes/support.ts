@@ -393,8 +393,8 @@ supportRouter.get('/public/support-portal', async (_req, res: Response) => {
   try {
     const [doc, allFaqs, allAnnouncements] = await Promise.all([
       loadMergedSupportDoc(),
-      firestoreListCollection('support_faqs').catch(() => []),
-      firestoreListCollection('support_announcements').catch(() => []),
+      firestoreQueryByField('support_faqs', 'active', 'EQUAL', true).catch(() => []),
+      firestoreQueryByField('support_announcements', 'active', 'EQUAL', true).catch(() => []),
     ]);
 
     const faqs = allFaqs

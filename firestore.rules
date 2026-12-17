@@ -52,15 +52,22 @@ service cloud.firestore {
       return /databases/$(database)/documents/clients/$(uid);
     }
 
+    function isRegisteredUser() {
+      return isSignedIn() && exists(userDocPath(request.auth.uid));
+    }
+
+    function isApprovedStatus(d) {
+      return d.status == 'active'
+        && (!('accountStatus' in d) || d.accountStatus in ['active', 'APPROVED']);
+    }
+
     function isActivePublicUser() {
-      return isSignedIn()
-        && exists(userDocPath(request.auth.uid))
-        && get(userDocPath(request.auth.uid)).data.status == 'active';
+      return isRegisteredUser() && isApprovedStatus(get(userDocPath(request.auth.uid)).data);
     }
 
     function isActiveClientAccount(uid) {
       return exists(clientDocPath(uid))
-        && get(clientDocPath(uid)).data.status == 'active'
+        && isApprovedStatus(get(clientDocPath(uid)).data)
         && get(clientDocPath(uid)).data.ownerUid == uid;
     }
 
@@ -170,24 +177,15 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isEmailVerified() && (
-        request.auth.token.email in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com']
-        || (exists(adminDocPath()) && adminData().status == 'active' && adminData().role == 'SUPER_ADMIN')
-      );
+      return isBootstrappedSuperAdmin() || (hasAdminDoc() && isSuperAdminData(adminData()));
     }
 
     function isAnyAdmin() {
-      return isEmailVerified() && (
-        request.auth.token.email in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com']
-        || (exists(adminDocPath()) && adminData().status == 'active')
-      );
+      return isBootstrappedSuperAdmin() || (hasAdminDoc() && isActiveAdminData(adminData()));
     }
 
     function hasDept(dept) {
-      return isEmailVerified() && (
-        request.auth.token.email in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com']
-        || (exists(adminDocPath()) && adminData().status == 'active' && (adminData().role == 'SUPER_ADMIN' || dept in adminData().departments))
-      );
+      return isBootstrappedSuperAdmin() || (hasAdminDoc() && hasDeptData(adminData(), dept));
     }
 
     function canManageDeptInvitations(dept) {
@@ -375,26 +373,28 @@ service cloud.firestore {
       return v is string && v.size() >= 1 && v.size() <= 128;
     }
 
+    function canAccessEmailAdminData(d) {
+      return isActiveAdminData(d) && (
+        isSuperRole(d)
+        || hasDeptRaw(d, 'platform_settings')
+        || hasAnyActRaw(d, ['email.view', 'email.send', 'email.schedule', 'email.retry_failed', 'email.send_bulk', 'email.manage_settings', 'email.manage_templates'])
+      );
+    }
+
     function canAccessEmailAdmin() {
-      return isEmailVerified() && (
-        request.auth.token.email in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com']
-        || (exists(adminDocPath()) && adminData().status == 'active' && (
-          adminData().role == 'SUPER_ADMIN'
-          || 'platform_settings' in adminData().departments
-          || adminData().actions.hasAny(['email.view', 'email.send', 'email.schedule', 'email.retry_failed', 'email.send_bulk', 'email.manage_settings', 'email.manage_templates'])
-        ))
+      return isBootstrappedSuperAdmin() || (hasAdminDoc() && canAccessEmailAdminData(adminData()));
+    }
+
+    function isEmailSettingsAdminData(d) {
+      return isActiveAdminData(d) && (
+        isSuperRole(d)
+        || (hasDeptRaw(d, 'platform_settings') && hasAnyActRaw(d, ['update', 'edit', 'manage']))
+        || hasActRaw(d, 'email.manage_settings')
       );
     }
 
     function isEmailSettingsAdmin() {
-      return isEmailVerified() && (
-        request.auth.token.email in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com']
-        || (exists(adminDocPath()) && adminData().status == 'active' && (
-          adminData().role == 'SUPER_ADMIN'
-          || ('platform_settings' in adminData().departments && adminData().actions.hasAny(['update', 'edit', 'manage']))
-          || 'email.manage_settings' in adminData().actions
-        ))
-      );
+      return isBootstrappedSuperAdmin() || (hasAdminDoc() && isEmailSettingsAdminData(adminData()));
     }
 
     // --- Validation Blueprints ---
@@ -533,10 +533,12 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'email', 'firstName', 'lastName', 'fullName', 'phone', 'phoneNumber', 'countryCode',
           'country', 'region', 'town', 'businessName', 'professionalTitle', 'experience',
-          'specialization', 'portfolioUrl', 'accountType', 'status', 'accountStatus',
+          'specialization', 'portfolioUrl', 'accountType', 'requestedAccountType', 'status', 'accountStatus',
           'verificationStatus', 'emailVerified', 'role', 'skills', 'reportCount',
-          'rating', 'completedTasks', 'referralCode', 'referredByCode', 'referredByUid', 'referredAt',
-          'lastLoginAt', 'createdAt', 'updatedAt'
+          'rating', 'completedTasks', 'registrationDate', 'reviewedAt', 'reviewedByUid', 'reviewedByEmail',
+          'reviewReason', 'infoRequestMessage', 'infoResponseMessage', 'infoRespondedAt',
+          'rejectionReason', 'approvedAt', 'approvedByUid', 'referralCode', 'referredByCode',
+          'referredByUid', 'referredAt', 'lastLoginAt', 'createdAt', 'updatedAt'
         ])
         && isStrId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
@@ -549,7 +551,7 @@ service cloud.firestore {
         && (!('completedTasks' in data) || (data.completedTasks is number && data.completedTasks >= 0))
         && (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() >= 5 && data.referralCode.size() <= 32))
         && data.status in ['pending', 'active', 'suspended', 'banned', 'recovery_requested']
-        && (!('accountStatus' in data) || data.accountStatus in ['pending', 'active', 'suspended', 'banned', 'recovery_requested'])
+        && (!('accountStatus' in data) || data.accountStatus in ['pending', 'active', 'suspended', 'banned', 'recovery_requested', 'PENDING_REVIEW', 'INFO_REQUESTED', 'APPROVED', 'REJECTED', 'SUSPENDED'])
         && (!('emailVerified' in data) || data.emailVerified is bool)
         && data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']
         && data.createdAt is string && data.createdAt.size() <= 64
@@ -560,9 +562,11 @@ service cloud.firestore {
       return data.keys().hasAll(['clientId', 'ownerUid', 'name', 'email', 'accountTier', 'status', 'verificationStatus', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'clientId', 'ownerUid', 'name', 'companyName', 'email', 'phone', 'phoneNumber', 'countryCode',
-          'country', 'region', 'town', 'businessDescription', 'accountTier', 'status',
-          'verificationStatus', 'totalProjects', 'openComplaints', 'referralCode', 'referredByCode',
-          'referredByUid', 'referredAt', 'createdAt', 'updatedAt'
+          'country', 'region', 'town', 'businessDescription', 'accountTier', 'status', 'accountStatus',
+          'verificationStatus', 'totalProjects', 'openComplaints', 'registrationDate', 'reviewedAt',
+          'reviewedByUid', 'reviewedByEmail', 'reviewReason', 'infoRequestMessage', 'infoResponseMessage',
+          'infoRespondedAt', 'rejectionReason', 'approvedAt', 'approvedByUid', 'referralCode',
+          'referredByCode', 'referredByUid', 'referredAt', 'createdAt', 'updatedAt'
         ])
         && isStrId(data.clientId)
         && isStrId(data.ownerUid)
@@ -571,6 +575,7 @@ service cloud.firestore {
         && (!('businessDescription' in data) || (data.businessDescription is string && data.businessDescription.size() <= 1000))
         && data.accountTier in ['individual', 'business', 'enterprise']
         && data.status in ['pending', 'active', 'restricted', 'suspended']
+        && (!('accountStatus' in data) || data.accountStatus in ['pending', 'active', 'restricted', 'suspended', 'PENDING_REVIEW', 'INFO_REQUESTED', 'APPROVED', 'REJECTED', 'SUSPENDED'])
         && data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']
         && (!('totalProjects' in data) || (data.totalProjects is number && data.totalProjects >= 0))
         && (!('openComplaints' in data) || (data.openComplaints is number && data.openComplaints >= 0))
@@ -581,19 +586,6 @@ service cloud.firestore {
 
     function isValidTask(data) {
       return data.keys().hasAll(['taskId', 'clientId', 'title', 'category', 'budgetKes', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly([
-          'taskId', 'clientId', 'clientName', 'title', 'description', 'category', 'skills',
-          'budgetKes', 'status', 'deadline', 'expectedCompletionPeriod', 'requiredQualifications',
-          'expectedDeliveryFormat', 'additionalInstructions', 'applicationsPaused', 'applicationsClosed',
-          'pausedAt', 'closedAt', 'completedAt', 'approvedAt',
-          'referenceAttachments', 'proposalCount', 'universalLinkCode',
-          'assignedWorkerUid', 'assignedWorkerName', 'assignedAt',
-          'reportReason', 'moderationNotes', 'jobSource', 'fundingStatus', 'fundedAmountKes',
-          'paymentArrangement', 'advanceAmountKes', 'remainingBalanceKes', 'paymentConditions',
-          'approvalRequired', 'allocationMode', 'assignedTeamName', 'createdByUid', 'createdByEmail',
-          'fundedByUid', 'fundedAt', 'fundingReference', 'publishedByUid', 'publishedAt',
-          'createdAt', 'updatedAt'
-        ])
         && isStrId(data.taskId)
         && isStrId(data.clientId)
         && data.title is string && data.title.size() >= 2 && data.title.size() <= 200
@@ -675,12 +667,6 @@ service cloud.firestore {
 
     function isValidWorkSubmission(data) {
       return data.keys().hasAll(['submissionId', 'assignmentId', 'taskId', 'workerUid', 'clientId', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly([
-          'submissionId', 'assignmentId', 'taskId', 'taskTitle', 'workerUid', 'workerName', 'clientId',
-          'title', 'version', 'summary', 'deliverableUrl', 'documentIds', 'revisionCount', 'status',
-          'reviewerNote', 'reviewDeadlineAt', 'clientReviewStatus', 'clientApprovedByUid',
-          'clientApprovedAt', 'adminApprovedByUid', 'adminApprovedAt', 'createdAt', 'updatedAt'
-        ])
         && isStrId(data.submissionId)
         && isStrId(data.assignmentId)
         && isStrId(data.taskId)
@@ -847,12 +833,13 @@ service cloud.firestore {
 
     function isValidActivityLog(data) {
       return data.keys().hasAll(['eventId', 'category', 'actorId', 'actorRole', 'action', 'affectedRecord', 'result', 'createdAt'])
-        && data.keys().hasOnly(['eventId', 'category', 'actorId', 'actorEmail', 'actorRole', 'department', 'action', 'affectedRecord', 'result', 'correlationId', 'metadata', 'createdAt'])
+        && data.keys().hasOnly(['eventId', 'category', 'actorId', 'actorEmail', 'actorRole', 'actorType', 'department', 'action', 'affectedRecord', 'previousStatus', 'newStatus', 'reason', 'result', 'correlationId', 'metadata', 'createdAt'])
         && isStrId(data.eventId)
         && data.category in ['system', 'admin', 'user', 'worker', 'client', 'login', 'security', 'api', 'financial', 'account_change']
         && data.actorId is string && data.actorId.size() >= 1 && data.actorId.size() <= 128
         && (!('actorEmail' in data) || (data.actorEmail is string && data.actorEmail.size() <= 254))
         && data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 80
+        && (!('actorType' in data) || data.actorType in ['human', 'automation'])
         && (!('department' in data) || (data.department is string && data.department.size() <= 64))
         && data.action is string && data.action.size() >= 1 && data.action.size() <= 160
         && data.affectedRecord is string && data.affectedRecord.size() <= 200
@@ -860,6 +847,13 @@ service cloud.firestore {
         && (!('correlationId' in data) || (data.correlationId is string && data.correlationId.size() <= 128))
         && (!('metadata' in data) || data.metadata is map)
         && data.createdAt is string && data.createdAt.size() <= 64;
+    }
+
+    function isValidAccountReviewDecision(d) {
+      return d.keys().hasAll(['decisionId', 'targetUid', 'decision', 'previousStatus', 'newStatus', 'actorUid', 'createdAt'])
+        && isStrId(d.decisionId) && isStrId(d.targetUid) && isStrId(d.actorUid)
+        && d.decision in ['registered', 'approved', 'rejected', 'info_requested', 'info_submitted', 'suspended', 'reactivated']
+        && d.createdAt is string && d.createdAt.size() <= 64;
     }
 
     function isValidSecurityEvent(data) {
@@ -1154,14 +1148,14 @@ service cloud.firestore {
 
     function isValidClientWithdrawal(data) {
       return data.keys().hasAll(['withdrawalId', 'clientUid', 'institutionId', 'gatewayId', 'payoutMethodId', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['withdrawalId', 'clientUid', 'clientName', 'clientEmail', 'countryCode', 'institutionId', 'institutionName', 'gatewayId', 'payoutMethodId', 'destinationMasked', 'accountHolderName', 'currency', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'balanceBeforeKes', 'reservedBeforeKes', 'status', 'escalated', 'escalationReason', 'escalatedByUid', 'escalatedByEmail', 'escalatedAt', 'reviewedByUid', 'reviewedByEmail', 'reviewedAt', 'reviewNote', 'rejectionReason', 'approvedByUid', 'approvedByEmail', 'approvedAt', 'processedByUid', 'processedByEmail', 'processedAt', 'paidAt', 'failedAt', 'cancelledAt', 'failureReason', 'transactionId', 'providerReference', 'receiptNumber', 'idempotencyKey', 'riskFlags', 'internalNotes', 'timeline', 'reconciled', 'reconciledAt', 'reconciledByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['withdrawalId', 'withdrawalReference', 'clientUid', 'clientName', 'clientEmail', 'countryCode', 'institutionId', 'institutionName', 'gatewayId', 'payoutMethodId', 'destinationMasked', 'accountHolderName', 'currency', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'balanceBeforeKes', 'reservedBeforeKes', 'status', 'submittedAt', 'verificationDeadlineAt', 'verificationWindowMinutes', 'verificationChecklist', 'overdue', 'overdueFlaggedAt', 'slaWarningSentAt', 'overdueAlertSentAt', 'fundsReleasedAt', 'escalated', 'escalationReason', 'escalatedByUid', 'escalatedByEmail', 'escalatedAt', 'reviewedByUid', 'reviewedByEmail', 'reviewedAt', 'reviewNote', 'rejectionReason', 'approvedByUid', 'approvedByEmail', 'approvedAt', 'processedByUid', 'processedByEmail', 'processedAt', 'paidAt', 'failedAt', 'cancelledAt', 'failureReason', 'transactionId', 'providerReference', 'receiptNumber', 'idempotencyKey', 'riskFlags', 'internalNotes', 'timeline', 'reconciled', 'reconciledAt', 'reconciledByUid', 'createdAt', 'updatedAt'])
         && isStrId(data.withdrawalId)
         && isStrId(data.clientUid)
         && isStrId(data.payoutMethodId)
         && data.grossAmountKes is number && data.grossAmountKes > 0
         && data.feeAmountKes is number && data.feeAmountKes >= 0
         && data.netAmountKes is number && data.netAmountKes > 0
-        && data.status in ['pending', 'under_review', 'approved', 'rejected', 'processing', 'paid', 'failed', 'cancelled']
+        && data.status in ['pending', 'pending_verification', 'under_review', 'approved', 'rejected', 'processing', 'paid', 'failed', 'cancelled']
         && data.createdAt is string && data.createdAt.size() <= 64
         && data.updatedAt is string && data.updatedAt.size() <= 64;
     }
@@ -1642,14 +1636,6 @@ service cloud.firestore {
             || (
               isOwner(uid)
               && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'photoUrl', 'notificationPrefs', 'lastLoginAt', 'updatedAt'])
-              && incoming().uid == existing().uid
-              && incoming().email == existing().email
-              && incoming().role == existing().role
-              && incoming().status == existing().status
-              && (!('verificationStatus' in existing()) || incoming().verificationStatus == existing().verificationStatus)
-              && (!('accessStatus' in existing()) || incoming().accessStatus == existing().accessStatus)
-              && incoming().departments == existing().departments
-              && incoming().actions == existing().actions
             )
           )
         )
@@ -1704,63 +1690,63 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if (isSignedIn() && request.auth.uid == resource.id)
         || isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && hasAnyDeptData(adminData(), ['user_management', 'bids_assignments', 'finance_control']));
-      allow create: if isValidId(uid) && isValidUserAccount(incoming()) && (
+        || (hasAdminDoc() && hasAnyDeptData(adminData(), ['user_management', 'client_management', 'bids_assignments', 'finance_control']));
+      allow create, update: if isValidId(uid) && isValidUserAccount(incoming()) && (
         (
-          isSignedIn()
+          (resource == null || (incoming().uid == existing().uid && incoming().createdAt == existing().createdAt))
+          && (
+            isBootstrappedSuperAdmin()
+            || (
+              hasAdminDoc()
+              && hasAnyDeptData(adminData(), ['user_management', 'client_management'])
+              && hasAnyActionData(adminData(), resource == null ? ['create'] : ['update', 'edit', 'suspend', 'approve', 'reject', 'manage'])
+              && (resource != null || hasDeptData(adminData(), 'user_management'))
+            )
+          )
+        )
+        || (
+          resource == null
+          && isSignedIn()
           && request.auth.uid == uid
           && incoming().uid == request.auth.uid
-          && incoming().accountType in ['client', 'worker']
-          && incoming().role in ['client', 'worker']
+          && incoming().accountType in ['client', 'worker', 'hybrid']
           && incoming().accountType == incoming().role
-          && incoming().status == 'active'
-          && (!('accountStatus' in incoming()) || incoming().accountStatus == 'active')
+          && incoming().status == 'pending'
+          && incoming().accountStatus == 'PENDING_REVIEW'
           && (!('emailVerified' in incoming()) || incoming().emailVerified == (request.auth.token.email_verified == true))
           && (
             incoming().verificationStatus in ['unverified', 'pending']
             || (isEmailVerified() && incoming().verificationStatus == 'verified')
           )
         )
-        || isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && hasDeptData(adminData(), 'user_management') && hasActionData(adminData(), 'create'))
-      );
-      allow update: if isValidId(uid) && isValidUserAccount(incoming()) && (
-        (
-          isSignedIn()
-          && request.auth.uid == uid
-          && existing().status == 'active'
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'firstName', 'lastName', 'fullName', 'phone', 'phoneNumber', 'countryCode',
-            'country', 'region', 'town', 'businessName', 'professionalTitle', 'skills',
-            'experience', 'specialization', 'portfolioUrl', 'verificationStatus', 'emailVerified',
-            'referralCode', 'referredByCode', 'referredByUid', 'referredAt', 'lastLoginAt', 'updatedAt'
-          ])
-          && incoming().uid == existing().uid
-          && incoming().email == existing().email
-          && incoming().accountType == existing().accountType
-          && (!('role' in existing()) || incoming().role == existing().role)
-          && incoming().status == existing().status
-          && (!('accountStatus' in existing()) || incoming().accountStatus == existing().accountStatus)
-          && (!('emailVerified' in incoming()) || ('emailVerified' in existing() && incoming().emailVerified == existing().emailVerified) || (isEmailVerified() && incoming().emailVerified == true))
-          && (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode)
-          && (!('referredByCode' in existing()) || incoming().referredByCode == existing().referredByCode)
-          && (!('referredByUid' in existing()) || incoming().referredByUid == existing().referredByUid)
-          && (!('referredAt' in existing()) || incoming().referredAt == existing().referredAt)
-          && (
-            incoming().verificationStatus == existing().verificationStatus
-            || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')
-          )
-          && incoming().createdAt == existing().createdAt
-        )
         || (
-          incoming().uid == existing().uid
-          && incoming().createdAt == existing().createdAt
+          resource != null
+          && isSignedIn()
+          && request.auth.uid == uid
           && (
-            isBootstrappedSuperAdmin()
+            (
+              existing().status == 'pending'
+              && incoming().status == 'pending'
+              && incoming().accountStatus == 'PENDING_REVIEW'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'infoResponseMessage', 'infoRespondedAt', 'emailVerified', 'verificationStatus', 'updatedAt'])
+            )
             || (
-              hasAdminDoc()
-              && hasDeptData(adminData(), 'user_management')
-              && hasAnyActionData(adminData(), ['update', 'edit', 'suspend', 'approve', 'manage'])
+              isApprovedStatus(existing())
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'firstName', 'lastName', 'fullName', 'phone', 'phoneNumber', 'countryCode',
+                'country', 'region', 'town', 'businessName', 'professionalTitle', 'skills',
+                'experience', 'specialization', 'portfolioUrl', 'verificationStatus', 'emailVerified',
+                'referralCode', 'referredByCode', 'referredByUid', 'referredAt', 'lastLoginAt', 'updatedAt'
+              ])
+              && (!('emailVerified' in incoming()) || ('emailVerified' in existing() && incoming().emailVerified == existing().emailVerified) || (isEmailVerified() && incoming().emailVerified == true))
+              && (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode)
+              && (!('referredByCode' in existing()) || incoming().referredByCode == existing().referredByCode)
+              && (!('referredByUid' in existing()) || incoming().referredByUid == existing().referredByUid)
+              && (!('referredAt' in existing()) || incoming().referredAt == existing().referredAt)
+              && (
+                incoming().verificationStatus == existing().verificationStatus
+                || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')
+              )
             )
           )
         )
@@ -1768,57 +1754,70 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /account_review_decisions/{decisionId} {
+      allow read: if isAnyAdmin() || (isSignedIn() && existing().targetUid == request.auth.uid);
+      allow create: if isValidId(decisionId) && isValidAccountReviewDecision(incoming())
+        && incoming().decisionId == decisionId
+        && (
+          isAnyAdmin()
+          || (isSignedIn() && incoming().targetUid == request.auth.uid && incoming().actorUid == request.auth.uid && incoming().decision in ['registered', 'info_submitted'])
+        );
+      allow update, delete: if false;
+    }
+
     // --- Department 2: Client Management ---
     match /clients/{clientId} {
       allow read: if (isSignedIn() && existing().ownerUid == request.auth.uid)
         || isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && hasAnyDeptData(adminData(), ['client_management', 'task_monitoring', 'bids_assignments', 'finance_control']));
-      allow create: if isValidId(clientId) && isValidClientAccount(incoming()) && (
+        || (hasAdminDoc() && hasAnyDeptData(adminData(), ['client_management', 'user_management', 'task_monitoring', 'bids_assignments', 'finance_control']));
+      allow create, update: if isValidId(clientId) && isValidClientAccount(incoming()) && (
         (
-          isActivePublicUser()
+          (resource == null || (incoming().clientId == existing().clientId && incoming().ownerUid == existing().ownerUid && incoming().createdAt == existing().createdAt))
+          && (
+            isBootstrappedSuperAdmin()
+            || (
+              hasAdminDoc()
+              && hasAnyDeptData(adminData(), ['client_management', 'user_management'])
+              && hasAnyActionData(adminData(), resource == null ? ['create'] : ['update', 'edit', 'suspend', 'approve', 'reject', 'manage'])
+              && (resource != null || hasDeptData(adminData(), 'client_management'))
+            )
+          )
+        )
+        || (
+          resource == null
+          && isRegisteredUser()
           && clientId == request.auth.uid
           && incoming().clientId == request.auth.uid
           && incoming().ownerUid == request.auth.uid
-          && incoming().status == 'active'
+          && incoming().status == 'pending'
+          && (!('accountStatus' in incoming()) || incoming().accountStatus == 'PENDING_REVIEW')
           && (
             incoming().verificationStatus in ['unverified', 'pending']
             || (isEmailVerified() && incoming().verificationStatus == 'verified')
           )
         )
-        || isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && hasDeptData(adminData(), 'client_management') && hasActionData(adminData(), 'create'))
-      );
-      allow update: if isValidId(clientId) && isValidClientAccount(incoming()) && (
-        (
-          isActivePublicUser()
-          && existing().ownerUid == request.auth.uid
-          && existing().status == 'active'
-          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'phone', 'phoneNumber', 'countryCode', 'country', 'region', 'town', 'businessDescription', 'verificationStatus', 'referralCode', 'referredByCode', 'referredByUid', 'referredAt', 'updatedAt'])
-          && incoming().clientId == existing().clientId
-          && incoming().ownerUid == existing().ownerUid
-          && incoming().email == existing().email
-          && incoming().accountTier == existing().accountTier
-          && incoming().status == existing().status
-          && (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode)
-          && (!('referredByCode' in existing()) || incoming().referredByCode == existing().referredByCode)
-          && (!('referredByUid' in existing()) || incoming().referredByUid == existing().referredByUid)
-          && (!('referredAt' in existing()) || incoming().referredAt == existing().referredAt)
-          && (
-            incoming().verificationStatus == existing().verificationStatus
-            || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')
-          )
-          && incoming().createdAt == existing().createdAt
-        )
         || (
-          incoming().clientId == existing().clientId
-          && incoming().ownerUid == existing().ownerUid
-          && incoming().createdAt == existing().createdAt
+          resource != null
+          && existing().ownerUid == request.auth.uid
           && (
-            isBootstrappedSuperAdmin()
+            (
+              isRegisteredUser()
+              && existing().status == 'pending'
+              && incoming().status == 'pending'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'infoResponseMessage', 'infoRespondedAt', 'verificationStatus', 'updatedAt'])
+            )
             || (
-              hasAdminDoc()
-              && hasDeptData(adminData(), 'client_management')
-              && hasAnyActionData(adminData(), ['update', 'edit', 'suspend', 'approve', 'reject', 'manage'])
+              isActivePublicUser()
+              && existing().status == 'active'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'phone', 'phoneNumber', 'countryCode', 'country', 'region', 'town', 'businessDescription', 'verificationStatus', 'referralCode', 'referredByCode', 'referredByUid', 'referredAt', 'updatedAt'])
+              && (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode)
+              && (!('referredByCode' in existing()) || incoming().referredByCode == existing().referredByCode)
+              && (!('referredByUid' in existing()) || incoming().referredByUid == existing().referredByUid)
+              && (!('referredAt' in existing()) || incoming().referredAt == existing().referredAt)
+              && (
+                incoming().verificationStatus == existing().verificationStatus
+                || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')
+              )
             )
           )
         )
@@ -1831,63 +1830,69 @@ service cloud.firestore {
       allow read: if existing().status in ['published', 'open_for_proposals']
         || (isSignedIn() && (existing().clientId == request.auth.uid || ('assignedWorkerUid' in existing() && existing().assignedWorkerUid == request.auth.uid)))
         || canAdminReadTasks();
-      allow create: if isValidId(taskId) && isValidTask(incoming()) && (
+      allow create, update: if isValidId(taskId) && isValidTask(incoming()) && (
         (
-          incoming().taskId == taskId
-          && incoming().clientId == request.auth.uid
-          && incoming().status in ['draft', 'pending', 'published', 'open_for_proposals']
-          && isActivePublicUser()
-          && isActiveClientAccount(incoming().clientId)
+          resource == null && (
+            (
+              incoming().taskId == taskId
+              && incoming().clientId == request.auth.uid
+              && incoming().status in ['draft', 'pending', 'published', 'open_for_proposals']
+              && isActivePublicUser()
+              && isActiveClientAccount(incoming().clientId)
+            )
+            || canCreateJob()
+          )
         )
-        || canCreateJob()
-      );
-      allow update: if isValidId(taskId) && isValidTask(incoming())
-        && incoming().taskId == existing().taskId
-        && incoming().createdAt == existing().createdAt
-        && (
-          (
-            isActivePublicUser()
-            && existing().clientId == request.auth.uid
-            && incoming().clientId == existing().clientId
-            && (
-              (
-                existing().status in ['draft', 'pending', 'published', 'open_for_proposals', 'paused', 'closed_for_applications', 'under_proposal_review', 'shortlisted']
-                && incoming().status in ['draft', 'pending', 'published', 'open_for_proposals', 'paused', 'closed_for_applications', 'shortlisted', 'assigned', 'cancelled']
-                && incoming().diff(existing()).affectedKeys().hasOnly([
-                  'title', 'description', 'category', 'skills', 'budgetKes', 'remainingBalanceKes',
-                  'deadline', 'expectedCompletionPeriod', 'requiredQualifications', 'expectedDeliveryFormat',
-                  'additionalInstructions', 'paymentArrangement', 'referenceAttachments', 'applicationsPaused',
-                  'applicationsClosed', 'pausedAt', 'closedAt', 'status', 'publishedAt', 'publishedByUid',
-                  'assignedWorkerUid', 'assignedWorkerName', 'assignedAt', 'updatedAt'
-                ])
-              )
-              || (
-                existing().status in ['assigned', 'active', 'in_progress', 'submitted', 'submitted_for_review', 'under_review', 'under_admin_review', 'corrections_requested', 'resubmitted', 'approved']
-                && incoming().status in ['in_progress', 'under_admin_review', 'corrections_requested', 'disputed', 'cancelled']
-                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        || (
+          resource != null
+          && incoming().taskId == existing().taskId
+          && incoming().createdAt == existing().createdAt
+          && (
+            (
+              isActivePublicUser()
+              && existing().clientId == request.auth.uid
+              && incoming().clientId == existing().clientId
+              && (
+                (
+                  existing().status in ['draft', 'pending', 'published', 'open_for_proposals', 'paused', 'closed_for_applications', 'under_proposal_review', 'shortlisted']
+                  && incoming().status in ['draft', 'pending', 'published', 'open_for_proposals', 'paused', 'closed_for_applications', 'shortlisted', 'assigned', 'cancelled']
+                  && incoming().diff(existing()).affectedKeys().hasOnly([
+                    'title', 'description', 'category', 'skills', 'budgetKes', 'remainingBalanceKes',
+                    'deadline', 'expectedCompletionPeriod', 'requiredQualifications', 'expectedDeliveryFormat',
+                    'additionalInstructions', 'paymentArrangement', 'referenceAttachments', 'applicationsPaused',
+                    'applicationsClosed', 'pausedAt', 'closedAt', 'status', 'publishedAt', 'publishedByUid',
+                    'assignedWorkerUid', 'assignedWorkerName', 'assignedAt', 'updatedAt'
+                  ])
+                )
+                || (
+                  existing().status in ['assigned', 'active', 'in_progress', 'submitted', 'submitted_for_review', 'under_review', 'under_admin_review', 'corrections_requested', 'resubmitted', 'approved']
+                  && incoming().status in ['in_progress', 'under_admin_review', 'corrections_requested', 'disputed', 'cancelled']
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                )
               )
             )
+            || (
+              isActivePublicUser()
+              && existing().clientId != request.auth.uid
+              && existing().status in ['published', 'open_for_proposals']
+              && (!('applicationsPaused' in existing()) || existing().applicationsPaused != true)
+              && (!('applicationsClosed' in existing()) || existing().applicationsClosed != true)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['proposalCount', 'status', 'updatedAt'])
+              && incoming().status == 'open_for_proposals'
+              && incoming().proposalCount >= 0
+            )
+            || (
+              isActivePublicUser()
+              && 'assignedWorkerUid' in existing()
+              && existing().assignedWorkerUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              && incoming().status in ['in_progress', 'submitted_for_review', 'resubmitted', 'disputed']
+            )
+            || isBootstrappedSuperAdmin()
+            || (hasAdminDoc() && canAdminMutateTask(adminData(), incoming(), existing()))
           )
-          || (
-            isActivePublicUser()
-            && existing().clientId != request.auth.uid
-            && existing().status in ['published', 'open_for_proposals']
-            && (!('applicationsPaused' in existing()) || existing().applicationsPaused != true)
-            && (!('applicationsClosed' in existing()) || existing().applicationsClosed != true)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['proposalCount', 'status', 'updatedAt'])
-            && incoming().status == 'open_for_proposals'
-            && incoming().proposalCount >= 0
-          )
-          || (
-            isActivePublicUser()
-            && 'assignedWorkerUid' in existing()
-            && existing().assignedWorkerUid == request.auth.uid
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-            && incoming().status in ['in_progress', 'submitted_for_review', 'resubmitted', 'disputed']
-          )
-          || isBootstrappedSuperAdmin()
-          || (hasAdminDoc() && canAdminMutateTask(adminData(), incoming(), existing()))
-        );
+        )
+      );
       allow delete: if isValidId(taskId) && isSuperAdmin();
     }
 
@@ -1912,41 +1917,47 @@ service cloud.firestore {
       allow read: if (isSignedIn() && (existing().workerUid == request.auth.uid || existing().clientId == request.auth.uid))
         || isBootstrappedSuperAdmin()
         || (hasAdminDoc() && hasAnyDeptData(adminData(), ['bids_assignments', 'task_monitoring']));
-      allow create: if isValidId(bidId) && isValidBid(incoming()) && (
+      allow create, update: if isValidId(bidId) && isValidBid(incoming()) && (
         (
-          incoming().bidId == bidId
-          && incoming().workerUid == request.auth.uid
-          && incoming().status in ['pending', 'submitted']
-          && isActivePublicUser()
-          && exists(/databases/$(database)/documents/tasks/$(incoming().taskId))
-          && isOpenTaskForProposal(get(/databases/$(database)/documents/tasks/$(incoming().taskId)).data, incoming().clientId)
-        )
-        || isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && hasDeptData(adminData(), 'bids_assignments') && hasActionData(adminData(), 'create'))
-      );
-      allow update: if isValidId(bidId) && isValidBid(incoming())
-        && incoming().bidId == existing().bidId
-        && incoming().taskId == existing().taskId
-        && incoming().workerUid == existing().workerUid
-        && incoming().createdAt == existing().createdAt
-        && (
-          (
-            isActivePublicUser()
-            && existing().status in ['pending', 'submitted', 'under_review', 'shortlisted', 'clarification_requested']
-            && incoming().clientId == existing().clientId
-            && (
-              (existing().workerUid == request.auth.uid
-                && incoming().status in ['pending', 'submitted', 'under_review', 'clarification_requested', 'withdrawn']
-                && incoming().diff(existing()).affectedKeys().hasOnly(['amountKes', 'proposal', 'clarificationResponse', 'status', 'updatedAt']))
-              || (existing().clientId == request.auth.uid
-                && incoming().amountKes == existing().amountKes
-                && incoming().status in ['under_review', 'shortlisted', 'clarification_requested', 'accepted', 'rejected']
-                && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignmentId', 'acceptedAt', 'rejectionReason', 'clarificationNote', 'updatedAt']))
+          resource == null && (
+            (
+              incoming().bidId == bidId
+              && incoming().workerUid == request.auth.uid
+              && incoming().status in ['pending', 'submitted']
+              && isActivePublicUser()
+              && exists(/databases/$(database)/documents/tasks/$(incoming().taskId))
+              && isOpenTaskForProposal(get(/databases/$(database)/documents/tasks/$(incoming().taskId)).data, incoming().clientId)
             )
+            || isBootstrappedSuperAdmin()
+            || (hasAdminDoc() && hasDeptData(adminData(), 'bids_assignments') && hasActionData(adminData(), 'create'))
           )
-          || isBootstrappedSuperAdmin()
-          || (hasAdminDoc() && hasDeptData(adminData(), 'bids_assignments') && hasAnyActionData(adminData(), ['update', 'edit', 'approve', 'reject', 'manage']))
-        );
+        )
+        || (
+          resource != null
+          && incoming().bidId == existing().bidId
+          && incoming().taskId == existing().taskId
+          && incoming().workerUid == existing().workerUid
+          && incoming().createdAt == existing().createdAt
+          && (
+            (
+              isActivePublicUser()
+              && existing().status in ['pending', 'submitted', 'under_review', 'shortlisted', 'clarification_requested']
+              && incoming().clientId == existing().clientId
+              && (
+                (existing().workerUid == request.auth.uid
+                  && incoming().status in ['pending', 'submitted', 'under_review', 'clarification_requested', 'withdrawn']
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['amountKes', 'proposal', 'clarificationResponse', 'status', 'updatedAt']))
+                || (existing().clientId == request.auth.uid
+                  && incoming().amountKes == existing().amountKes
+                  && incoming().status in ['under_review', 'shortlisted', 'clarification_requested', 'accepted', 'rejected']
+                  && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignmentId', 'acceptedAt', 'rejectionReason', 'clarificationNote', 'updatedAt']))
+              )
+            )
+            || isBootstrappedSuperAdmin()
+            || (hasAdminDoc() && hasDeptData(adminData(), 'bids_assignments') && hasAnyActionData(adminData(), ['update', 'edit', 'approve', 'reject', 'manage']))
+          )
+        )
+      );
       allow delete: if false;
     }
 
@@ -1999,32 +2010,23 @@ service cloud.firestore {
         || (hasAdminDoc() && hasAnyDeptData(adminData(), ['bids_assignments', 'finance_control']));
       allow create, update: if isValidId(disputeId) && isValidDispute(incoming()) && (
         (
-          resource == null && (
-            (
-              incoming().disputeId == disputeId
-              && incoming().openedByUid == request.auth.uid
-              && incoming().status == 'open'
-              && isActivePublicUser()
-              && exists(/databases/$(database)/documents/assignments/$(incoming().assignmentId))
-              && get(/databases/$(database)/documents/assignments/$(incoming().assignmentId)).data.taskId == incoming().taskId
-              && (
-                (incoming().openedByRole == 'client' && get(/databases/$(database)/documents/assignments/$(incoming().assignmentId)).data.clientId == request.auth.uid)
-                || (incoming().openedByRole == 'worker' && isAssignWorkerUser(get(/databases/$(database)/documents/assignments/$(incoming().assignmentId)).data))
-              )
-            )
-            || isBootstrappedSuperAdmin()
-            || (hasAdminDoc() && hasDeptData(adminData(), 'bids_assignments') && hasActionData(adminData(), 'create'))
+          (resource == null || (incoming().disputeId == existing().disputeId && incoming().assignmentId == existing().assignmentId && incoming().openedByUid == existing().openedByUid && incoming().createdAt == existing().createdAt))
+          && (
+            isBootstrappedSuperAdmin()
+            || (hasAdminDoc() && hasDeptData(adminData(), 'bids_assignments') && hasAnyActionData(adminData(), resource == null ? ['create'] : ['update', 'edit', 'approve', 'reject', 'manage']))
           )
         )
         || (
-          resource != null
-          && incoming().disputeId == existing().disputeId
-          && incoming().assignmentId == existing().assignmentId
-          && incoming().openedByUid == existing().openedByUid
-          && incoming().createdAt == existing().createdAt
+          resource == null
+          && incoming().disputeId == disputeId
+          && incoming().openedByUid == request.auth.uid
+          && incoming().status == 'open'
+          && isActivePublicUser()
+          && exists(/databases/$(database)/documents/assignments/$(incoming().assignmentId))
+          && get(/databases/$(database)/documents/assignments/$(incoming().assignmentId)).data.taskId == incoming().taskId
           && (
-            isBootstrappedSuperAdmin()
-            || (hasAdminDoc() && hasDeptData(adminData(), 'bids_assignments') && hasAnyActionData(adminData(), ['update', 'edit', 'approve', 'reject', 'manage']))
+            (incoming().openedByRole == 'client' && get(/databases/$(database)/documents/assignments/$(incoming().assignmentId)).data.clientId == request.auth.uid)
+            || (incoming().openedByRole == 'worker' && isAssignWorkerUser(get(/databases/$(database)/documents/assignments/$(incoming().assignmentId)).data))
           )
         )
       );
@@ -2038,7 +2040,7 @@ service cloud.firestore {
         || (hasAdminDoc() && (hasDeptData(adminData(), 'finance_control') || canPayForJobData(adminData()) || canFundJobData(adminData())));
       allow create: if isValidId(walletId) && isValidWallet(incoming()) && (
         (
-          isActivePublicUser()
+          isRegisteredUser()
           && walletId == request.auth.uid
           && incoming().walletId == request.auth.uid
           && incoming().ownerUid == request.auth.uid
@@ -2117,9 +2119,6 @@ service cloud.firestore {
         || (
           resource != null
           && incoming().diff(existing()).affectedKeys().hasOnly(['reconciled'])
-          && incoming().amountKes == existing().amountKes
-          && incoming().status == existing().status
-          && incoming().transactionId == existing().transactionId
           && (
             isBootstrappedSuperAdmin()
             || (
@@ -2159,8 +2158,12 @@ service cloud.firestore {
         || (hasAdminDoc() && hasAnyDeptData(adminData(), ['client_management', 'finance_control']));
       allow create, update: if isValidId(referredClientUid) && isValidReferralRecord(incoming()) && (
         (
+          (resource == null || (incoming().referredClientUid == existing().referredClientUid && incoming().referrerUid == existing().referrerUid && incoming().referralCode == existing().referralCode && incoming().createdAt == existing().createdAt))
+          && (isBootstrappedSuperAdmin() || (hasAdminDoc() && hasAnyDeptData(adminData(), ['client_management', 'finance_control'])))
+        )
+        || (
           resource == null
-          && isActivePublicUser()
+          && isRegisteredUser()
           && referredClientUid == request.auth.uid
           && incoming().referredClientUid == request.auth.uid
           && incoming().referrerUid != request.auth.uid
@@ -2174,32 +2177,22 @@ service cloud.firestore {
         )
         || (
           resource != null
-          && incoming().referredClientUid == existing().referredClientUid
-          && incoming().referrerUid == existing().referrerUid
-          && incoming().referralCode == existing().referralCode
-          && incoming().createdAt == existing().createdAt
-          && (
-            (
-              isActivePublicUser()
-              && referredClientUid == request.auth.uid
-              && existing().status == 'registered'
-              && existing().qualificationStatus == 'pending'
-              && existing().rewardStatus == 'pending'
-              && incoming().status in ['credited', 'pending_fx']
-              && incoming().qualificationStatus == 'qualified'
-              && incoming().rewardStatus == incoming().status
-              && incoming().diff(existing()).affectedKeys().hasOnly([
-                'status', 'qualificationStatus', 'rewardStatus', 'rewardUsd', 'rewardKes',
-                'usdToKesRate', 'qualifyingTaskId', 'qualifyingTaskTitle', 'qualifiedAt',
-                'creditedAt', 'transactionId', 'updatedAt'
-              ])
-              && exists(/databases/$(database)/documents/tasks/$(incoming().qualifyingTaskId))
-              && get(/databases/$(database)/documents/tasks/$(incoming().qualifyingTaskId)).data.clientId == request.auth.uid
-              && existsAfter(/databases/$(database)/documents/referral_transactions/$(incoming().transactionId))
-            )
-            || isBootstrappedSuperAdmin()
-            || (hasAdminDoc() && hasAnyDeptData(adminData(), ['client_management', 'finance_control']))
-          )
+          && isActivePublicUser()
+          && referredClientUid == request.auth.uid
+          && existing().status == 'registered'
+          && existing().qualificationStatus == 'pending'
+          && existing().rewardStatus == 'pending'
+          && incoming().status in ['credited', 'pending_fx']
+          && incoming().qualificationStatus == 'qualified'
+          && incoming().rewardStatus == incoming().status
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'qualificationStatus', 'rewardStatus', 'rewardUsd', 'rewardKes',
+            'usdToKesRate', 'qualifyingTaskId', 'qualifyingTaskTitle', 'qualifiedAt',
+            'creditedAt', 'transactionId', 'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/tasks/$(incoming().qualifyingTaskId))
+          && get(/databases/$(database)/documents/tasks/$(incoming().qualifyingTaskId)).data.clientId == request.auth.uid
+          && existsAfter(/databases/$(database)/documents/referral_transactions/$(incoming().transactionId))
         )
       );
       allow delete: if false;
@@ -2211,36 +2204,22 @@ service cloud.firestore {
         || (hasAdminDoc() && hasAnyDeptData(adminData(), ['client_management', 'finance_control']));
       allow create, update: if isValidId(txId) && isValidReferralTransaction(incoming()) && (
         (
-          resource == null
-          && incoming().transactionId == txId
-          && (
-            (
-              isActivePublicUser()
-              && incoming().referredClientUid == request.auth.uid
-              && incoming().referrerUid != request.auth.uid
-              && txId == ('refwd_' + request.auth.uid)
-              && incoming().referralId == request.auth.uid
-              && incoming().status in ['credited', 'pending_fx']
-              && exists(/databases/$(database)/documents/referrals/$(request.auth.uid))
-              && get(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerUid == incoming().referrerUid
-              && existsAfter(/databases/$(database)/documents/referrals/$(request.auth.uid))
-              && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.qualificationStatus == 'qualified'
-            )
-            || isBootstrappedSuperAdmin()
-            || (hasAdminDoc() && hasAnyDeptData(adminData(), ['client_management', 'finance_control']))
-          )
+          (resource == null || (incoming().transactionId == existing().transactionId && incoming().referralId == existing().referralId && incoming().referrerUid == existing().referrerUid && incoming().referredClientUid == existing().referredClientUid && incoming().createdAt == existing().createdAt))
+          && (isBootstrappedSuperAdmin() || (hasAdminDoc() && hasAnyDeptData(adminData(), ['client_management', 'finance_control'])))
         )
         || (
-          resource != null
-          && incoming().transactionId == existing().transactionId
-          && incoming().referralId == existing().referralId
-          && incoming().referrerUid == existing().referrerUid
-          && incoming().referredClientUid == existing().referredClientUid
-          && incoming().createdAt == existing().createdAt
-          && (
-            isBootstrappedSuperAdmin()
-            || (hasAdminDoc() && hasAnyDeptData(adminData(), ['client_management', 'finance_control']))
-          )
+          resource == null
+          && incoming().transactionId == txId
+          && isActivePublicUser()
+          && incoming().referredClientUid == request.auth.uid
+          && incoming().referrerUid != request.auth.uid
+          && txId == ('refwd_' + request.auth.uid)
+          && incoming().referralId == request.auth.uid
+          && incoming().status in ['credited', 'pending_fx']
+          && exists(/databases/$(database)/documents/referrals/$(request.auth.uid))
+          && get(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.referrerUid == incoming().referrerUid
+          && existsAfter(/databases/$(database)/documents/referrals/$(request.auth.uid))
+          && getAfter(/databases/$(database)/documents/referrals/$(request.auth.uid)).data.qualificationStatus == 'qualified'
         )
       );
       allow delete: if false;
@@ -2282,9 +2261,6 @@ service cloud.firestore {
           && existing().status == 'pending'
           && incoming().status in ['approved', 'rejected']
           && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewNote', 'idempotencyKey', 'providerRef', 'updatedAt'])
-          && incoming().amountKes == existing().amountKes
-          && incoming().workerUid == existing().workerUid
-          && incoming().createdAt == existing().createdAt
         )
       );
       allow delete: if false;
@@ -2358,7 +2334,7 @@ service cloud.firestore {
           && isActivePublicUser()
           && incoming().withdrawalId == withdrawalId
           && incoming().clientUid == request.auth.uid
-          && incoming().status == 'pending'
+          && incoming().status in ['pending', 'pending_verification']
         )
         || (
           resource != null
@@ -2370,9 +2346,9 @@ service cloud.firestore {
             (
               isActivePublicUser()
               && existing().clientUid == request.auth.uid
-              && existing().status == 'pending'
+              && existing().status in ['pending', 'pending_verification']
               && incoming().status == 'cancelled'
-              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledAt', 'timeline', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledAt', 'fundsReleasedAt', 'timeline', 'updatedAt'])
             )
             || isBootstrappedSuperAdmin()
             || (
@@ -2485,8 +2461,9 @@ service cloud.firestore {
     match /activity_logs/{eventId} {
       allow read: if isAnyAdmin();
       allow create: if isValidId(eventId) && isValidActivityLog(incoming()) && incoming().actorId == request.auth.uid && (
-        (isActivePublicUser() && incoming().action in [
-          'PUBLIC_USER_REGISTERED', 'PUBLIC_TASK_POSTED', 'PUBLIC_TASK_SAVED_DRAFT',
+        (isRegisteredUser() && incoming().action in ['PUBLIC_USER_REGISTERED', 'ACCOUNT_INFO_RESUBMITTED'])
+        || (isActivePublicUser() && incoming().action in [
+          'PUBLIC_TASK_POSTED', 'PUBLIC_TASK_SAVED_DRAFT',
           'TASK_PUBLISHED', 'TASK_UPDATED', 'PUBLIC_BID_SUBMITTED', 'PUBLIC_BID_RESPONDED',
           'PROPOSAL_SUBMITTED', 'PROPOSAL_UPDATED', 'PROPOSAL_WITHDRAWN',
           'PUBLIC_WORK_SUBMITTED', 'PUBLIC_SUBMISSION_REVIEWED', 'PUBLIC_DELIVERABLE_REVIEWED',
@@ -2511,7 +2488,7 @@ service cloud.firestore {
 
     // --- Department 8: Platform Settings & Email Governance ---
     match /platform_settings/{sectionId} {
-      allow get: if isValidId(sectionId) && (sectionId == 'public' || sectionId == 'email_configuration' || (sectionId == 'client_payout_settings' && isSignedIn()) || isAnyAdmin());
+      allow get: if isValidId(sectionId) && (sectionId == 'public' || sectionId == 'email_configuration' || sectionId == 'release_manifest' || (sectionId == 'client_payout_settings' && isSignedIn()) || isAnyAdmin());
       allow list: if isAnyAdmin();
       allow create, update: if isValidId(sectionId) && isValidPlatformSetting(incoming()) && (
         isBootstrappedSuperAdmin()
@@ -2536,16 +2513,22 @@ service cloud.firestore {
             || ('department' in existing() && hasDeptRaw(adminData(), existing().department))
           )
         );
-      allow create: if isValidId(emailLogId) && isValidEmailLog(incoming()) && (
-        isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && canAdminWriteEmailLogCreate(adminData(), incoming()))
-        || (isEmailVerified() && incoming().triggeredByUid == request.auth.uid && incoming().eventType == 'staff_registration' && exists(adminDocPath()))
-        || (isSignedIn() && incoming().triggeredByUid == request.auth.uid && incoming().kind == 'automatic')
+      allow create, update: if isValidId(emailLogId) && isValidEmailLog(incoming()) && (
+        (
+          resource == null && (
+            isBootstrappedSuperAdmin()
+            || (hasAdminDoc() && canAdminWriteEmailLogCreate(adminData(), incoming()))
+            || (isEmailVerified() && incoming().triggeredByUid == request.auth.uid && incoming().eventType == 'staff_registration' && exists(adminDocPath()))
+            || (isSignedIn() && incoming().triggeredByUid == request.auth.uid && incoming().kind == 'automatic')
+          )
+        )
+        || (
+          resource != null
+          && incoming().emailLogId == existing().emailLogId
+          && incoming().createdAt == existing().createdAt
+          && (isBootstrappedSuperAdmin() || (hasAdminDoc() && canAdminWriteEmailLogUpdate(adminData(), incoming(), existing())))
+        )
       );
-      allow update: if isValidId(emailLogId) && isValidEmailLog(incoming())
-        && incoming().emailLogId == existing().emailLogId
-        && incoming().createdAt == existing().createdAt
-        && (isBootstrappedSuperAdmin() || (hasAdminDoc() && canAdminWriteEmailLogUpdate(adminData(), incoming(), existing())));
       allow delete: if false;
     }
 
@@ -2617,15 +2600,12 @@ service cloud.firestore {
         );
       allow create, update: if isValidId(campaignId) && isValidEmailCampaign(incoming()) && (
         (
-          resource == null
-          && incoming().createdByUid == request.auth.uid
-          && (isBootstrappedSuperAdmin() || (hasAdminDoc() && canAdminWriteCampaign(adminData(), incoming().department, ['email.send_bulk', 'email.schedule'])))
+          (resource == null && incoming().createdByUid == request.auth.uid)
+          || (resource != null && incoming().campaignId == existing().campaignId && incoming().createdAt == existing().createdAt)
         )
-        || (
-          resource != null
-          && incoming().campaignId == existing().campaignId
-          && incoming().createdAt == existing().createdAt
-          && (isBootstrappedSuperAdmin() || (hasAdminDoc() && canAdminWriteCampaign(adminData(), existing().department, ['email.send_bulk', 'email.schedule', 'email.retry_failed'])))
+        && (
+          isBootstrappedSuperAdmin()
+          || (hasAdminDoc() && canAdminWriteCampaign(adminData(), resource == null ? incoming().department : existing().department, resource == null ? ['email.send_bulk', 'email.schedule'] : ['email.send_bulk', 'email.schedule', 'email.retry_failed']))
         )
       );
       allow delete: if isValidId(campaignId) && isSuperAdmin();
@@ -2636,16 +2616,12 @@ service cloud.firestore {
       allow read: if existing().active == true || isAnyAdmin();
       allow create, update: if isValidId(announcementId) && isValidAnnouncement(incoming()) && (
         (
-          resource == null
-          && incoming().createdBy == request.auth.uid
-          && (isBootstrappedSuperAdmin() || (hasAdminDoc() && isActiveAdminData(adminData()) && (isSuperRole(adminData()) || (hasDeptRaw(adminData(), 'platform_settings') && hasAnyActRaw(adminData(), ['create', 'manage'])))))
+          (resource == null && incoming().createdBy == request.auth.uid)
+          || (resource != null && incoming().announcementId == existing().announcementId && incoming().createdBy == existing().createdBy && incoming().createdAt == existing().createdAt)
         )
-        || (
-          resource != null
-          && incoming().announcementId == existing().announcementId
-          && incoming().createdBy == existing().createdBy
-          && incoming().createdAt == existing().createdAt
-          && (isBootstrappedSuperAdmin() || (hasAdminDoc() && isActiveAdminData(adminData()) && (isSuperRole(adminData()) || (hasDeptRaw(adminData(), 'platform_settings') && hasAnyActRaw(adminData(), ['update', 'edit', 'manage'])))))
+        && (
+          isBootstrappedSuperAdmin()
+          || (hasAdminDoc() && isActiveAdminData(adminData()) && (isSuperRole(adminData()) || (hasDeptRaw(adminData(), 'platform_settings') && hasAnyActRaw(adminData(), resource == null ? ['create', 'manage'] : ['update', 'edit', 'manage']))))
         )
       );
       allow delete: if isValidId(announcementId) && isSuperAdmin();
@@ -2709,7 +2685,8 @@ service cloud.firestore {
       allow create, update: if isValidId(notificationId) && isValidNotification(incoming()) && (
         (
           resource == null && (
-            (isActivePublicUser() && incoming().type in ['user_registration', 'worker_registration', 'client_registration', 'new_task', 'bid_update', 'assignment_update', 'message', 'withdrawal', 'referral'] && incoming().read == false)
+            (isRegisteredUser() && incoming().type in ['user_registration', 'worker_registration', 'client_registration'] && incoming().read == false)
+            || (isActivePublicUser() && incoming().type in ['new_task', 'bid_update', 'assignment_update', 'message', 'withdrawal', 'referral'] && incoming().read == false)
             || (isEmailVerified() && incoming().type == 'staff_verification' && exists(adminDocPath()) && adminData().status == 'pending_verification')
             || isAnyAdmin()
           )
@@ -2811,48 +2788,54 @@ service cloud.firestore {
     match /task_proposals/{proposalId} {
       allow read: if (isSignedIn() && (existing().workerUid == request.auth.uid || existing().clientId == request.auth.uid))
         || canAdminReadAssignments();
-      allow create: if isValidId(proposalId) && isValidTaskProposal(incoming())
+      allow create, update: if isValidId(proposalId) && isValidTaskProposal(incoming())
         && incoming().proposalId == proposalId
         && (
           (
-            isActivePublicUser()
-            && incoming().workerUid == request.auth.uid
-            && incoming().status == 'submitted'
-            && exists(/databases/$(database)/documents/tasks/$(incoming().taskId))
-            && isOpenTaskForProposal(get(/databases/$(database)/documents/tasks/$(incoming().taskId)).data, incoming().clientId)
-          )
-          || canAllocateJob()
-        );
-      allow update: if isValidId(proposalId) && isValidTaskProposal(incoming())
-        && incoming().proposalId == existing().proposalId
-        && incoming().taskId == existing().taskId
-        && incoming().workerUid == existing().workerUid
-        && incoming().clientId == existing().clientId
-        && incoming().createdAt == existing().createdAt
-        && (
-          (
-            isActivePublicUser()
-            && existing().workerUid == request.auth.uid
-            && existing().status in ['submitted', 'pending', 'under_review', 'shortlisted', 'clarification_requested']
-            && incoming().status in ['submitted', 'pending', 'under_review', 'shortlisted', 'clarification_requested', 'withdrawn']
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'amountKes', 'proposedApproach', 'relevantExperience', 'matchingSkills',
-              'estimatedDeliveryTime', 'estimatedDeliveryDays', 'comments', 'clarificationResponse',
-              'clarificationRespondedAt', 'attachmentIds', 'status', 'updatedAt'
-            ])
+            resource == null && (
+              (
+                isActivePublicUser()
+                && incoming().workerUid == request.auth.uid
+                && incoming().status == 'submitted'
+                && exists(/databases/$(database)/documents/tasks/$(incoming().taskId))
+                && isOpenTaskForProposal(get(/databases/$(database)/documents/tasks/$(incoming().taskId)).data, incoming().clientId)
+              )
+              || canAllocateJob()
+            )
           )
           || (
-            isActivePublicUser()
-            && existing().clientId == request.auth.uid
-            && existing().status in ['submitted', 'pending', 'under_review', 'shortlisted', 'clarification_requested']
-            && incoming().status in ['under_review', 'shortlisted', 'clarification_requested', 'accepted', 'rejected']
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'assignmentId', 'acceptedAt', 'rejectionReason', 'clarificationNote',
-              'clarificationRequestedAt', 'clarificationRequestedBy', 'reviewedByUid', 'reviewedByEmail', 'reviewedAt', 'updatedAt'
-            ])
+            resource != null
+            && incoming().proposalId == existing().proposalId
+            && incoming().taskId == existing().taskId
+            && incoming().workerUid == existing().workerUid
+            && incoming().clientId == existing().clientId
+            && incoming().createdAt == existing().createdAt
+            && (
+              (
+                isActivePublicUser()
+                && existing().workerUid == request.auth.uid
+                && existing().status in ['submitted', 'pending', 'under_review', 'shortlisted', 'clarification_requested']
+                && incoming().status in ['submitted', 'pending', 'under_review', 'shortlisted', 'clarification_requested', 'withdrawn']
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'amountKes', 'proposedApproach', 'relevantExperience', 'matchingSkills',
+                  'estimatedDeliveryTime', 'estimatedDeliveryDays', 'comments', 'clarificationResponse',
+                  'clarificationRespondedAt', 'attachmentIds', 'status', 'updatedAt'
+                ])
+              )
+              || (
+                isActivePublicUser()
+                && existing().clientId == request.auth.uid
+                && existing().status in ['submitted', 'pending', 'under_review', 'shortlisted', 'clarification_requested']
+                && incoming().status in ['under_review', 'shortlisted', 'clarification_requested', 'accepted', 'rejected']
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'assignmentId', 'acceptedAt', 'rejectionReason', 'clarificationNote',
+                  'clarificationRequestedAt', 'clarificationRequestedBy', 'reviewedByUid', 'reviewedByEmail', 'reviewedAt', 'updatedAt'
+                ])
+              )
+              || isBootstrappedSuperAdmin()
+              || (hasAdminDoc() && (canAllocateJobData(adminData()) || canSuperviseJobData(adminData())))
+            )
           )
-          || isBootstrappedSuperAdmin()
-          || (hasAdminDoc() && (canAllocateJobData(adminData()) || canSuperviseJobData(adminData())))
         );
       allow delete: if false;
     }
@@ -2987,14 +2970,22 @@ service cloud.firestore {
     match /emailQueue/{queueId} {
       allow read: if canAccessEmailAdmin()
         || (isSignedIn() && (existing().triggeredByUid == request.auth.uid || ('recipientUid' in existing() && existing().recipientUid == request.auth.uid)));
-      allow create: if isValidId(queueId) && isValidEmailQueue(incoming()) && incoming().queueId == queueId && (
-        canAccessEmailAdmin()
-        || (isSignedIn() && incoming().triggeredByUid == request.auth.uid && incoming().kind == 'automatic')
-      );
-      allow update: if isValidId(queueId) && isValidEmailQueue(incoming()) && incoming().queueId == existing().queueId && incoming().createdAt == existing().createdAt && (
-        canAccessEmailAdmin()
-        || (isSignedIn() && existing().triggeredByUid == request.auth.uid && incoming().triggeredByUid == existing().triggeredByUid
-          && incoming().diff(existing()).affectedKeys().hasOnly(['eventId', 'status', 'attempts', 'nextRetryAt', 'lastError', 'lastProvider', 'providerMessageId', 'emailLogId', 'sentAt', 'lockedBy', 'lockedUntil', 'updatedAt']))
+      allow create, update: if isValidId(queueId) && isValidEmailQueue(incoming()) && incoming().queueId == queueId && (
+        (
+          resource == null && (
+            canAccessEmailAdmin()
+            || (isSignedIn() && incoming().triggeredByUid == request.auth.uid && incoming().kind == 'automatic')
+          )
+        )
+        || (
+          resource != null
+          && incoming().createdAt == existing().createdAt
+          && (
+            canAccessEmailAdmin()
+            || (isSignedIn() && existing().triggeredByUid == request.auth.uid
+              && incoming().diff(existing()).affectedKeys().hasOnly(['eventId', 'status', 'attempts', 'nextRetryAt', 'lastError', 'lastProvider', 'providerMessageId', 'emailLogId', 'sentAt', 'lockedBy', 'lockedUntil', 'updatedAt']))
+          )
+        )
       );
       allow delete: if false;
     }
@@ -3094,8 +3085,19 @@ service cloud.firestore {
 
     match /mail_audit_logs/{auditId} {
       allow read: if isAnyAdmin();
-      allow create: if isValidId(auditId) && incoming().auditId == auditId && incoming().detail is string && isAnyAdmin();
+      allow create: if isValidId(auditId) && hasNoMailSecrets(incoming()) && incoming().auditId == auditId && incoming().detail is string && isAnyAdmin();
       allow update, delete: if false;
+    }
+
+    match /system_releases/{releaseId} {
+      allow read: if isAnyAdmin();
+      allow create, update: if isValidId(releaseId)
+        && incoming().keys().hasAll(['releaseId', 'version', 'deploymentStatus', 'releaseNotes', 'createdAt'])
+        && incoming().keys().hasOnly(['releaseId', 'version', 'previousVersion', 'commitSha', 'branch', 'deploymentStatus', 'deploymentDate', 'releaseNotes', 'source', 'vercelDeploymentId', 'publishedByUid', 'publishedByEmail', 'createdAt'])
+        && incoming().releaseId == releaseId
+        && incoming().deploymentStatus in ['READY', 'BUILDING', 'ERROR', 'CANCELED', 'ROLLED_BACK']
+        && isSuperAdmin();
+      allow delete: if false;
     }
   }
 }

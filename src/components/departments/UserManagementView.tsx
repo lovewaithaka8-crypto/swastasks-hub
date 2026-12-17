@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   Check,
@@ -24,10 +24,13 @@ import { useAuth } from '../../context/AuthContext';
 import {
   apiFetch,
   exportRecordsToCsv,
+  fetchAccountReviewHistory,
   saveAdminAccount,
+  submitAccountReviewDecision,
   updateUserStatus,
 } from '../../services/firestoreService';
 import type {
+  AccountReviewDecisionRecord,
   ActivityLog,
   AdminAction,
   AdminRoleId,
@@ -69,6 +72,23 @@ const ALL_ACTIONS: AdminAction[] = [
 
 type UserSortKey = 'fullName' | 'createdAt' | 'status';
 
+function resolveUserCanonicalStatus(u: UserAccount): string {
+  const raw = String(u.accountStatus || '').toUpperCase();
+  if (
+    raw === 'PENDING_REVIEW' ||
+    raw === 'INFO_REQUESTED' ||
+    raw === 'APPROVED' ||
+    raw === 'REJECTED' ||
+    raw === 'SUSPENDED'
+  ) {
+    return raw;
+  }
+  if (u.status === 'active') return 'APPROVED';
+  if (u.status === 'suspended') return 'SUSPENDED';
+  if (u.status === 'banned') return 'REJECTED';
+  return 'PENDING_REVIEW';
+}
+
 export function UserManagementView({
   subId,
   onSelectSub,
@@ -88,6 +108,8 @@ export function UserManagementView({
   const [sortKey, setSortKey] = useState<UserSortKey>('createdAt');
   const [sortAsc, setSortAsc] = useState(false);
   const [selectedUser, setSelectedUser] = useState<UserAccount | null>(null);
+  const [reviewHistory, setReviewHistory] = useState<AccountReviewDecisionRecord[]>([]);
+  const [loadingReviewHistory, setLoadingReviewHistory] = useState(false);
   const [emailTarget, setEmailTarget] = useState<DepartmentEmailTarget | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -95,7 +117,10 @@ export function UserManagementView({
     open: boolean;
     title: string;
     description: string;
+    confirmLabel?: string;
     danger: boolean;
+    requireReason?: boolean;
+    reasonLabel?: string;
     onConfirm: (reason: string) => Promise<void>;
   } | null>(null);
 
@@ -277,7 +302,10 @@ export function UserManagementView({
     const pendingVerification = users.filter(
       (u) => u.verificationStatus === 'pending' || u.verificationStatus === 'unverified'
     ).length;
-    const pendingApproval = users.filter((u) => u.status === 'pending').length;
+    const pendingApproval = users.filter((u) => {
+      const c = resolveUserCanonicalStatus(u);
+      return c === 'PENDING_REVIEW' || c === 'INFO_REQUESTED';
+    }).length;
     const recoveryRequests = users.filter((u) => u.status === 'recovery_requested').length;
     const suspendedOrBanned = users.filter(
       (u) => u.status === 'suspended' || u.status === 'banned'
@@ -297,6 +325,7 @@ export function UserManagementView({
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = users.filter((u) => {
+      const canonical = resolveUserCanonicalStatus(u);
       if (subId === 'worker_accounts' && u.accountType !== 'worker' && u.accountType !== 'hybrid') {
         return false;
       }
@@ -307,7 +336,14 @@ export function UserManagementView({
       ) {
         return false;
       }
-      if (subId === 'account_approvals' && u.status !== 'pending') return false;
+      if (
+        subId === 'account_approvals' &&
+        canonical !== 'PENDING_REVIEW' &&
+        canonical !== 'INFO_REQUESTED' &&
+        canonical !== 'REJECTED'
+      ) {
+        return false;
+      }
       if (subId === 'suspended_accounts' && u.status !== 'suspended') return false;
       if (subId === 'banned_accounts' && u.status !== 'banned') return false;
       if (subId === 'user_reports' && Number(u.reportCount || 0) <= 0) return false;
@@ -360,6 +396,28 @@ export function UserManagementView({
       .slice(0, 12);
   }, [activityLogs, selectedUser]);
 
+  useEffect(() => {
+    if (!selectedUser) {
+      setReviewHistory([]);
+      return;
+    }
+    let active = true;
+    setLoadingReviewHistory(true);
+    fetchAccountReviewHistory(selectedUser.uid)
+      .then((res) => {
+        if (active) setReviewHistory(res.decisions || []);
+      })
+      .catch(() => {
+        if (active) setReviewHistory([]);
+      })
+      .finally(() => {
+        if (active) setLoadingReviewHistory(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedUser?.uid]);
+
   const toggleSort = (key: UserSortKey) => {
     if (sortKey === key) {
       setSortAsc((prev) => !prev);
@@ -375,7 +433,9 @@ export function UserManagementView({
     actionLabel: string,
     title: string,
     description: string,
-    danger = false
+    danger = false,
+    requireReason = false,
+    reasonLabel = 'Administrative reason'
   ) => {
     if (!adminProfile) return;
     setConfirmState({
@@ -383,11 +443,18 @@ export function UserManagementView({
       title,
       description,
       danger,
-      onConfirm: async () => {
+      requireReason,
+      reasonLabel,
+      onConfirm: async (reason: string) => {
         setActionError(null);
         setActionSuccess(null);
         try {
-          await updateUserStatus(adminProfile, user.uid, updates, actionLabel);
+          await updateUserStatus(
+            adminProfile,
+            user.uid,
+            { ...updates, ...(reason ? { reason } : {}) },
+            actionLabel
+          );
           setActionSuccess(`Action ${actionLabel} applied to ${user.fullName}.`);
           setConfirmState(null);
           if (selectedUser?.uid === user.uid) {
@@ -395,6 +462,94 @@ export function UserManagementView({
           }
         } catch (err) {
           setActionError(err instanceof Error ? err.message : 'Update failed');
+          setConfirmState(null);
+        }
+      },
+    });
+  };
+
+  const triggerAccountReviewAction = (
+    user: UserAccount,
+    action: 'approve' | 'reject' | 'request_info' | 'suspend' | 'reactivate'
+  ) => {
+    if (!adminProfile) return;
+    const configMap: Record<
+      typeof action,
+      {
+        title: string;
+        description: string;
+        confirmLabel: string;
+        danger: boolean;
+        requireReason: boolean;
+        reasonLabel: string;
+      }
+    > = {
+      approve: {
+        title: 'Approve Account Application',
+        description: `Approve ${user.fullName} (${user.email}) for ${user.requestedAccountType || user.accountType} workspace access and send approval email notification?`,
+        confirmLabel: 'Approve Account',
+        danger: false,
+        requireReason: false,
+        reasonLabel: 'Optional approval note',
+      },
+      reject: {
+        title: 'Reject Account Application',
+        description: `Reject ${user.fullName} (${user.email}). Enter a clear rejection reason so the applicant and audit log record why access was denied.`,
+        confirmLabel: 'Reject Application',
+        danger: true,
+        requireReason: true,
+        reasonLabel: 'Mandatory Rejection Reason',
+      },
+      request_info: {
+        title: 'Request Additional Information',
+        description: `Move ${user.fullName} (${user.email}) to INFO_REQUESTED and notify them what details or credentials are needed before approval.`,
+        confirmLabel: 'Send Information Request',
+        danger: false,
+        requireReason: true,
+        reasonLabel: 'Information Requested from Applicant',
+      },
+      suspend: {
+        title: 'Suspend Account Access',
+        description: `Suspend ${user.fullName} (${user.email}). They will immediately lose workspace access until reactivated.`,
+        confirmLabel: 'Suspend Account',
+        danger: true,
+        requireReason: true,
+        reasonLabel: 'Mandatory Suspension Reason',
+      },
+      reactivate: {
+        title: 'Reactivate Account',
+        description: `Restore active approved standing for ${user.fullName} (${user.email})?`,
+        confirmLabel: 'Reactivate Account',
+        danger: false,
+        requireReason: false,
+        reasonLabel: 'Reactivation note',
+      },
+    };
+    const cfg = configMap[action];
+    setConfirmState({
+      open: true,
+      title: cfg.title,
+      description: cfg.description,
+      confirmLabel: cfg.confirmLabel,
+      danger: cfg.danger,
+      requireReason: cfg.requireReason,
+      reasonLabel: cfg.reasonLabel,
+      onConfirm: async (reason: string) => {
+        setActionError(null);
+        setActionSuccess(null);
+        try {
+          const outcome = await submitAccountReviewDecision(user.uid, action, reason);
+          setActionSuccess(
+            `Account ${user.fullName} updated (${outcome.previousStatus} → ${outcome.canonicalStatus}).`
+          );
+          setConfirmState(null);
+          if (selectedUser?.uid === user.uid && outcome.user) {
+            setSelectedUser(outcome.user);
+            const hist = await fetchAccountReviewHistory(user.uid).catch(() => ({ decisions: [] }));
+            setReviewHistory(hist.decisions || []);
+          }
+        } catch (err) {
+          setActionError(err instanceof Error ? err.message : 'Account review action failed.');
           setConfirmState(null);
         }
       },
@@ -1201,136 +1356,157 @@ export function UserManagementView({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {usersPagination.pagedItems.map((u) => (
-                      <tr key={u.uid} className="hover:bg-slate-50">
-                        <td className="px-4 py-3">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedUser(u)}
-                            className="text-left group"
-                          >
-                            <p className="font-medium text-[#172B46] group-hover:text-[#1265C8]">
-                              {u.fullName}
-                            </p>
-                            <p className="typo-meta text-[#75869D]">{u.email}</p>
-                          </button>
-                        </td>
-                        <td className="px-4 py-3 capitalize text-[#172B46]">{u.accountType}</td>
-                        <td className="px-4 py-3">
-                          <StatusText status={u.verificationStatus} />
-                        </td>
-                        <td className="px-4 py-3">
-                          <StatusText status={u.status} />
-                        </td>
-                        <td className="px-4 py-3 tabular-nums typo-meta text-[#75869D]">
-                          {new Date(u.createdAt).toLocaleDateString()}
-                        </td>
-                        <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
-                          {hasAction('approve') && u.verificationStatus !== 'verified' ? (
+                    {usersPagination.pagedItems.map((u) => {
+                      const canonical = resolveUserCanonicalStatus(u);
+                      const isPendingReview =
+                        canonical === 'PENDING_REVIEW' || canonical === 'INFO_REQUESTED';
+                      return (
+                        <tr key={u.uid} className="hover:bg-slate-50">
+                          <td className="px-4 py-3">
                             <button
                               type="button"
-                              onClick={() =>
-                                triggerUserMutation(
-                                  u,
-                                  { verificationStatus: 'verified', status: 'active' },
-                                  'VERIFY_USER_ACCOUNT',
-                                  'Verify User Account',
-                                  `Verify ${u.fullName} (${u.email}) and activate account access?`
-                                )
-                              }
-                              className="text-xs font-medium text-[#15966B] hover:underline"
+                              onClick={() => setSelectedUser(u)}
+                              className="text-left group"
                             >
-                              Verify
+                              <p className="font-medium text-[#172B46] group-hover:text-[#1265C8]">
+                                {u.fullName}
+                              </p>
+                              <p className="typo-meta text-[#75869D]">{u.email}</p>
                             </button>
-                          ) : null}
+                          </td>
+                          <td className="px-4 py-3 capitalize text-[#172B46]">
+                            {u.requestedAccountType || u.accountType}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="space-y-0.5">
+                              <StatusText status={u.verificationStatus} />
+                              <div className="typo-small text-[#75869D]">
+                                {u.emailVerified === true
+                                  ? 'Email Verified'
+                                  : u.emailVerified === false
+                                  ? 'Email Pending'
+                                  : ''}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <StatusText status={canonical.toLowerCase()} />
+                          </td>
+                          <td className="px-4 py-3 tabular-nums typo-meta text-[#75869D]">
+                            {new Date(u.registrationDate || u.createdAt).toLocaleDateString()}
+                          </td>
+                          <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                            {hasAction('approve') && (isPendingReview || canonical === 'REJECTED') ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerAccountReviewAction(u, 'approve')}
+                                className="text-xs font-semibold text-[#15966B] hover:underline"
+                              >
+                                Approve
+                              </button>
+                            ) : null}
 
-                          {hasAction('suspend') && u.status === 'active' ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                triggerUserMutation(
-                                  u,
-                                  { status: 'suspended' },
-                                  'SUSPEND_USER_ACCOUNT',
-                                  'Suspend User Account',
-                                  `Suspend ${u.fullName} (${u.email})? They will lose platform access until reactivated.`,
-                                  true
-                                )
-                              }
-                              className="text-xs font-medium text-[#E6A23C] hover:underline"
-                            >
-                              Suspend
-                            </button>
-                          ) : null}
+                            {(hasAction('approve') || hasAction('update')) && isPendingReview ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerAccountReviewAction(u, 'request_info')}
+                                className="text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                Request Info
+                              </button>
+                            ) : null}
 
-                          {hasAction('update') &&
-                          (u.status === 'suspended' ||
-                            u.status === 'pending' ||
-                            u.status === 'recovery_requested') ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                triggerUserMutation(
-                                  u,
-                                  { status: 'active' },
-                                  'ACTIVATE_USER_ACCOUNT',
-                                  'Activate User Account',
-                                  `Restore active standing for ${u.fullName}?`
-                                )
-                              }
-                              className="text-xs font-medium text-[#1265C8] hover:underline"
-                            >
-                              Activate
-                            </button>
-                          ) : null}
+                            {hasAction('reject') && isPendingReview ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerAccountReviewAction(u, 'reject')}
+                                className="text-xs font-medium text-[#D34552] hover:underline"
+                              >
+                                Reject
+                              </button>
+                            ) : null}
 
-                          {hasAction('suspend') && u.status !== 'banned' ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                triggerUserMutation(
-                                  u,
-                                  { status: 'banned' },
-                                  'BAN_USER_ACCOUNT',
-                                  'Ban User Account',
-                                  `Permanently ban ${u.fullName} (${u.email}) under platform policy?`,
-                                  true
-                                )
-                              }
-                              className="text-xs font-medium text-[#D34552] hover:underline"
-                            >
-                              Ban
-                            </button>
-                          ) : null}
+                            {hasAction('approve') && !isPendingReview && u.verificationStatus !== 'verified' ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerAccountReviewAction(u, 'approve')}
+                                className="text-xs font-medium text-[#15966B] hover:underline"
+                              >
+                                Verify
+                              </button>
+                            ) : null}
 
-                          {canEmail && u.email ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEmailTarget({
-                                  name: u.fullName,
-                                  email: u.email,
-                                  uid: u.uid,
-                                  recipientType: u.accountType === 'worker' ? 'worker' : 'user',
-                                  sourceRecord: `users/${u.uid}`,
-                                  vars: {
-                                    client_name: u.fullName,
-                                    first_name: u.fullName.split(' ')[0] || u.fullName,
+                            {hasAction('suspend') && canonical === 'APPROVED' ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerAccountReviewAction(u, 'suspend')}
+                                className="text-xs font-medium text-[#E6A23C] hover:underline"
+                              >
+                                Suspend
+                              </button>
+                            ) : null}
+
+                            {hasAction('update') &&
+                            (canonical === 'SUSPENDED' || u.status === 'recovery_requested') ? (
+                              <button
+                                type="button"
+                                onClick={() => triggerAccountReviewAction(u, 'reactivate')}
+                                className="text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                Reactivate
+                              </button>
+                            ) : null}
+
+                            {hasAction('suspend') && u.status !== 'banned' ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  triggerUserMutation(
+                                    u,
+                                    { status: 'banned' },
+                                    'BAN_USER_ACCOUNT',
+                                    'Ban User Account',
+                                    `Permanently ban ${u.fullName} (${u.email}) under platform policy?`,
+                                    true,
+                                    true,
+                                    'Mandatory Policy Violation Reason'
+                                  )
+                                }
+                                className="text-xs font-medium text-[#D34552] hover:underline"
+                              >
+                                Ban
+                              </button>
+                            ) : null}
+
+                            {canEmail && u.email ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEmailTarget({
+                                    name: u.fullName,
                                     email: u.email,
-                                    account_id: u.uid,
-                                    account_status: u.status,
-                                  },
-                                })
-                              }
-                              className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
-                            >
-                              <Mail className="w-3 h-3" />
-                              Email
-                            </button>
-                          ) : null}
-                        </td>
-                      </tr>
-                    ))}
+                                    uid: u.uid,
+                                    recipientType: u.accountType === 'worker' ? 'worker' : 'user',
+                                    sourceRecord: `users/${u.uid}`,
+                                    vars: {
+                                      client_name: u.fullName,
+                                      first_name: u.fullName.split(' ')[0] || u.fullName,
+                                      email: u.email,
+                                      account_id: u.uid,
+                                      account_status: canonical,
+                                    },
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                              >
+                                <Mail className="w-3 h-3" />
+                                Email
+                              </button>
+                            ) : null}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1381,9 +1557,15 @@ export function UserManagementView({
                 <dd className="capitalize text-[#172B46]">{selectedUser.accountType}</dd>
               </div>
               <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <dt className="text-[#75869D]">Status</dt>
+                <dt className="text-[#75869D]">Review Status</dt>
                 <dd>
-                  <StatusText status={selectedUser.status} />
+                  <StatusText status={resolveUserCanonicalStatus(selectedUser).toLowerCase()} />
+                </dd>
+              </div>
+              <div className="flex justify-between py-1.5 border-b border-slate-100">
+                <dt className="text-[#75869D]">Email Verification</dt>
+                <dd className="typo-meta text-[#172B46]">
+                  {selectedUser.emailVerified ? 'Verified' : 'Pending / Unconfirmed'}
                 </dd>
               </div>
               <div className="flex justify-between py-1.5 border-b border-slate-100">
@@ -1395,10 +1577,86 @@ export function UserManagementView({
               <div className="flex justify-between py-1.5 border-b border-slate-100">
                 <dt className="text-[#75869D]">Registered</dt>
                 <dd className="tabular-nums typo-meta text-[#172B46]">
-                  {new Date(selectedUser.createdAt).toLocaleString()}
+                  {new Date(selectedUser.registrationDate || selectedUser.createdAt).toLocaleString()}
                 </dd>
               </div>
             </dl>
+
+            {selectedUser.infoRequestMessage ? (
+              <div className="mt-4 p-3 rounded-md bg-[#E9F2FF] border border-[#1265C8]/25 text-xs text-[#102B50]">
+                <p className="font-semibold mb-0.5">Requested Additional Information</p>
+                <p>{selectedUser.infoRequestMessage}</p>
+              </div>
+            ) : null}
+            {selectedUser.infoResponseMessage ? (
+              <div className="mt-3 p-3 rounded-md bg-emerald-50 border border-emerald-200 text-xs text-[#0c6949]">
+                <p className="font-semibold mb-0.5">Applicant Clarification Submitted</p>
+                <p>{selectedUser.infoResponseMessage}</p>
+              </div>
+            ) : null}
+            {selectedUser.reviewReason || selectedUser.rejectionReason ? (
+              <div className="mt-3 p-3 rounded-md bg-slate-50 border border-slate-200 text-xs text-[#172B46]">
+                <p className="font-semibold mb-0.5">Latest Decision Reason</p>
+                <p>{selectedUser.reviewReason || selectedUser.rejectionReason}</p>
+              </div>
+            ) : null}
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              {hasAction('approve') &&
+              ['PENDING_REVIEW', 'INFO_REQUESTED', 'REJECTED'].includes(
+                resolveUserCanonicalStatus(selectedUser)
+              ) ? (
+                <button
+                  type="button"
+                  onClick={() => triggerAccountReviewAction(selectedUser, 'approve')}
+                  className="px-3 py-1.5 typo-button text-white bg-[#15966B] hover:bg-[#117a57] rounded-md"
+                >
+                  Approve Account
+                </button>
+              ) : null}
+              {(hasAction('approve') || hasAction('update')) &&
+              ['PENDING_REVIEW', 'INFO_REQUESTED'].includes(
+                resolveUserCanonicalStatus(selectedUser)
+              ) ? (
+                <button
+                  type="button"
+                  onClick={() => triggerAccountReviewAction(selectedUser, 'request_info')}
+                  className="px-3 py-1.5 typo-button text-[#1265C8] bg-[#E9F2FF] hover:bg-blue-100 rounded-md"
+                >
+                  Request Info
+                </button>
+              ) : null}
+              {hasAction('reject') &&
+              ['PENDING_REVIEW', 'INFO_REQUESTED'].includes(
+                resolveUserCanonicalStatus(selectedUser)
+              ) ? (
+                <button
+                  type="button"
+                  onClick={() => triggerAccountReviewAction(selectedUser, 'reject')}
+                  className="px-3 py-1.5 typo-button text-white bg-[#D34552] hover:bg-[#b53743] rounded-md"
+                >
+                  Reject
+                </button>
+              ) : null}
+              {hasAction('suspend') && resolveUserCanonicalStatus(selectedUser) === 'APPROVED' ? (
+                <button
+                  type="button"
+                  onClick={() => triggerAccountReviewAction(selectedUser, 'suspend')}
+                  className="px-3 py-1.5 typo-button text-white bg-[#E6A23C] hover:bg-[#c88a2e] rounded-md"
+                >
+                  Suspend
+                </button>
+              ) : null}
+              {hasAction('update') && resolveUserCanonicalStatus(selectedUser) === 'SUSPENDED' ? (
+                <button
+                  type="button"
+                  onClick={() => triggerAccountReviewAction(selectedUser, 'reactivate')}
+                  className="px-3 py-1.5 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md"
+                >
+                  Reactivate
+                </button>
+              ) : null}
+            </div>
 
             {canEmail && selectedUser.email ? (
               <div className="mt-4">
@@ -1427,6 +1685,39 @@ export function UserManagementView({
                 </button>
               </div>
             ) : null}
+
+            <div className="mt-6">
+              <h4 className="typo-card-heading text-[#75869D] mb-2">
+                Account Review Decision Timeline
+              </h4>
+              {loadingReviewHistory ? (
+                <p className="typo-meta text-[#75869D]">Loading decision timeline...</p>
+              ) : reviewHistory.length === 0 ? (
+                <p className="typo-meta text-[#75869D]">No formal review decisions recorded yet.</p>
+              ) : (
+                <div className="space-y-2">
+                  {reviewHistory.map((dec) => (
+                    <div key={dec.decisionId} className="p-2.5 rounded border border-slate-200 typo-meta">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-[#172B46] uppercase">
+                          {dec.decision.replace(/_/g, ' ')}
+                        </span>
+                        <span className="text-[#75869D] font-mono text-[11px]">
+                          {dec.previousStatus} → {dec.newStatus}
+                        </span>
+                      </div>
+                      {dec.reason || dec.messageToUser ? (
+                        <p className="text-[#42556f] mt-1">{dec.reason || dec.messageToUser}</p>
+                      ) : null}
+                      <p className="text-[#75869D] tabular-nums mt-1 text-[11px]">
+                        {dec.actorEmail || dec.actorUid} ({dec.actorType}) ·{' '}
+                        {new Date(dec.createdAt).toLocaleString()}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="mt-6">
               <h4 className="typo-card-heading text-[#75869D] mb-2">
@@ -1630,7 +1921,10 @@ export function UserManagementView({
           open={confirmState.open}
           title={confirmState.title}
           description={confirmState.description}
+          confirmLabel={confirmState.confirmLabel}
           danger={confirmState.danger}
+          requireReason={confirmState.requireReason}
+          reasonLabel={confirmState.reasonLabel}
           onCancel={() => setConfirmState(null)}
           onConfirm={confirmState.onConfirm}
         />

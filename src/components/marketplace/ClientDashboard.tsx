@@ -524,6 +524,8 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
       .then((d: PublicConfigSummary | null) => {
         if (d) setPublicConfig(d);
       })
+      .catch(() => undefined);
+
     fetch('/api/v1/public/tasks')
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { tasks?: TaskRecord[] } | null) => {
@@ -537,9 +539,17 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     const warn = (col: string) => (err: Error) => console.warn(`Client listener [${col}]:`, err.message);
     const unsubs = [
       subscribeFilteredCollection<TaskRecord>('tasks', [{ field: 'clientId', op: '==', value: uid }], setTasks, warn('tasks')),
-      subscribeFilteredCollection<TaskRecord>('tasks', [{ field: 'status', op: '==', value: 'published' }], setPublishedOpenTasks, warn('tasks_published')),
+      subscribeFilteredCollection<TaskRecord>('tasks', [{ field: 'status', op: 'in', value: ['published', 'open_for_proposals'] }], setPublishedOpenTasks, warn('tasks_published')),
       subscribeFilteredCollection<TaskCategory>('task_categories', [{ field: 'active', op: '==', value: true }], setCategories, warn('task_categories')),
       subscribeFilteredCollection<BidRecord>('bids', [{ field: 'clientId', op: '==', value: uid }], setBids, warn('bids')),
+      subscribeFilteredCollection<TaskProposal>(
+        'task_proposals',
+        [{ field: 'clientId', op: '==', value: uid }],
+        (rows) => {
+          setStructuredProposals([...rows].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))));
+        },
+        warn('task_proposals')
+      ),
       subscribeFilteredCollection<AssignmentRecord>('assignments', [{ field: 'clientId', op: '==', value: uid }], setAssignments, warn('assignments')),
       subscribeFilteredCollection<WorkSubmission>('work_submissions', [{ field: 'clientId', op: '==', value: uid }], setSubmissions, warn('work_submissions')),
       subscribeFilteredCollection<WalletRecord>('wallets', [{ field: 'ownerUid', op: '==', value: uid }], setWallets, warn('wallets')),
@@ -562,7 +572,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
     fetchMarketplaceProposals(undefined, 'client')
       .then((list) => setStructuredProposals(list))
       .catch(() => undefined);
-  }, [uid, bids.length]);
+  }, [uid]);
 
   const proposalMetaMap = useMemo(() => {
     const map = new Map<string, TaskProposal>();

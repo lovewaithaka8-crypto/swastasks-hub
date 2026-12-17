@@ -22,12 +22,15 @@ import {
 } from './gmailOAuth';
 import type {
   AccountResolutionResponse,
+  AccountReviewDecisionRecord,
   AdminAction,
   AdminRoleId,
   AdminUser,
   AssignmentRecord,
   AuthorizedWithdrawalDestination,
   BidRecord,
+  CanonicalAccountReviewStatus,
+  ClientAccount,
   ClientPayoutMethodRecord,
   ClientWithdrawalRequest,
   DepartmentId,
@@ -52,6 +55,7 @@ import type {
   MailSettingsRecord,
   MarketplaceMessage,
   MarketplaceMonitoringSnapshot,
+  OverviewMetricsSummary,
   PaymentArrangement,
   PaymentGatewayRecord,
   PaymentTransactionRecord,
@@ -383,12 +387,18 @@ export async function updateUserStatus(
   }
 
   if (updates.status === 'suspended' && !updates.verificationStatus && !updates.role) {
-    await apiFetch(`/api/v1/admin/users/${uid}/suspend`, { method: 'POST' });
+    await apiFetch(`/api/v1/admin/users/${uid}/suspend`, {
+      method: 'POST',
+      body: JSON.stringify(updates.reason ? { reason: updates.reason } : {}),
+    });
     return;
   }
 
   if (updates.status === 'active' && !updates.verificationStatus && !updates.role) {
-    await apiFetch(`/api/v1/admin/users/${uid}/activate`, { method: 'POST' });
+    await apiFetch(`/api/v1/admin/users/${uid}/activate`, {
+      method: 'POST',
+      body: JSON.stringify(updates.reason ? { reason: updates.reason } : {}),
+    });
     return;
   }
 
@@ -1575,6 +1585,9 @@ export async function registerPublicAccount(payload: PublicRegisterPayload): Pro
   success: boolean;
   role: 'client' | 'worker';
   redirectTo: string;
+  pendingReview?: boolean;
+  accountStatus?: string;
+  canonicalStatus?: CanonicalAccountReviewStatus;
   profile: UserAccount;
 }> {
   return apiFetch('/api/v1/public/register', {
@@ -2904,6 +2917,45 @@ export async function triggerVercelRollback(deploymentId: string): Promise<{
   });
 }
 
+export async function fetchAdminReleases(): Promise<{
+  runtime: {
+    version: string;
+    builtAt: string;
+    commitSha: string | null;
+    branch: string;
+  };
+  manifest: import('../types/admin').ReleaseManifestConfig;
+  releases: import('../types/admin').SystemReleaseRecord[];
+}> {
+  return apiFetch('/api/v1/admin/releases');
+}
+
+export async function publishPlatformRelease(payload: {
+  version?: string;
+  commitSha?: string | null;
+  branch?: string;
+  releaseNotes: string;
+  vercelDeploymentId?: string | null;
+}): Promise<{
+  manifest: import('../types/admin').ReleaseManifestConfig;
+  release: import('../types/admin').SystemReleaseRecord;
+}> {
+  return apiFetch('/api/v1/admin/releases/publish', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function syncPlatformReleasesFromVercel(): Promise<{
+  synced: boolean;
+  message: string;
+  manifest: import('../types/admin').ReleaseManifestConfig;
+}> {
+  return apiFetch('/api/v1/admin/releases/sync-vercel', {
+    method: 'POST',
+  });
+}
+
 export async function fetchPublicSupportConfig(): Promise<SystemSupportSettings> {
   const data = await apiFetch<{ support: SystemSupportSettings }>('/api/v1/public/support-config');
   return data.support;
@@ -3388,6 +3440,77 @@ export async function updateMailLabelsApi(
     return handleMailApiSessionError(err, payload.accountEmail);
   }
 }
+
+export async function submitReviewClarificationResponse(message: string): Promise<{
+  success: boolean;
+  canonicalStatus: CanonicalAccountReviewStatus;
+  user?: UserAccount | null;
+  client?: ClientAccount | null;
+}> {
+  return apiFetch('/api/v1/auth/submit-review-response', {
+    method: 'POST',
+    body: JSON.stringify({ message }),
+  });
+}
+
+export interface AccountReviewQueueResponse {
+  users: UserAccount[];
+  clients: ClientAccount[];
+  decisions: AccountReviewDecisionRecord[];
+}
+
+export async function fetchAccountReviews(): Promise<AccountReviewQueueResponse> {
+  return apiFetch<AccountReviewQueueResponse>('/api/v1/admin/account-reviews');
+}
+
+export async function fetchAccountReviewHistory(
+  uid: string
+): Promise<{ decisions: AccountReviewDecisionRecord[] }> {
+  return apiFetch<{ decisions: AccountReviewDecisionRecord[] }>(
+    `/api/v1/admin/account-reviews/${encodeURIComponent(uid)}/history`
+  );
+}
+
+export async function submitAccountReviewDecision(
+  uid: string,
+  action: 'approve' | 'reject' | 'request_info' | 'suspend' | 'reactivate',
+  reason?: string
+): Promise<{
+  success: boolean;
+  canonicalStatus: CanonicalAccountReviewStatus;
+  previousStatus: CanonicalAccountReviewStatus;
+  user?: UserAccount | null;
+  client?: ClientAccount | null;
+  decision?: AccountReviewDecisionRecord;
+}> {
+  return apiFetch(`/api/v1/admin/account-reviews/${encodeURIComponent(uid)}/decision`, {
+    method: 'POST',
+    body: JSON.stringify({ action, ...(reason ? { reason } : {}) }),
+  });
+}
+
+export interface AdminOverviewMetricsResponse {
+  metrics: OverviewMetricsSummary;
+  recentActivity: import('../types/admin').ActivityLog[];
+  recentSecurityEvents: import('../types/admin').SecurityEvent[];
+}
+
+export async function fetchAdminOverviewMetrics(): Promise<AdminOverviewMetricsResponse> {
+  return apiFetch<AdminOverviewMetricsResponse>('/api/v1/admin/overview');
+}
+
+export interface SystemBackupSnapshot {
+  exportedAt: string;
+  exportedBy: string;
+  projectId: string;
+  counts: Record<string, number>;
+  collections: Record<string, unknown[]>;
+}
+
+export async function exportSystemBackupSnapshot(): Promise<SystemBackupSnapshot> {
+  return apiFetch<SystemBackupSnapshot>('/api/v1/admin/system-backup/export');
+}
+
 
 
 

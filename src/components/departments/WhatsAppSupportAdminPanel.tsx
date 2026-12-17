@@ -68,16 +68,16 @@ export function WhatsAppSupportAdminPanel({
   const [copiedPreview, setCopiedPreview] = useState(false);
 
   // Core Support & Contact Form State
-  const [businessName, setBusinessName] = useState(DEFAULT_OFFICIAL_SUPPORT_CONTACT.businessName);
-  const [country, setCountry] = useState(DEFAULT_OFFICIAL_SUPPORT_CONTACT.country);
+  const [businessName, setBusinessName] = useState<string>(DEFAULT_OFFICIAL_SUPPORT_CONTACT.businessName);
+  const [country, setCountry] = useState<string>(DEFAULT_OFFICIAL_SUPPORT_CONTACT.country);
   const [whatsappEnabled, setWhatsappEnabled] = useState(true);
-  const [countryIso, setCountryIso] = useState('KE');
-  const [countryCode, setCountryCode] = useState(DEFAULT_OFFICIAL_SUPPORT_CONTACT.countryCode);
-  const [supportPhone, setSupportPhone] = useState(DEFAULT_OFFICIAL_SUPPORT_CONTACT.localPhone);
-  const [whatsappNumber, setWhatsappNumber] = useState(
+  const [countryIso, setCountryIso] = useState<string>('KE');
+  const [countryCode, setCountryCode] = useState<string>(DEFAULT_OFFICIAL_SUPPORT_CONTACT.countryCode);
+  const [supportPhone, setSupportPhone] = useState<string>(DEFAULT_OFFICIAL_SUPPORT_CONTACT.localPhone);
+  const [whatsappNumber, setWhatsappNumber] = useState<string>(
     DEFAULT_OFFICIAL_SUPPORT_CONTACT.internationalPhone
   );
-  const [supportEmail, setSupportEmail] = useState(DEFAULT_OFFICIAL_SUPPORT_CONTACT.supportEmail);
+  const [supportEmail, setSupportEmail] = useState<string>(DEFAULT_OFFICIAL_SUPPORT_CONTACT.supportEmail);
   const [supportHours, setSupportHours] = useState('Mon - Sat · 08:00 - 18:00 EAT');
   const [availabilityStatus, setAvailabilityStatus] =
     useState<SupportAvailabilityStatus>('online');

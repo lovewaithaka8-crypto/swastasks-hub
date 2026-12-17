@@ -5,7 +5,28 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  const pkgVer =
+    process.env.npm_package_version && process.env.npm_package_version !== '0.0.0'
+      ? process.env.npm_package_version
+      : '1.0.0';
+  const buildStamp = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);
+  const buildVersion = process.env.VERCEL_GIT_COMMIT_SHA
+    ? `${pkgVer}+${process.env.VERCEL_GIT_COMMIT_SHA.slice(0, 12)}`
+    : `${pkgVer}+${buildStamp}`;
+  const builtAt = new Date().toISOString();
+  const commitSha = process.env.VERCEL_GIT_COMMIT_SHA || null;
+  const branch = process.env.VERCEL_GIT_COMMIT_REF || process.env.GITHUB_REF_NAME || 'main';
+  const versionPayload = {
+    version: buildVersion,
+    builtAt,
+    commitSha,
+    branch,
+  };
+
   return {
+    define: {
+      __SWAS_BUILD_VERSION__: JSON.stringify(buildVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -24,6 +45,26 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.resolve(distDir, 'version.json'),
+              JSON.stringify(versionPayload, null, 2),
+              'utf8'
+            );
+          }
+          const serverDir = path.resolve(__dirname, 'server');
+          if (fs.existsSync(serverDir)) {
+            fs.writeFileSync(
+              path.resolve(serverDir, 'generated-version.json'),
+              JSON.stringify(versionPayload, null, 2),
+              'utf8'
+            );
+            fs.writeFileSync(
+              path.resolve(serverDir, 'generated-version.ts'),
+              `export const GENERATED_VERSION = {\n  version: ${JSON.stringify(buildVersion)},\n  builtAt: ${JSON.stringify(builtAt)},\n  commitSha: ${JSON.stringify(commitSha)} as string | null,\n  branch: ${JSON.stringify(branch)},\n};\n`,
+              'utf8'
+            );
           }
         },
       },

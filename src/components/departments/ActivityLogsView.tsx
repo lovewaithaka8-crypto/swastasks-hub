@@ -90,8 +90,13 @@ export function ActivityLogsView({
         'ActorID',
         'ActorEmail',
         'ActorRole',
+        'ActorType',
+        'Department',
         'Action',
         'AffectedRecord',
+        'PreviousStatus',
+        'NewStatus',
+        'Reason',
         'Result',
         'CorrelationID',
         'CreatedAt',
@@ -102,8 +107,13 @@ export function ActivityLogsView({
         l.actorId,
         l.actorEmail || '',
         l.actorRole,
+        l.actorType || 'human',
+        l.department || '',
         l.action,
         l.affectedRecord,
+        l.previousStatus || '',
+        l.newStatus || '',
+        l.reason || '',
         l.result,
         l.correlationId || '',
         l.createdAt,
@@ -451,9 +461,9 @@ export function ActivityLogsView({
                   <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                     <tr>
                       <th className="px-4 py-3 font-medium">Action</th>
-                      <th className="px-4 py-3 font-medium">Category</th>
+                      <th className="px-4 py-3 font-medium">Category &amp; Dept</th>
                       <th className="px-4 py-3 font-medium">Actor</th>
-                      <th className="px-4 py-3 font-medium">Affected Record</th>
+                      <th className="px-4 py-3 font-medium">Record &amp; Transition</th>
                       <th className="px-4 py-3 font-medium">Result</th>
                       <th className="px-4 py-3 font-medium text-right">Timestamp</th>
                     </tr>
@@ -467,21 +477,37 @@ export function ActivityLogsView({
                       >
                         <td className="px-4 py-3 font-medium text-[#172B46]">
                           {l.action}
-                          {l.correlationId ? (
+                          {l.reason ? (
+                            <div className="typo-small font-normal text-[#42556f] truncate max-w-[260px]">
+                              {l.reason}
+                            </div>
+                          ) : l.correlationId ? (
                             <div className="font-mono typo-small text-[#75869D]">
                               {l.correlationId}
                             </div>
                           ) : null}
                         </td>
                         <td className="px-4 py-3 capitalize text-[#75869D]">
-                          {l.category.replace(/_/g, ' ')}
+                          <div>{l.category.replace(/_/g, ' ')}</div>
+                          {l.department ? (
+                            <div className="typo-small font-mono text-[#75869D]">
+                              {l.department.replace(/_/g, ' ')}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3">
                           <p className="text-[#172B46]">{l.actorEmail || l.actorId}</p>
-                          <p className="typo-small font-mono text-[#75869D]">{l.actorRole}</p>
+                          <p className="typo-small font-mono text-[#75869D]">
+                            {l.actorRole} · {l.actorType || 'human'}
+                          </p>
                         </td>
                         <td className="px-4 py-3 font-mono typo-meta text-[#75869D]">
-                          {l.affectedRecord}
+                          <div>{l.affectedRecord}</div>
+                          {l.previousStatus || l.newStatus ? (
+                            <div className="typo-small text-[#1265C8]">
+                              {l.previousStatus || '—'} → {l.newStatus || '—'}
+                            </div>
+                          ) : null}
                         </td>
                         <td className="px-4 py-3">
                           <StatusText status={l.result} />
@@ -529,13 +555,33 @@ export function ActivityLogsView({
               <div className="flex justify-between py-1 border-b border-slate-100">
                 <dt className="text-[#75869D]">Actor</dt>
                 <dd className="font-medium text-[#172B46]">
-                  {selectedLog.actorEmail || selectedLog.actorId}
+                  {selectedLog.actorEmail || selectedLog.actorId} ({selectedLog.actorType || 'human'})
                 </dd>
               </div>
+              {selectedLog.department ? (
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <dt className="text-[#75869D]">Department</dt>
+                  <dd className="font-mono text-[#172B46]">{selectedLog.department}</dd>
+                </div>
+              ) : null}
               <div className="flex justify-between py-1 border-b border-slate-100">
                 <dt className="text-[#75869D]">Affected Record</dt>
                 <dd className="font-mono text-[#172B46]">{selectedLog.affectedRecord}</dd>
               </div>
+              {selectedLog.previousStatus || selectedLog.newStatus ? (
+                <div className="flex justify-between py-1 border-b border-slate-100">
+                  <dt className="text-[#75869D]">State Transition</dt>
+                  <dd className="font-mono text-[#1265C8]">
+                    {selectedLog.previousStatus || '—'} → {selectedLog.newStatus || '—'}
+                  </dd>
+                </div>
+              ) : null}
+              {selectedLog.reason ? (
+                <div className="py-1 border-b border-slate-100">
+                  <dt className="text-[#75869D]">Recorded Reason / Note</dt>
+                  <dd className="mt-0.5 text-[#172B46]">{selectedLog.reason}</dd>
+                </div>
+              ) : null}
               <div className="flex justify-between py-1 border-b border-slate-100">
                 <dt className="text-[#75869D]">Correlation ID</dt>
                 <dd className="font-mono text-[#75869D]">{selectedLog.correlationId || '—'}</dd>

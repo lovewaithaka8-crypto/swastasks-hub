@@ -38,6 +38,7 @@ import {
   resolveDisputeRecord,
   reviewBidDecision,
   reviewWorkSubmission,
+  subscribeCollection,
   submitWorkspaceReview,
   superviseAdminAssignment,
   triggerDeadlineRemindersApi,
@@ -273,9 +274,16 @@ export function BidsAssignmentsView({
   ].includes(subId);
 
   useEffect(() => {
-    if (isBidSub || subId === 'dashboard') {
-      void loadStructuredProposals();
-    }
+    if (!isBidSub && subId !== 'dashboard') return;
+    void loadStructuredProposals();
+    const unsub = subscribeCollection<TaskProposal>(
+      'task_proposals',
+      (rows) => {
+        setStructuredProposals([...rows].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))));
+      },
+      () => undefined
+    );
+    return () => unsub();
   }, [isBidSub, subId, loadStructuredProposals]);
 
   useEffect(() => {

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Bell,
   CheckCircle2,
+  Database,
   Download,
   Globe,
   HardDrive,
@@ -26,6 +27,7 @@ import {
 } from '../../services/driveOAuth';
 import {
   apiFetch,
+  exportSystemBackupSnapshot,
   savePlatformSettingsSection,
   updateRegistrationPortalStatus,
   uploadPlatformLogo,
@@ -62,7 +64,7 @@ export function PlatformSettingsView({
   adminUsers = [],
   onOpenEmailCentre,
 }: PlatformSettingsViewProps) {
-  const { adminProfile, hasAction } = useAuth();
+  const { adminProfile, hasAction, isSuperAdmin } = useAuth();
   const { supportConfig } = useSupportConfig();
   const subdepartments =
     EIGHT_DEPARTMENTS.find((d) => d.id === 'platform_settings')?.subdepartments || [];
@@ -114,6 +116,7 @@ export function PlatformSettingsView({
     'open' | 'close' | null
   >(null);
   const [togglingRegistration, setTogglingRegistration] = useState(false);
+  const [downloadingFullBackup, setDownloadingFullBackup] = useState(false);
 
   useEffect(() => {
     if (subId === 'email_configuration' || subId === 'notification_settings' || subId === 'dashboard') {
@@ -288,6 +291,38 @@ export function PlatformSettingsView({
     a.download = `swas-tasks-settings-snapshot-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadFullDatabaseBackup = async () => {
+    setFeedback(null);
+    setDownloadingFullBackup(true);
+    try {
+      const snapshot = await exportSystemBackupSnapshot();
+      const totalRecords = Object.values(snapshot.counts || {}).reduce(
+        (sum, count) => sum + Number(count || 0),
+        0
+      );
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+        type: 'application/json',
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `swas-tasks-full-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setFeedback({
+        type: 'ok',
+        text: `Exported verified full database backup snapshot (${totalRecords.toLocaleString()} sanitized records across ${Object.keys(snapshot.counts || {}).length} collections).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Full database backup export failed.',
+      });
+    } finally {
+      setDownloadingFullBackup(false);
+    }
   };
 
   const handleBackupSettingsToDrive = async () => {
@@ -984,17 +1019,30 @@ export function PlatformSettingsView({
           </button>
         </div>
       ) : (
-        <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-4 max-w-2xl">
-          <h2 className="typo-card-heading text-[#172B46]">
-            Backup & Recovery Procedures
-          </h2>
-          <p className="typo-body text-[#75869D]">
-            Export a verified JSON snapshot of current Firestore platform configuration documents
-            locally or directly to Google Drive, and review documented Cloud Firestore Point-in-Time
-            Recovery (PITR) and scheduled export commands in{' '}
-            <span className="font-mono">SETUP_GUIDE.md</span>.
-          </p>
+        <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-5 max-w-3xl">
+          <div>
+            <h2 className="typo-card-heading text-[#172B46]">
+              Backup &amp; Recovery Procedures
+            </h2>
+            <p className="mt-1 typo-body text-[#75869D]">
+              Export verified JSON snapshots of Firestore platform configuration or full sanitized
+              operational collections (excluding OAuth tokens and secrets) locally or to Google Drive.
+            </p>
+          </div>
           <div className="flex flex-wrap items-center gap-3">
+            {isSuperAdmin ? (
+              <button
+                type="button"
+                disabled={downloadingFullBackup}
+                onClick={() => void handleDownloadFullDatabaseBackup()}
+                className="inline-flex items-center gap-2 px-4 py-2 typo-button text-white bg-[#15966B] hover:bg-[#117a57] rounded-md disabled:opacity-50"
+              >
+                <Database className="w-4 h-4" />
+                {downloadingFullBackup
+                  ? 'Exporting Full Snapshot...'
+                  : 'Download Full Database Snapshot (JSON)'}
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={handleDownloadSettingsSnapshot}
@@ -1018,6 +1066,27 @@ export function PlatformSettingsView({
                 ? `Save Snapshot to Drive (${driveConn.connectedEmail || 'Connected'})`
                 : 'Sign in with Google & Save to Drive'}
             </button>
+          </div>
+
+          <div className="p-4 rounded-md bg-[#F8FAFC] border border-slate-200 space-y-2">
+            <p className="typo-label text-[#172B46]">
+              Cloud Firestore PITR &amp; Recovery Checklist (Project: distributed-boulder-n4dh4)
+            </p>
+            <ul className="list-disc pl-5 space-y-1 typo-meta text-[#546881]">
+              <li>
+                Enable Point-in-Time Recovery (PITR) on Cloud Firestore to allow minute-level rollback
+                within the 7-day retention window without resetting active production users.
+              </li>
+              <li>
+                Before major deployments, download a full sanitized database snapshot above or run{' '}
+                <code className="font-mono text-[#172B46]">gcloud firestore export</code> to a
+                versioned GCS bucket.
+              </li>
+              <li>
+                All review decisions (<code className="font-mono">account_review_decisions</code>) and
+                workflow audits (<code className="font-mono">activity_logs</code>) remain immutable.
+              </li>
+            </ul>
           </div>
         </div>
       )}

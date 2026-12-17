@@ -128,6 +128,14 @@ export interface SystemSyncReport {
     changedFields: string[];
     createdAt: string;
   }>;
+  recentConfigAudits: Array<{
+    eventId: string;
+    action: string;
+    affectedRecord: string;
+    actorEmail: string;
+    changedFields: string[];
+    createdAt: string;
+  }>;
 }
 
 function asIsoFromEpochOrString(value: unknown): string {
@@ -140,7 +148,7 @@ function asIsoFromEpochOrString(value: unknown): string {
   return new Date().toISOString();
 }
 
-async function fetchGitHubSyncStatus(): Promise<GitHubSyncStatus> {
+export async function fetchGitHubSyncStatus(): Promise<GitHubSyncStatus> {
   const checkedAt = new Date().toISOString();
   const branch = serverConfig.githubProductionBranch || 'main';
   const repo = serverConfig.githubRepo;
@@ -274,7 +282,7 @@ async function fetchGitHubSyncStatus(): Promise<GitHubSyncStatus> {
   }
 }
 
-async function fetchVercelSyncStatus(): Promise<VercelSyncStatus> {
+export async function fetchVercelSyncStatus(): Promise<VercelSyncStatus> {
   const checkedAt = new Date().toISOString();
   const runtime = {
     runningOnVercel: Boolean(process.env.VERCEL),
@@ -649,6 +657,7 @@ export async function getSystemSyncReport(adminIdToken?: string): Promise<System
     },
     recentErrors: recentErrors.slice(0, 15),
     recentConfigChanges,
+    recentConfigAudits: recentConfigChanges,
   };
 }
 

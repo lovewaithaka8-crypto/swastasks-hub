@@ -50,9 +50,12 @@ async function bootstrap() {
         const template = await fs.promises.readFile(indexPath, 'utf8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, template);
         const html = injectRouteSeoHtml(transformed, req.path, resolvePublicBaseUrl(req));
-        if (!isPrivatePath(req.path)) {
-          res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-        }
+        res.setHeader(
+          'Cache-Control',
+          isPrivatePath(req.path)
+            ? 'no-store, no-cache, must-revalidate, private'
+            : 'no-store, no-cache, must-revalidate'
+        );
         res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').end(html);
       } catch (err) {
         vite.ssrFixStacktrace(err as Error);
@@ -75,7 +78,20 @@ async function bootstrap() {
           })
         );
       }
-      app.use(express.static(distDir, { index: false }));
+      app.get('/version.json', (_req: Request, res: Response) => {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.sendFile(path.join(distDir, 'version.json'));
+      });
+      app.use(
+        express.static(distDir, {
+          index: false,
+          setHeaders(res, filePath) {
+            if (filePath.endsWith('.html') || filePath.endsWith('version.json')) {
+              res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+            }
+          },
+        })
+      );
 
       const cachedTemplate = fs.existsSync(distIndexPath)
         ? fs.readFileSync(distIndexPath, 'utf8')
@@ -87,9 +103,12 @@ async function bootstrap() {
           return;
         }
         const html = injectRouteSeoHtml(cachedTemplate, req.path, resolvePublicBaseUrl(req));
-        if (!isPrivatePath(req.path)) {
-          res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-        }
+        res.setHeader(
+          'Cache-Control',
+          isPrivatePath(req.path)
+            ? 'no-store, no-cache, must-revalidate, private'
+            : 'no-store, no-cache, must-revalidate'
+        );
         res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(html);
       });
     }

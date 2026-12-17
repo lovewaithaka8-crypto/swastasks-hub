@@ -3,6 +3,10 @@ import express, { type Response } from 'express';
 import { z } from 'zod';
 import { verifyFirebaseIdToken } from '../firebaseAuth.ts';
 import {
+  isApprovedAccountDoc,
+  resolveCanonicalAccountStatus,
+} from '../services/workflowEngine.ts';
+import {
   firestoreGetDoc,
   firestoreListCollection,
   firestorePatchFields,
@@ -90,12 +94,13 @@ async function authenticateClientUser(
     }
 
     const accountType = String(userDoc?.accountType || (clientDoc ? 'client' : ''));
-    const status = String(userDoc?.status || clientDoc?.status || '');
-    if (status !== 'active') {
+    const effectiveDoc = userDoc || clientDoc;
+    if (!isApprovedAccountDoc(effectiveDoc)) {
+      const canonical = resolveCanonicalAccountStatus(effectiveDoc);
       return {
         ok: false,
         status: 403,
-        error: `Account status is '${status}'. Active client status is required.`,
+        error: `Account status is '${canonical}'. Approved active client status is required.`,
       };
     }
     if (accountType !== 'client' && accountType !== 'hybrid' && !clientDoc) {
