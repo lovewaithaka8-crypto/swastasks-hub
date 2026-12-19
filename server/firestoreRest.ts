@@ -349,6 +349,42 @@ function toFirestoreValue(val: unknown): FirestoreValue {
   return { stringValue: String(val) };
 }
 
+export class FirestoreRestError extends Error {
+  status: number;
+  isQuotaExceeded: boolean;
+  isTimeout: boolean;
+  collectionName: string;
+  operation: string;
+
+  constructor(params: {
+    message: string;
+    status: number;
+    collectionName: string;
+    operation: string;
+    isQuotaExceeded?: boolean;
+    isTimeout?: boolean;
+  }) {
+    super(params.message);
+    this.name = 'FirestoreRestError';
+    this.status = params.status;
+    this.collectionName = params.collectionName;
+    this.operation = params.operation;
+    this.isQuotaExceeded = Boolean(params.isQuotaExceeded);
+    this.isTimeout = Boolean(params.isTimeout);
+  }
+}
+
+const FIRESTORE_FETCH_TIMEOUT_MS = 10_000;
+
+function isQuotaBody(status: number, body: string): boolean {
+  return status === 429 || body.includes('RESOURCE_EXHAUSTED') || body.toLowerCase().includes('quota exceeded');
+}
+
+function isTimeoutError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  return err.name === 'TimeoutError' || err.name === 'AbortError' || err.message.toLowerCase().includes('timed out');
+}
+
 function parseDoc(doc: FirestoreRestDoc): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   if (doc.name) {
@@ -398,14 +434,38 @@ export async function firestoreGetDoc(
   const fetchPromise = (async (): Promise<Record<string, unknown> | null> => {
     recordRead(collectionName, 1);
     const url = `${BASE_DOC_URL}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
-    const res = await fetch(url, { headers: buildHeaders(idToken) });
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: buildHeaders(idToken),
+        signal: AbortSignal.timeout(FIRESTORE_FETCH_TIMEOUT_MS),
+      });
+    } catch (err) {
+      const timedOut = isTimeoutError(err);
+      throw new FirestoreRestError({
+        message: timedOut
+          ? `Firestore GET ${collectionName}/${docId} timed out after ${FIRESTORE_FETCH_TIMEOUT_MS}ms`
+          : `Firestore GET ${collectionName}/${docId} network error`,
+        status: timedOut ? 504 : 503,
+        collectionName,
+        operation: 'GET',
+        isTimeout: timedOut,
+      });
+    }
     if (res.status === 404) {
       if (cacheable) setCacheEntry(cacheKey, null);
       return null;
     }
     if (!res.ok) {
       const body = await res.text();
-      throw new Error(`Firestore GET ${collectionName}/${docId} failed (${res.status}): ${body}`);
+      const quota = isQuotaBody(res.status, body);
+      throw new FirestoreRestError({
+        message: `Firestore GET ${collectionName}/${docId} failed (${res.status}): ${body.slice(0, 300)}`,
+        status: quota ? 429 : res.status,
+        collectionName,
+        operation: 'GET',
+        isQuotaExceeded: quota,
+      });
     }
     const data = (await res.json()) as FirestoreRestDoc;
     const parsed = parseDoc(data);
@@ -432,11 +492,36 @@ export async function firestoreListCollection(
   pageSize = 200
 ): Promise<Record<string, unknown>[]> {
   const url = `${BASE_DOC_URL}/${encodeURIComponent(collectionName)}?pageSize=${pageSize}`;
-  const res = await fetch(url, { headers: buildHeaders(idToken) });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      headers: buildHeaders(idToken),
+      signal: AbortSignal.timeout(FIRESTORE_FETCH_TIMEOUT_MS),
+    });
+  } catch (err) {
+    recordList(collectionName, 0);
+    const timedOut = isTimeoutError(err);
+    throw new FirestoreRestError({
+      message: timedOut
+        ? `Firestore LIST ${collectionName} timed out after ${FIRESTORE_FETCH_TIMEOUT_MS}ms`
+        : `Firestore LIST ${collectionName} network error`,
+      status: timedOut ? 504 : 503,
+      collectionName,
+      operation: 'LIST',
+      isTimeout: timedOut,
+    });
+  }
   if (!res.ok) {
     recordList(collectionName, 0);
     const body = await res.text();
-    throw new Error(`Firestore LIST ${collectionName} failed (${res.status}): ${body}`);
+    const quota = isQuotaBody(res.status, body);
+    throw new FirestoreRestError({
+      message: `Firestore LIST ${collectionName} failed (${res.status}): ${body.slice(0, 300)}`,
+      status: quota ? 429 : res.status,
+      collectionName,
+      operation: 'LIST',
+      isQuotaExceeded: quota,
+    });
   }
   const data = (await res.json()) as { documents?: FirestoreRestDoc[] };
   const docs = (data.documents || []).map(parseDoc);
@@ -459,14 +544,36 @@ export async function firestoreSetDoc(
       fields[k] = toFirestoreValue(v);
     }
   }
-  const res = await fetch(url, {
-    method: 'PATCH',
-    headers: buildHeaders(idToken),
-    body: JSON.stringify({ fields }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'PATCH',
+      headers: buildHeaders(idToken),
+      body: JSON.stringify({ fields }),
+      signal: AbortSignal.timeout(FIRESTORE_FETCH_TIMEOUT_MS),
+    });
+  } catch (err) {
+    const timedOut = isTimeoutError(err);
+    throw new FirestoreRestError({
+      message: timedOut
+        ? `Firestore PATCH ${collectionName}/${docId} timed out after ${FIRESTORE_FETCH_TIMEOUT_MS}ms`
+        : `Firestore PATCH ${collectionName}/${docId} network error`,
+      status: timedOut ? 504 : 503,
+      collectionName,
+      operation: 'PATCH',
+      isTimeout: timedOut,
+    });
+  }
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Firestore PATCH ${collectionName}/${docId} failed (${res.status}): ${body}`);
+    const quota = isQuotaBody(res.status, body);
+    throw new FirestoreRestError({
+      message: `Firestore PATCH ${collectionName}/${docId} failed (${res.status}): ${body.slice(0, 300)}`,
+      status: quota ? 429 : res.status,
+      collectionName,
+      operation: 'PATCH',
+      isQuotaExceeded: quota,
+    });
   }
   const data = (await res.json()) as FirestoreRestDoc;
   invalidateFirestoreDocCache(collectionName, docId);

@@ -18,6 +18,7 @@ import {
 } from '../services/clientAccountService.ts';
 import {
   type AtomicWriteOperation,
+  FirestoreRestError,
   firestoreCommitWrites,
   firestoreDeleteDoc,
   firestoreGetDoc,
@@ -9098,25 +9099,55 @@ v1Router.post(
 // --- Unified Login Resolution & Public Marketplace Endpoints ---
 
 v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: Response) => {
+  const rawCid = req.headers['x-correlation-id'];
+  const correlationId =
+    typeof rawCid === 'string' && /^[a-zA-Z0-9._-]{8,80}$/.test(rawCid)
+      ? rawCid
+      : crypto.randomUUID();
+  res.setHeader('X-Correlation-Id', correlationId);
+
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ success: false, error: 'Missing Firebase ID token.' });
+    res.status(401).json({ success: false, error: 'Missing Firebase ID token.', correlationId });
     return;
   }
   const idToken = authHeader.slice('Bearer '.length).trim();
   if (!idToken) {
-    res.status(401).json({ success: false, error: 'Empty authorization token.' });
+    res.status(401).json({ success: false, error: 'Empty authorization token.', correlationId });
+    return;
+  }
+
+  let decoded: Awaited<ReturnType<typeof verifyFirebaseIdToken>>;
+  try {
+    decoded = await verifyFirebaseIdToken(idToken);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Invalid or expired Firebase ID token.';
+    console.warn(`[resolve-account] [${correlationId}] step=verify_token status=401`);
+    res.status(401).json({ success: false, error: `Unauthorized: ${message}`, correlationId });
     return;
   }
 
   try {
-    const decoded = await verifyFirebaseIdToken(idToken);
     const email = (decoded.email || '').trim().toLowerCase();
     const emailVerified = decoded.email_verified === true;
     const now = new Date().toISOString();
 
+    const readDocForSession = async (
+      col: 'admin_users' | 'users' | 'clients',
+      allowForbiddenAsNull: boolean
+    ): Promise<Record<string, unknown> | null> => {
+      try {
+        return await firestoreGetDoc(col, decoded.uid, idToken);
+      } catch (err) {
+        if (allowForbiddenAsNull && err instanceof FirestoreRestError && err.status === 403) {
+          return null;
+        }
+        throw err;
+      }
+    };
+
     // 1. Check admin_users first (Super Admin & Departmental Staff)
-    let adminDoc = await firestoreGetDoc('admin_users', decoded.uid, idToken).catch(() => null);
+    let adminDoc = await readDocForSession('admin_users', true);
 
     if (!adminDoc && email && emailVerified && serverConfig.bootstrapSuperAdminEmails.includes(email)) {
       const bootstrapPayload = {
@@ -9253,7 +9284,7 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
     }
 
     // 2. Check marketplace users collection (Clients, Workers, & Hybrid)
-    const userDoc = await firestoreGetDoc('users', decoded.uid, idToken).catch(() => null);
+    const userDoc = await readDocForSession('users', false);
     if (userDoc) {
       const rawAccountType = String(userDoc.accountType || userDoc.role || 'worker').toLowerCase();
       const isHybrid = rawAccountType === 'hybrid';
@@ -9261,7 +9292,7 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
       const canonicalStatus = resolveCanonicalAccountStatus(userDoc);
       const clientDoc =
         role === 'client' || isHybrid
-          ? await firestoreGetDoc('clients', decoded.uid, idToken).catch(() => null)
+          ? await readDocForSession('clients', true).catch(() => null)
           : null;
 
       if (!emailVerified) {
@@ -9355,11 +9386,14 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
       let finalUserDoc = userDoc;
       let finalClientDoc = clientDoc;
       if (role === 'client' || isHybrid) {
-        const ensuredRef = await ensureClientReferralProfile({
-          uid: decoded.uid,
-          fullName: String(clientDoc?.name || userDoc.fullName || decoded.name || 'SWAS Client'),
-          idToken,
-        }).catch(() => null);
+        const ensuredRef = await Promise.race([
+          ensureClientReferralProfile({
+            uid: decoded.uid,
+            fullName: String(clientDoc?.name || userDoc.fullName || decoded.name || 'SWAS Client'),
+            idToken,
+          }),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+        ]).catch(() => null);
         if (ensuredRef) {
           finalUserDoc = { ...userDoc, referralCode: ensuredRef.referralCode };
           if (clientDoc) {
@@ -9401,7 +9435,7 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
     }
 
     // 3. Fallback check clients collection in case a client record exists without users/{uid}
-    const orphanClient = await firestoreGetDoc('clients', decoded.uid, idToken).catch(() => null);
+    const orphanClient = await readDocForSession('clients', true);
     if (orphanClient) {
       const canonicalStatus = resolveCanonicalAccountStatus(orphanClient);
       const isApproved = isApprovedAccountDoc(orphanClient);
@@ -9515,8 +9549,40 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
       error: 'No SWAS TASKS profile found for this login. Complete public registration as a Client or Worker.',
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Invalid or expired Firebase ID token.';
-    res.status(401).json({ success: false, error: `Unauthorized: ${message}` });
+    if (err instanceof FirestoreRestError) {
+      if (err.isQuotaExceeded) {
+        console.error(
+          `[resolve-account] [${correlationId}] step=firestore_lookup collection=${err.collectionName} status=429 quota_exceeded=true`
+        );
+        res.status(429).json({
+          success: false,
+          code: 'FIRESTORE_QUOTA_EXCEEDED',
+          error: 'Account service is temporarily busy due to database quota limits. Please retry shortly.',
+          correlationId,
+        });
+        return;
+      }
+      if (err.isTimeout || err.status >= 500) {
+        console.error(
+          `[resolve-account] [${correlationId}] step=firestore_lookup collection=${err.collectionName} status=${err.status} timeout=${err.isTimeout}`
+        );
+        res.status(503).json({
+          success: false,
+          code: err.isTimeout ? 'FIRESTORE_TIMEOUT' : 'SERVICE_UNAVAILABLE',
+          error: 'Unable to reach account records right now. Please retry in a moment.',
+          correlationId,
+        });
+        return;
+      }
+    }
+    const message = err instanceof Error ? err.message : 'Session verification error.';
+    console.error(`[resolve-account] [${correlationId}] step=account_lookup status=503 reason=${message.slice(0, 120)}`);
+    res.status(503).json({
+      success: false,
+      code: 'SERVICE_UNAVAILABLE',
+      error: 'Unable to verify account profile right now. Please retry shortly.',
+      correlationId,
+    });
   }
 });
 
