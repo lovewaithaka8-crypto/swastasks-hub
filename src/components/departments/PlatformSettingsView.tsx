@@ -110,6 +110,7 @@ export function PlatformSettingsView({
   const [connectingDrive, setConnectingDrive] = useState(false);
   const [messagingStatus, setMessagingStatus] = useState<MessagingStatus | null>(null);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [logoUploadProgress, setLogoUploadProgress] = useState(0);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [confirmMaintenance, setConfirmMaintenance] = useState(false);
   const [confirmRegistrationAction, setConfirmRegistrationAction] = useState<
@@ -264,11 +265,15 @@ export function PlatformSettingsView({
 
   const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !adminProfile) return;
     setUploadingLogo(true);
+    setLogoUploadProgress(0);
     setFeedback(null);
     try {
-      const url = await uploadPlatformLogo(adminProfile, file);
+      const url = await uploadPlatformLogo(adminProfile, file, (pct) => {
+        setLogoUploadProgress(pct);
+      });
       setLogoUrl(url);
       setFeedback({ type: 'ok', text: 'Platform logo uploaded to Firebase Storage and saved.' });
     } catch (err) {
@@ -278,6 +283,7 @@ export function PlatformSettingsView({
       });
     } finally {
       setUploadingLogo(false);
+      setLogoUploadProgress(0);
     }
   };
 
@@ -529,12 +535,14 @@ export function PlatformSettingsView({
 
           <div className="border-t border-slate-200 pt-4">
             <label className="block typo-label text-[#172B46] mb-2">
-              Upload Platform Logo (Firebase Storage · PNG/JPEG/WebP/SVG, max 2 MB)
+              Upload Platform Logo (Firebase Storage · PNG/JPEG/WebP/SVG, max 5 MB)
             </label>
             <div className="flex flex-wrap items-center gap-4">
               <label className="inline-flex items-center gap-2 px-3.5 py-2 typo-button text-[#172B46] bg-[#E9F2FF] hover:bg-blue-100 rounded-md cursor-pointer">
                 <Upload className="w-4 h-4 text-[#1265C8]" />
-                <span>{uploadingLogo ? 'Uploading...' : 'Select Logo File'}</span>
+                <span>
+                  {uploadingLogo ? `Uploading (${logoUploadProgress}%)...` : 'Select Logo File'}
+                </span>
                 <input
                   type="file"
                   accept="image/png,image/jpeg,image/webp,image/svg+xml"

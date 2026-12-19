@@ -74,18 +74,22 @@ type UserSortKey = 'fullName' | 'createdAt' | 'status';
 
 function resolveUserCanonicalStatus(u: UserAccount): string {
   const raw = String(u.accountStatus || '').toUpperCase();
+  if (raw === 'ACTIVE' || raw === 'APPROVED') return 'APPROVED';
   if (
+    raw === 'PENDING_APPROVAL' ||
+    raw === 'PENDING_VERIFICATION' ||
     raw === 'PENDING_REVIEW' ||
     raw === 'INFO_REQUESTED' ||
-    raw === 'APPROVED' ||
     raw === 'REJECTED' ||
-    raw === 'SUSPENDED'
+    raw === 'SUSPENDED' ||
+    raw === 'RESTRICTED'
   ) {
     return raw;
   }
   if (u.status === 'active') return 'APPROVED';
+  if ((u.status as string) === 'restricted') return 'RESTRICTED';
   if (u.status === 'suspended') return 'SUSPENDED';
-  if (u.status === 'banned') return 'REJECTED';
+  if (u.status === 'banned' || (u.status as string) === 'rejected') return 'REJECTED';
   return 'PENDING_REVIEW';
 }
 

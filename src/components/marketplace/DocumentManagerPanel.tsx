@@ -29,6 +29,10 @@ interface ActiveUploadState {
   sizeBytes: number;
   progress: number;
   error?: string;
+  cancelled?: boolean;
+  file?: File;
+  replacesDocId?: string;
+  cancelFn?: () => void;
 }
 
 interface DocumentManagerPanelProps {
@@ -69,7 +73,7 @@ function formatShortDate(iso?: string): string {
 
 function getFileIcon(ext: string) {
   const lower = ext.toLowerCase();
-  if (lower === 'png' || lower === 'jpg' || lower === 'jpeg') {
+  if (lower === 'png' || lower === 'jpg' || lower === 'jpeg' || lower === 'webp') {
     return ImageIcon;
   }
   if (lower === 'xls' || lower === 'xlsx' || lower === 'csv') {
@@ -88,8 +92,8 @@ export function DocumentManagerPanel({
   canUpload = false,
   canReplace = false,
   title = 'Project Documents & Attachments',
-  subtitle = 'PDF, Word, Excel, CSV, TXT, Images or ZIP · Protected Storage',
-  maxSizeMb = 20,
+  subtitle = 'PDF, Word, Excel, PowerPoint, CSV, TXT, Images or ZIP · Protected Storage',
+  maxSizeMb = 25,
   emptyLabel = 'No documents uploaded yet.',
   onDocumentsChange,
   onDocumentUploaded,
@@ -124,6 +128,95 @@ export function DocumentManagerPanel({
     [documents]
   );
 
+  const runSingleUpload = async (
+    uploadId: string,
+    file: File,
+    replacesDocId?: string
+  ): Promise<TaskDocumentRecord | null> => {
+    const maxBytes = maxSizeMb * 1024 * 1024;
+    let cancelHandle: (() => void) | undefined;
+
+    setUploads((prev) => {
+      const exists = prev.some((u) => u.id === uploadId);
+      const nextItem: ActiveUploadState = {
+        id: uploadId,
+        fileName: file.name,
+        sizeBytes: file.size,
+        progress: 2,
+        file,
+        replacesDocId,
+      };
+      return exists ? prev.map((u) => (u.id === uploadId ? nextItem : u)) : [...prev, nextItem];
+    });
+
+    try {
+      const res = await uploadMarketplaceDocumentFile({
+        file,
+        category,
+        taskId,
+        proposalId,
+        assignmentId,
+        submissionId,
+        replacesDocId,
+        maxSizeBytes: maxBytes,
+        onProgress: (percent) => {
+          setUploads((prev) =>
+            prev.map((u) => (u.id === uploadId ? { ...u, progress: percent } : u))
+          );
+        },
+        onTaskCreated: (cancel) => {
+          cancelHandle = cancel;
+          setUploads((prev) =>
+            prev.map((u) => (u.id === uploadId ? { ...u, cancelFn: cancel } : u))
+          );
+        },
+      });
+
+      const uploaded = res.document;
+      setUploads((prev) => prev.map((u) => (u.id === uploadId ? { ...u, progress: 100 } : u)));
+      setTimeout(() => {
+        setUploads((prev) => prev.filter((u) => u.id !== uploadId));
+      }, 700);
+      return uploaded;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Upload failed.';
+      const isCancelled = /cancel/i.test(msg);
+      setUploads((prev) =>
+        prev.map((u) =>
+          u.id === uploadId
+            ? {
+                ...u,
+                error: msg,
+                cancelled: isCancelled,
+                cancelFn: cancelHandle,
+              }
+            : u
+        )
+      );
+      if (!isCancelled) setActionError(msg);
+      return null;
+    }
+  };
+
+  const applyUploadedDocument = (
+    uploaded: TaskDocumentRecord,
+    workingDocs: TaskDocumentRecord[],
+    replacesDocId?: string
+  ): TaskDocumentRecord[] => {
+    let nextDocs = workingDocs;
+    if (replacesDocId) {
+      nextDocs = nextDocs.map((d) =>
+        d.docId === replacesDocId
+          ? { ...d, isSuperseded: true, replacedByDocId: uploaded.docId }
+          : d
+      );
+    }
+    nextDocs = [uploaded, ...nextDocs.filter((d) => d.docId !== uploaded.docId)];
+    onDocumentsChange?.(nextDocs);
+    onDocumentUploaded?.(uploaded);
+    return nextDocs;
+  };
+
   const processFiles = async (fileList: FileList | File[], replacesDocId?: string) => {
     const files = Array.from(fileList);
     if (files.length === 0) return;
@@ -138,60 +231,47 @@ export function DocumentManagerPanel({
 
       if (!ALLOWED_MARKETPLACE_EXTENSIONS.has(ext)) {
         setActionError(
-          `"${file.name}" skipped: unsupported file type (.${ext || 'unknown'}). Allowed: PDF, DOC, DOCX, XLS, XLSX, CSV, TXT, JPG, PNG, ZIP.`
+          `"${file.name}" skipped: unsupported file type (.${ext || 'unknown'}). Allowed: PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX, CSV, TXT, JPG, PNG, WEBP, ZIP.`
         );
+        continue;
+      }
+      if (file.size === 0) {
+        setActionError(`"${file.name}" skipped: the selected file is empty.`);
         continue;
       }
       if (file.size > maxBytes) {
-        setActionError(`"${file.name}" exceeds the ${maxSizeMb} MB file size limit.`);
+        setActionError(
+          `"${file.name}" (${formatFileSize(file.size)}) exceeds the ${maxSizeMb} MB file size limit.`
+        );
         continue;
       }
 
-      setUploads((prev) => [
-        ...prev,
-        { id: uploadId, fileName: file.name, sizeBytes: file.size, progress: 4 },
-      ]);
-
-      try {
-        const res = await uploadMarketplaceDocumentFile({
-          file,
-          category,
-          taskId,
-          proposalId,
-          assignmentId,
-          submissionId,
-          replacesDocId,
-          maxSizeBytes: maxBytes,
-          onProgress: (percent) => {
-            setUploads((prev) =>
-              prev.map((u) => (u.id === uploadId ? { ...u, progress: percent } : u))
-            );
-          },
-        });
-
-        const uploaded = res.document;
-        if (replacesDocId) {
-          workingDocs = workingDocs.map((d) =>
-            d.docId === replacesDocId
-              ? { ...d, isSuperseded: true, replacedByDocId: uploaded.docId }
-              : d
-          );
-        }
-        workingDocs = [uploaded, ...workingDocs.filter((d) => d.docId !== uploaded.docId)];
-        onDocumentsChange?.(workingDocs);
-        onDocumentUploaded?.(uploaded);
-
-        setTimeout(() => {
-          setUploads((prev) => prev.filter((u) => u.id !== uploadId));
-        }, 700);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Upload failed.';
-        setUploads((prev) =>
-          prev.map((u) => (u.id === uploadId ? { ...u, error: msg } : u))
-        );
-        setActionError(msg);
+      const uploaded = await runSingleUpload(uploadId, file, replacesDocId);
+      if (uploaded) {
+        workingDocs = applyUploadedDocument(uploaded, workingDocs, replacesDocId);
       }
     }
+  };
+
+  const handleRetryUpload = async (item: ActiveUploadState) => {
+    if (!item.file) return;
+    setActionError(null);
+    const uploaded = await runSingleUpload(item.id, item.file, item.replacesDocId);
+    if (uploaded) {
+      applyUploadedDocument(uploaded, [...documents], item.replacesDocId);
+    }
+  };
+
+  const handleCancelUpload = (item: ActiveUploadState) => {
+    if (item.cancelFn) {
+      item.cancelFn();
+    } else {
+      setUploads((prev) => prev.filter((u) => u.id !== item.id));
+    }
+  };
+
+  const handleDismissUpload = (uploadId: string) => {
+    setUploads((prev) => prev.filter((u) => u.id !== uploadId));
   };
 
   const handleProtectedDownload = async (doc: TaskDocumentRecord) => {
@@ -290,7 +370,7 @@ export function DocumentManagerPanel({
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png,.zip"
+        accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.jpg,.jpeg,.png,.webp,.zip"
         className="hidden"
         onChange={(e) => {
           if (e.target.files) void processFiles(e.target.files);
@@ -301,7 +381,7 @@ export function DocumentManagerPanel({
       <input
         ref={replaceInputRef}
         type="file"
-        accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png,.zip"
+        accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.jpg,.jpeg,.png,.webp,.zip"
         className="hidden"
         onChange={(e) => {
           if (e.target.files && e.target.files[0] && replaceTargetDocId) {
@@ -342,7 +422,7 @@ export function DocumentManagerPanel({
             Drag and drop files here, or click to select from your device
           </p>
           <p className="text-[11px] text-[#687a93] mt-0.5 tabular-nums">
-            Max {maxSizeMb} MB per file · PDF, DOCX, XLSX, CSV, TXT, JPG, PNG, ZIP
+            Max {maxSizeMb} MB per file · PDF, DOC/DOCX, XLS/XLSX, PPT/PPTX, CSV, TXT, JPG, PNG, WebP, ZIP
           </p>
         </div>
       )}
@@ -355,20 +435,60 @@ export function DocumentManagerPanel({
               className="p-2.5 rounded border border-[#dce4ef] bg-[#f8fbff] space-y-1.5"
             >
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium text-[#18263a] truncate">{u.fileName}</span>
-                <span className="text-[11px] font-semibold text-[#1265c8] tabular-nums shrink-0">
-                  {u.error ? 'Failed' : `${u.progress}%`}
-                </span>
+                <div className="min-w-0 flex items-center gap-2">
+                  <span className="font-medium text-[#18263a] truncate">{u.fileName}</span>
+                  <span className="text-[10px] text-[#687a93] tabular-nums shrink-0">
+                    {formatFileSize(u.sizeBytes)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className={`text-[11px] font-semibold tabular-nums ${
+                      u.error ? (u.cancelled ? 'text-amber-700' : 'text-red-700') : 'text-[#1265c8]'
+                    }`}
+                  >
+                    {u.error ? (u.cancelled ? 'Cancelled' : 'Failed') : `${u.progress}%`}
+                  </span>
+                  {!u.error && u.progress < 98 && (
+                    <button
+                      type="button"
+                      onClick={() => handleCancelUpload(u)}
+                      className="text-[11px] font-medium text-[#60728a] hover:text-red-700 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  {u.error && u.file && (
+                    <button
+                      type="button"
+                      onClick={() => void handleRetryUpload(u)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1265c8] hover:underline cursor-pointer"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      Retry
+                    </button>
+                  )}
+                  {u.error && (
+                    <button
+                      type="button"
+                      onClick={() => handleDismissUpload(u.id)}
+                      className="text-[#60728a] hover:text-[#18263a] cursor-pointer"
+                      aria-label="Dismiss upload message"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="w-full h-1.5 bg-[#e2e9f3] rounded-full overflow-hidden">
                 <div
                   className={`h-full transition-all duration-150 ${
-                    u.error ? 'bg-red-600' : 'bg-[#1265c8]'
+                    u.error ? (u.cancelled ? 'bg-amber-500' : 'bg-red-600') : 'bg-[#1265c8]'
                   }`}
                   style={{ width: `${u.progress}%` }}
                 />
               </div>
-              {u.error && <p className="text-[11px] text-red-700">{u.error}</p>}
+              {u.error && <p className="text-[11px] text-red-700 break-words">{u.error}</p>}
             </div>
           ))}
         </div>
@@ -393,7 +513,7 @@ export function DocumentManagerPanel({
         <div className="divide-y divide-[#edf2f8]">
           {visibleDocuments.map((doc) => {
             const Icon = getFileIcon(doc.extension);
-            const isPreviewable = ['png', 'jpg', 'jpeg', 'pdf', 'txt', 'csv'].includes(
+            const isPreviewable = ['png', 'jpg', 'jpeg', 'webp', 'pdf', 'txt', 'csv'].includes(
               (doc.extension || '').toLowerCase()
             );
             return (

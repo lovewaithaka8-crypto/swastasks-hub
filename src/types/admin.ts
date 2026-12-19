@@ -525,11 +525,15 @@ export interface EmailRecipientOption {
 }
 
 export type CanonicalAccountReviewStatus =
+  | 'ACTIVE'
+  | 'PENDING_APPROVAL'
+  | 'PENDING_VERIFICATION'
   | 'PENDING_REVIEW'
   | 'INFO_REQUESTED'
   | 'APPROVED'
   | 'REJECTED'
-  | 'SUSPENDED';
+  | 'SUSPENDED'
+  | 'RESTRICTED';
 
 export interface AccountReviewDecisionRecord {
   decisionId: string;
@@ -614,6 +618,22 @@ export interface ClientAccount {
   status: 'pending' | 'active' | 'restricted' | 'suspended';
   accountStatus?: CanonicalAccountReviewStatus | string;
   verificationStatus: 'unverified' | 'pending' | 'verified' | 'rejected';
+  emailVerified?: boolean;
+  emailVerifiedSyncedAt?: string;
+  authDisabled?: boolean;
+  lastLoginAt?: string;
+  lastVerificationSentAt?: string;
+  lastVerificationStatus?: string;
+  lastVerificationProvider?: string;
+  lastVerificationMessageId?: string;
+  internalNotes?: Array<{
+    noteId: string;
+    body: string;
+    authorUid: string;
+    authorEmail: string;
+    authorRole: string;
+    createdAt: string;
+  }>;
   totalProjects?: number;
   openComplaints?: number;
   registrationDate?: string;
@@ -1083,6 +1103,9 @@ export interface ClientWithdrawalRequest {
   grossAmountKes: number;
   feeAmountKes: number;
   netAmountKes: number;
+  totalWalletDeductionKes?: number;
+  feeCollectionMethod?: 'add_to_deduction' | 'deduct_from_amount';
+  feeRuleSource?: string;
   balanceBeforeKes: number;
   reservedBeforeKes: number;
   status: ClientWithdrawalStatus;

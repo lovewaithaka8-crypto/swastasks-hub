@@ -1,0 +1,56 @@
+name = "swas-api"
+main = "src/index.ts"
+compatibility_date = "2026-06-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Non-secret public configuration only.
+# Store all secrets via `wrangler secret put <NAME>`:
+#   SUPABASE_SERVICE_ROLE_KEY
+#   R2_ACCESS_KEY_ID
+#   R2_SECRET_ACCESS_KEY
+#   RESEND_API_KEY
+#   PAYOUT_ENCRYPTION_KEY
+#   INVITATION_SIGNING_SECRET
+[vars]
+ENVIRONMENT = "production"
+ALLOWED_ORIGINS = "https://swastasks-hub.vercel.app,https://www.swastasks-hub.vercel.app,https://swas-tasks-org.vercel.app,https://swas-tasks-central-control-centre.vercel.app"
+FIREBASE_PROJECT_ID = "distributed-boulder-n4dh4"
+SUPABASE_URL = ""
+R2_BUCKET_NAME = "swas-private-documents"
+R2_ACCOUNT_ID = ""
+EMAIL_FROM = ""
+OFFICIAL_PLATFORM_EMAIL = "sswastasksorg@gmail.com"
+REFERRAL_REWARD_USD = "5"
+REVIEW_SLA_MINUTES = "90"
+
+# Private Cloudflare R2 object storage (never expose confidential docs publicly)
+[[r2_buckets]]
+binding = "SWAS_DOCUMENTS"
+bucket_name = "swas-private-documents"
+
+# Cloudflare Queues (background idempotent processing + dead-letter recovery)
+# Note: Cloudflare Queues requires Workers Paid ($5/mo) for production Queues,
+# while Workers free tier supports HTTP + R2 + Cron Triggers (up to 5 crons).
+# When running strictly on free tier, leave the queue binding disabled and use
+# the persistent Supabase `email_queue` table + Cron Trigger sweep fallback.
+[[queues.producers]]
+queue = "swas-jobs"
+binding = "SWAS_JOBS_QUEUE"
+
+[[queues.consumers]]
+queue = "swas-jobs"
+max_batch_size = 10
+max_batch_timeout = 10
+max_retries = 5
+dead_letter_queue = "swas-jobs-dlq"
+
+# Persistent DB-timestamp-driven Cron Triggers (never in-memory timers!)
+[triggers]
+crons = [
+  "*/5 * * * *",   # 90-min review SLA alerts, email queue sweep, task reminders
+  "0 * * * *",     # Expired invitations cleanup, pending admin review digest
+  "0 2 * * *"      # Daily financial reconciliation check (02:00 UTC / 05:00 EAT)
+]
+
+[observability]
+enabled = true

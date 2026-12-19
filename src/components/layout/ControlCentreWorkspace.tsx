@@ -609,8 +609,9 @@ export function ControlCentreWorkspace({ pathname }: { pathname: string }) {
       hasEmailPermission('email.retry_failed')
     ) {
       schedulerTimer = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         void processDueScheduledEmailsNow().catch(() => undefined);
-      }, 30_000);
+      }, 120_000);
     }
 
     return () => {

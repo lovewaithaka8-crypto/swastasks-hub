@@ -58,21 +58,24 @@ function resolveCanonicalReviewState(record: {
   verificationStatus?: string;
 }): string {
   const upper = String(record.accountStatus || '').toUpperCase();
+  if (upper === 'ACTIVE' || upper === 'APPROVED') return 'APPROVED';
   if (
+    upper === 'PENDING_APPROVAL' ||
+    upper === 'PENDING_VERIFICATION' ||
     upper === 'PENDING_REVIEW' ||
     upper === 'INFO_REQUESTED' ||
-    upper === 'APPROVED' ||
     upper === 'REJECTED' ||
-    upper === 'SUSPENDED'
+    upper === 'SUSPENDED' ||
+    upper === 'RESTRICTED'
   ) {
     return upper;
   }
-  if (record.status === 'suspended' || record.status === 'banned' || record.status === 'restricted') {
-    return 'SUSPENDED';
-  }
-  if (record.verificationStatus === 'rejected') {
+  if (record.status === 'restricted') return 'RESTRICTED';
+  if (record.status === 'suspended') return 'SUSPENDED';
+  if (record.status === 'banned' || record.status === 'rejected' || record.verificationStatus === 'rejected') {
     return 'REJECTED';
   }
+  if (record.status === 'pending_verification') return 'PENDING_VERIFICATION';
   if (record.status === 'pending') {
     return 'PENDING_REVIEW';
   }

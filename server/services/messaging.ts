@@ -1846,7 +1846,7 @@ export async function retrySwasMailQueueItem(params: {
 
 let schedulerInterval: ReturnType<typeof setInterval> | null = null;
 
-export function startEmailSchedulerLoop(intervalMs = 30_000): void {
+export function startEmailSchedulerLoop(intervalMs = 120_000): void {
   if (schedulerInterval) return;
   schedulerInterval = setInterval(() => {
     void processDueScheduledEmails().catch(() => undefined);

@@ -1,0 +1,32 @@
+project_id = "swas-tasks"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage"]
+extra_search_path = ["public", "extensions"]
+max_rows = 500
+
+[db]
+port = 54322
+major_version = 15
+
+[auth]
+enabled = true
+site_url = "https://swastasks-hub.vercel.app"
+additional_redirect_urls = [
+  "https://swas-tasks-org.vercel.app",
+  "https://swas-tasks-central-control-centre.vercel.app",
+  "http://localhost:3000"
+]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+enable_signup = true
+
+[auth.email]
+enable_signup = true
+double_confirm_changes = true
+enable_confirmations = true
+
+[realtime]
+enabled = true

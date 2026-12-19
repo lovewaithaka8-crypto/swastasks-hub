@@ -3,7 +3,7 @@ import {
   OFFICIAL_PLATFORM_NAME,
   OFFICIAL_PLATFORM_URL,
   OFFICIAL_PUBLIC_URL,
-} from '../config/platformIdentity';
+} from '../config/platformIdentity.ts';
 
 export interface ClientSeoInput {
   pathname: string;

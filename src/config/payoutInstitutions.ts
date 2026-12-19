@@ -1,4 +1,4 @@
-import type { InstitutionAvailabilityStatus } from '../types/admin';
+import type { InstitutionAvailabilityStatus } from '../types/admin.ts';
 
 export interface PayoutCountryOption {
   code: 'KE' | 'UG' | 'TZ' | 'RW' | 'NG';

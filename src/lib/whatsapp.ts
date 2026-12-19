@@ -1,5 +1,5 @@
-import type { SystemSupportSettings } from '../types/admin';
-import { normalizeInternationalPhone } from './phone';
+import type { SystemSupportSettings } from '../types/admin.ts';
+import { normalizeInternationalPhone } from './phone.ts';
 
 const SENSITIVE_TERMS_REGEX =
   /\b(password|passcode|token|secret|apikey|api_key|bearer|authorization|cvv|pin)\b/gi;

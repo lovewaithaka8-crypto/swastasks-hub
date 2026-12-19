@@ -128,6 +128,7 @@ export const SupportPortalView: React.FC<SupportPortalViewProps> = ({ mode, onNa
   const [ticketDescription, setTicketDescription] = useState('');
   const [ticketAttachment, setTicketAttachment] = useState<{ url: string; fileName: string } | null>(null);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [submittingTicket, setSubmittingTicket] = useState(false);
   const [ticketBanner, setTicketBanner] = useState<string | null>(null);
 
@@ -243,9 +244,12 @@ export const SupportPortalView: React.FC<SupportPortalViewProps> = ({ mode, onNa
     e.target.value = '';
     if (!file || !firebaseUser) return;
     setUploadingAttachment(true);
+    setUploadProgress(0);
     setTicketsError(null);
     try {
-      const uploaded = await uploadSupportTicketAttachment(firebaseUser.uid, file);
+      const uploaded = await uploadSupportTicketAttachment(firebaseUser.uid, file, (pct) => {
+        setUploadProgress(pct);
+      });
       if (target === 'new_ticket') {
         setTicketAttachment(uploaded);
       } else {
@@ -255,6 +259,7 @@ export const SupportPortalView: React.FC<SupportPortalViewProps> = ({ mode, onNa
       setTicketsError(err instanceof Error ? err.message : 'Attachment upload failed.');
     } finally {
       setUploadingAttachment(false);
+      setUploadProgress(0);
     }
   };
 
@@ -638,11 +643,15 @@ export const SupportPortalView: React.FC<SupportPortalViewProps> = ({ mode, onNa
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1265C8] hover:underline cursor-pointer">
                   <Paperclip className="w-3.5 h-3.5" />
-                  <span>{uploadingAttachment ? 'Uploading...' : 'Attach screenshot or PDF'}</span>
+                  <span>
+                    {uploadingAttachment
+                      ? `Uploading (${uploadProgress}%)...`
+                      : 'Attach screenshot or document'}
+                  </span>
                   <input
                     type="file"
                     className="hidden"
-                    accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.webp"
+                    accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.png,.jpg,.jpeg,.webp"
                     disabled={uploadingAttachment}
                     onChange={(e) => void handleUploadAttachment(e, 'new_ticket')}
                   />
@@ -828,11 +837,17 @@ export const SupportPortalView: React.FC<SupportPortalViewProps> = ({ mode, onNa
                       <div className="flex items-center justify-between text-[11px]">
                         <label className="inline-flex items-center gap-1 text-[#1265C8] hover:underline cursor-pointer">
                           <Paperclip className="w-3 h-3" />
-                          <span>{replyAttachment ? replyAttachment.fileName : 'Attach file'}</span>
+                          <span>
+                            {uploadingAttachment
+                              ? `Uploading (${uploadProgress}%)...`
+                              : replyAttachment
+                                ? replyAttachment.fileName
+                                : 'Attach file'}
+                          </span>
                           <input
                             type="file"
                             className="hidden"
-                            accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.webp"
+                            accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.png,.jpg,.jpeg,.webp"
                             disabled={uploadingAttachment}
                             onChange={(e) => void handleUploadAttachment(e, 'reply')}
                           />

@@ -45,6 +45,7 @@ import { StatusText } from '../common/StatusText';
 import { TablePagination, usePaginatedList } from '../common/TablePagination';
 import { ClientWithdrawalsControlPanel } from './ClientWithdrawalsControlPanel';
 import { DepartmentEmailModal, type DepartmentEmailTarget } from './DepartmentEmailModal';
+import { FeesChargesManagerPanel } from './FeesChargesManagerPanel';
 import { PaymentGatewayManagerPanel } from './PaymentGatewayManagerPanel';
 
 interface FinanceControlViewProps {
@@ -488,6 +489,8 @@ export function FinanceControlView({
         'client_payout_methods',
       ].includes(subId) ? (
         <ClientWithdrawalsControlPanel subId={subId} wallets={wallets} />
+      ) : subId === 'fees_charges' ? (
+        <FeesChargesManagerPanel />
       ) : [
           'payment_gateways',
           'reconciliation_runs',

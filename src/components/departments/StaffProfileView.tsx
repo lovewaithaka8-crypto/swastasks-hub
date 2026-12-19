@@ -62,6 +62,7 @@ export function StaffProfileView({
 
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   useEffect(() => {
@@ -126,11 +127,15 @@ export function StaffProfileView({
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !adminProfile) return;
     setUploading(true);
+    setUploadProgress(0);
     setFeedback(null);
     try {
-      const url = await uploadStaffAvatar(adminProfile.uid, file);
+      const url = await uploadStaffAvatar(adminProfile.uid, file, (pct) => {
+        setUploadProgress(pct);
+      });
       setPhotoUrl(url);
       await updateMyStaffProfile({ photoUrl: url });
       await refreshProfile();
@@ -142,6 +147,7 @@ export function StaffProfileView({
       });
     } finally {
       setUploading(false);
+      setUploadProgress(0);
     }
   };
 
@@ -249,7 +255,7 @@ export function StaffProfileView({
 
             <label className="inline-flex items-center gap-2 px-3 py-1.5 typo-label text-[#172B46] bg-[#E9F2FF] hover:bg-blue-100 rounded-md cursor-pointer shrink-0">
               <Upload className="w-3.5 h-3.5 text-[#1265C8]" />
-              <span>{uploading ? 'Uploading...' : 'Upload Photo'}</span>
+              <span>{uploading ? `Uploading (${uploadProgress}%)...` : 'Upload Photo'}</span>
               <input
                 type="file"
                 accept="image/png,image/jpeg,image/webp"

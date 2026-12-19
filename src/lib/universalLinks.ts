@@ -8,7 +8,7 @@ import {
   buildPublicTaskUrl,
   buildShortUniversalUrl,
   normalizeCanonicalUrl,
-} from '../config/platformIdentity';
+} from '../config/platformIdentity.ts';
 
 export type UniversalLinkEntityType =
   | 'task'

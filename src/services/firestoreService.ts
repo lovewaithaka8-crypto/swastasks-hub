@@ -12,8 +12,12 @@ import {
   type QueryConstraint,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes, uploadBytesResumable } from 'firebase/storage';
-import { auth, db, handleFirestoreError, OperationType, storage } from '../lib/firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  sanitizeUploadFileName,
+  uploadPlatformFile,
+  type UploadModuleCategory,
+} from './fileUploadService';
 import { buildCorporateEmailHtml } from '../lib/swasEmailBuilder';
 import {
   getActiveGmailAccessToken,
@@ -828,20 +832,20 @@ export async function savePlatformSettingsSection(
   }
 }
 
-export async function uploadPlatformLogo(actor: AdminUser, file: File): Promise<string> {
-  const allowedTypes = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
-  if (!allowedTypes.includes(file.type)) {
-    throw new Error('Only PNG, JPEG, WebP, or SVG image files are permitted.');
-  }
-  if (file.size > 2 * 1024 * 1024) {
-    throw new Error('Logo file size must not exceed 2 MB.');
-  }
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const storageRef = ref(storage, `branding/platform_logo_${Date.now()}_${safeName}`);
-  await uploadBytes(storageRef, file, { contentType: file.type });
-  const url = await getDownloadURL(storageRef);
-  await savePlatformSettingsSection(actor, 'public', { logoUrl: url });
-  return url;
+export async function uploadPlatformLogo(
+  actor: AdminUser,
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<string> {
+  const { safeName } = sanitizeUploadFileName(file.name);
+  const uploaded = await uploadPlatformFile({
+    file,
+    category: 'platform_branding',
+    storagePath: `branding/platform_logo_${Date.now()}_${safeName}`,
+    onProgress: onProgress ? (s) => onProgress(s.percent) : undefined,
+  });
+  await savePlatformSettingsSection(actor, 'public', { logoUrl: uploaded.downloadUrl });
+  return uploaded.downloadUrl;
 }
 
 export async function markNotificationRead(notificationId: string): Promise<void> {
@@ -913,18 +917,19 @@ export async function sendDepartmentMessage(
   }
 }
 
-export async function uploadStaffAvatar(uid: string, file: File): Promise<string> {
-  const allowedTypes = ['image/png', 'image/jpeg', 'image/webp'];
-  if (!allowedTypes.includes(file.type)) {
-    throw new Error('Only PNG, JPEG, or WebP profile photos are permitted.');
-  }
-  if (file.size > 2 * 1024 * 1024) {
-    throw new Error('Profile photo size must not exceed 2 MB.');
-  }
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const storageRef = ref(storage, `avatars/${uid}/avatar_${Date.now()}_${safeName}`);
-  await uploadBytes(storageRef, file, { contentType: file.type });
-  return getDownloadURL(storageRef);
+export async function uploadStaffAvatar(
+  uid: string,
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<string> {
+  const { safeName } = sanitizeUploadFileName(file.name);
+  const uploaded = await uploadPlatformFile({
+    file,
+    category: 'avatar',
+    storagePath: `avatars/${uid}/avatar_${Date.now()}_${safeName}`,
+    onProgress: onProgress ? (s) => onProgress(s.percent) : undefined,
+  });
+  return uploaded.downloadUrl;
 }
 
 export async function updateMyStaffProfile(payload: {
@@ -966,32 +971,24 @@ export function exportRecordsToCsv(
   URL.revokeObjectURL(url);
 }
 
-const ALLOWED_ATTACHMENT_TYPES = new Set([
-  'application/pdf',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  'image/png',
-  'image/jpeg',
-]);
-
-export async function uploadEmailAttachment(uid: string, file: File): Promise<EmailAttachmentMeta> {
-  if (!ALLOWED_ATTACHMENT_TYPES.has(file.type)) {
-    throw new Error('Only PDF, DOCX, XLSX, PNG, and JPG email attachments are permitted.');
-  }
-  if (file.size > 5 * 1024 * 1024) {
-    throw new Error('Each email attachment must not exceed 5 MB.');
-  }
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const storagePath = `email_attachments/${uid}/att_${Date.now()}_${safeName}`;
-  const storageRef = ref(storage, storagePath);
-  await uploadBytes(storageRef, file, { contentType: file.type });
-  const downloadUrl = await getDownloadURL(storageRef);
+export async function uploadEmailAttachment(
+  uid: string,
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<EmailAttachmentMeta> {
+  const { safeName } = sanitizeUploadFileName(file.name);
+  const uploaded = await uploadPlatformFile({
+    file,
+    category: 'email_attachment',
+    storagePath: `email_attachments/${uid}/att_${Date.now()}_${safeName}`,
+    onProgress: onProgress ? (s) => onProgress(s.percent) : undefined,
+  });
   return {
-    name: file.name.slice(0, 120),
-    contentType: file.type,
-    sizeBytes: file.size,
-    storagePath,
-    downloadUrl,
+    name: uploaded.originalName.slice(0, 120),
+    contentType: uploaded.mimeType,
+    sizeBytes: uploaded.sizeBytes,
+    storagePath: uploaded.storagePath,
+    downloadUrl: uploaded.downloadUrl,
   };
 }
 
@@ -2456,37 +2453,16 @@ export const ALLOWED_MARKETPLACE_EXTENSIONS = new Set([
   'docx',
   'xls',
   'xlsx',
+  'ppt',
+  'pptx',
   'csv',
   'txt',
   'jpg',
   'jpeg',
   'png',
+  'webp',
   'zip',
 ]);
-
-async function computeFileFingerprint(
-  file: File
-): Promise<{ sha256?: string; magicHeaderHex?: string }> {
-  try {
-    const headerBuf = await file.slice(0, 16).arrayBuffer();
-    const headerBytes = new Uint8Array(headerBuf);
-    const magicHeaderHex = Array.from(headerBytes)
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-
-    let sha256: string | undefined;
-    if (file.size <= 32 * 1024 * 1024 && typeof crypto !== 'undefined' && crypto.subtle) {
-      const fullBuf = await file.arrayBuffer();
-      const digest = await crypto.subtle.digest('SHA-256', fullBuf);
-      sha256 = Array.from(new Uint8Array(digest))
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
-    }
-    return { sha256, magicHeaderHex };
-  } catch {
-    return {};
-  }
-}
 
 export async function uploadMarketplaceDocumentFile(params: {
   file: File;
@@ -2498,28 +2474,21 @@ export async function uploadMarketplaceDocumentFile(params: {
   replacesDocId?: string;
   maxSizeBytes?: number;
   onProgress?: (percent: number) => void;
+  onTaskCreated?: (cancel: () => void) => void;
 }): Promise<{ document: TaskDocumentRecord; universalLink?: UniversalLinkRecord | null }> {
-  const { file, category, taskId, proposalId, assignmentId, submissionId, replacesDocId, onProgress } =
-    params;
-  const maxBytes = params.maxSizeBytes || 20 * 1024 * 1024;
-  if (file.size <= 0) {
-    throw new Error('Selected file is empty.');
-  }
-  if (file.size > maxBytes) {
-    throw new Error(
-      `File exceeds maximum allowed size (${Math.round(maxBytes / (1024 * 1024))} MB).`
-    );
-  }
+  const {
+    file,
+    category,
+    taskId,
+    proposalId,
+    assignmentId,
+    submissionId,
+    replacesDocId,
+    onProgress,
+    onTaskCreated,
+  } = params;
 
-  const rawName = file.name || 'document';
-  const ext = rawName.includes('.') ? rawName.split('.').pop()?.toLowerCase() || '' : '';
-  if (!ALLOWED_MARKETPLACE_EXTENSIONS.has(ext)) {
-    throw new Error(
-      `Unsupported file type ".${ext || 'unknown'}". Allowed: PDF, DOC, DOCX, XLS, XLSX, CSV, TXT, JPG, PNG, ZIP.`
-    );
-  }
-
-  const safeBaseName = rawName.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 140);
+  const { safeName } = sanitizeUploadFileName(file.name);
   const docId = `doc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
   const folder =
     category === 'deliverable_submission' && assignmentId
@@ -2529,34 +2498,25 @@ export async function uploadMarketplaceDocumentFile(params: {
       : category === 'dispute_evidence' && assignmentId
       ? `assignments/${assignmentId}/evidence/${docId}`
       : `tasks/${taskId}/reference/${docId}`;
-  const storagePath = `${folder}/${safeBaseName}`;
+  const storagePath = `${folder}/${safeName}`;
 
-  const { sha256, magicHeaderHex } = await computeFileFingerprint(file);
-  const storageRef = ref(storage, storagePath);
+  const uploadCategory: UploadModuleCategory =
+    category === 'deliverable_submission'
+      ? 'deliverable_submission'
+      : category === 'proposal_attachment'
+      ? 'proposal_attachment'
+      : category === 'dispute_evidence'
+      ? 'dispute_evidence'
+      : 'task_reference';
 
-  const storageUrl = await new Promise<string>((resolve, reject) => {
-    const task = uploadBytesResumable(storageRef, file, {
-      contentType: file.type || 'application/octet-stream',
-    });
-    task.on(
-      'state_changed',
-      (snap) => {
-        if (onProgress && snap.totalBytes > 0) {
-          onProgress(Math.min(96, Math.round((snap.bytesTransferred / snap.totalBytes) * 96)));
-        }
-      },
-      (err) => {
-        reject(new Error(err?.message || 'Storage upload failed.'));
-      },
-      async () => {
-        try {
-          const url = await getDownloadURL(task.snapshot.ref);
-          resolve(url);
-        } catch (e) {
-          reject(e instanceof Error ? e : new Error('Failed to get uploaded file URL.'));
-        }
-      }
-    );
+  const uploaded = await uploadPlatformFile({
+    file,
+    fileId: docId,
+    category: uploadCategory,
+    storagePath,
+    maxSizeBytes: params.maxSizeBytes || 25 * 1024 * 1024,
+    onProgress: onProgress ? (snap) => onProgress(snap.percent) : undefined,
+    onTaskCreated,
   });
 
   if (onProgress) onProgress(98);
@@ -2574,13 +2534,13 @@ export async function uploadMarketplaceDocumentFile(params: {
       ...(assignmentId ? { assignmentId } : {}),
       ...(submissionId ? { submissionId } : {}),
       ...(replacesDocId ? { replacesDocId } : {}),
-      fileName: rawName,
-      mimeType: file.type || 'application/octet-stream',
-      sizeBytes: file.size,
-      storagePath,
-      storageUrl,
-      ...(sha256 ? { sha256 } : {}),
-      ...(magicHeaderHex ? { magicHeaderHex } : {}),
+      fileName: uploaded.originalName,
+      mimeType: uploaded.mimeType,
+      sizeBytes: uploaded.sizeBytes,
+      storagePath: uploaded.storagePath,
+      storageUrl: uploaded.downloadUrl,
+      ...(uploaded.sha256 ? { sha256: uploaded.sha256 } : {}),
+      ...(uploaded.magicHeaderHex ? { magicHeaderHex: uploaded.magicHeaderHex } : {}),
     }),
   });
 
@@ -2983,54 +2943,39 @@ export async function fetchAdminSupportPortalData(): Promise<{
 export async function uploadSupportPortalAsset(
   actor: AdminUser,
   assetKind: 'logo' | 'background',
-  file: File
+  file: File,
+  onProgress?: (percent: number) => void
 ): Promise<string> {
-  const allowedTypes =
-    assetKind === 'logo'
-      ? ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']
-      : ['image/png', 'image/jpeg', 'image/webp'];
-  if (!allowedTypes.includes(file.type)) {
-    throw new Error(
-      assetKind === 'logo'
-        ? 'Logo must be PNG, JPEG, WebP, or SVG.'
-        : 'Background image must be PNG, JPEG, or WebP.'
-    );
-  }
-  if (file.size > 3 * 1024 * 1024) {
-    throw new Error('Image file size must not exceed 3 MB.');
-  }
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100);
-  const storageRef = ref(
-    storage,
-    `support_branding/${assetKind}_${actor.uid}_${Date.now()}_${safeName}`
-  );
-  await uploadBytes(storageRef, file, { contentType: file.type });
-  return getDownloadURL(storageRef);
+  const { safeName } = sanitizeUploadFileName(file.name);
+  const uploaded = await uploadPlatformFile({
+    file,
+    category: 'support_branding',
+    storagePath: `support_branding/${assetKind}_${actor.uid}_${Date.now()}_${safeName}`,
+    maxSizeBytes: 5 * 1024 * 1024,
+    onProgress: onProgress ? (s) => onProgress(s.percent) : undefined,
+  });
+  return uploaded.downloadUrl;
 }
 
 export async function uploadSupportTicketAttachment(
   uid: string,
-  file: File
-): Promise<{ url: string; fileName: string }> {
-  const allowedTypes = new Set([
-    'application/pdf',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'text/plain',
-    'image/png',
-    'image/jpeg',
-    'image/webp',
-  ]);
-  if (!allowedTypes.has(file.type)) {
-    throw new Error('Only PDF, DOCX, TXT, PNG, JPG, or WebP attachments are allowed.');
-  }
-  if (file.size > 5 * 1024 * 1024) {
-    throw new Error('Support attachment must not exceed 5 MB.');
-  }
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
-  const storageRef = ref(storage, `support_attachments/${uid}/att_${Date.now()}_${safeName}`);
-  await uploadBytes(storageRef, file, { contentType: file.type });
-  const url = await getDownloadURL(storageRef);
-  return { url, fileName: file.name.slice(0, 160) };
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<{ url: string; fileName: string; storagePath: string; sizeBytes: number; mimeType: string }> {
+  const { safeName } = sanitizeUploadFileName(file.name);
+  const uploaded = await uploadPlatformFile({
+    file,
+    category: 'support_attachment',
+    storagePath: `support_attachments/${uid}/att_${Date.now()}_${safeName}`,
+    onProgress: onProgress ? (s) => onProgress(s.percent) : undefined,
+  });
+  return {
+    url: uploaded.downloadUrl,
+    fileName: uploaded.originalName.slice(0, 160),
+    storagePath: uploaded.storagePath,
+    sizeBytes: uploaded.sizeBytes,
+    mimeType: uploaded.mimeType,
+  };
 }
 
 export interface UpdateAdminSupportConfigPayload {

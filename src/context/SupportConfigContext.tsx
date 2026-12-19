@@ -6,7 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import {
   DEFAULT_OFFICIAL_SUPPORT_CONTACT,
@@ -198,7 +198,7 @@ export function SupportConfigProvider({ children }: { children: React.ReactNode 
     );
 
     const unsubFaqs = onSnapshot(
-      query(collection(db, 'support_faqs'), where('active', '==', true)),
+      query(collection(db, 'support_faqs'), where('active', '==', true), limit(50)),
       (snap) => {
         const items = snap.docs
           .map((d) => d.data() as SupportFaqItem)
@@ -209,7 +209,7 @@ export function SupportConfigProvider({ children }: { children: React.ReactNode 
     );
 
     const unsubAnn = onSnapshot(
-      query(collection(db, 'support_announcements'), where('active', '==', true)),
+      query(collection(db, 'support_announcements'), where('active', '==', true), limit(20)),
       (snap) => {
         const items = snap.docs
           .map((d) => d.data() as SupportAnnouncementItem)

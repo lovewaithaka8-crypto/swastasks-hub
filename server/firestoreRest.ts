@@ -24,6 +24,279 @@ const DATABASE_ID =
 
 const BASE_DOC_URL = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${DATABASE_ID}/documents`;
 
+// Strictly non-sensitive public/config collections eligible for short-TTL read-through caching.
+// NEVER add wallets, transactions, withdrawals, financial_ledger, users, clients, or admin_users here.
+const CACHEABLE_CONFIG_COLLECTIONS = new Set<string>([
+  'platform_settings',
+  'support_settings',
+  'systemSettings',
+  'support_faqs',
+  'support_announcements',
+  'announcements',
+]);
+
+const CONFIG_CACHE_TTL_MS = 45_000;
+const MAX_CACHE_ENTRIES = 250;
+
+interface CacheEntry {
+  value: Record<string, unknown> | null;
+  expiresAt: number;
+}
+
+const docReadCache = new Map<string, CacheEntry>();
+const inFlightGets = new Map<string, Promise<Record<string, unknown> | null>>();
+
+interface CollectionTelemetry {
+  reads: number;
+  writes: number;
+  deletes: number;
+  queries: number;
+  listCalls: number;
+  listDocsReturned: number;
+  cacheHits: number;
+}
+
+export interface FirestoreUsageSnapshot {
+  databaseId: string;
+  projectId: string;
+  processStartedAt: string;
+  uptimeSeconds: number;
+  windowStartedAt: string;
+  totals: {
+    reads: number;
+    writes: number;
+    deletes: number;
+    queries: number;
+    listCalls: number;
+    listDocsReturned: number;
+    estimatedBilledReads: number;
+    cacheHits: number;
+    dedupedInFlight: number;
+    cacheHitRatePercent: number;
+  };
+  currentHour: {
+    reads: number;
+    writes: number;
+    deletes: number;
+    queries: number;
+    listDocsReturned: number;
+  };
+  cache: {
+    size: number;
+    ttlSeconds: number;
+    collections: string[];
+  };
+  topCollections: Array<{
+    collection: string;
+    reads: number;
+    writes: number;
+    deletes: number;
+    queries: number;
+    listCalls: number;
+    listDocsReturned: number;
+    cacheHits: number;
+    totalOps: number;
+  }>;
+}
+
+const telemetry = {
+  processStartedAt: new Date().toISOString(),
+  processStartedMs: Date.now(),
+  windowStartedAt: new Date().toISOString(),
+  reads: 0,
+  writes: 0,
+  deletes: 0,
+  queries: 0,
+  listCalls: 0,
+  listDocsReturned: 0,
+  cacheHits: 0,
+  dedupedInFlight: 0,
+  hourKey: new Date().toISOString().slice(0, 13),
+  hourReads: 0,
+  hourWrites: 0,
+  hourDeletes: 0,
+  hourQueries: 0,
+  hourListDocs: 0,
+  byCollection: new Map<string, CollectionTelemetry>(),
+};
+
+function rotateHourBucket(): void {
+  const key = new Date().toISOString().slice(0, 13);
+  if (telemetry.hourKey !== key) {
+    telemetry.hourKey = key;
+    telemetry.hourReads = 0;
+    telemetry.hourWrites = 0;
+    telemetry.hourDeletes = 0;
+    telemetry.hourQueries = 0;
+    telemetry.hourListDocs = 0;
+  }
+}
+
+function getCollectionBucket(collectionName: string): CollectionTelemetry {
+  let bucket = telemetry.byCollection.get(collectionName);
+  if (!bucket) {
+    bucket = {
+      reads: 0,
+      writes: 0,
+      deletes: 0,
+      queries: 0,
+      listCalls: 0,
+      listDocsReturned: 0,
+      cacheHits: 0,
+    };
+    if (telemetry.byCollection.size < 200) {
+      telemetry.byCollection.set(collectionName, bucket);
+    }
+  }
+  return bucket;
+}
+
+function recordRead(collectionName: string, count = 1): void {
+  rotateHourBucket();
+  telemetry.reads += count;
+  telemetry.hourReads += count;
+  getCollectionBucket(collectionName).reads += count;
+}
+
+function recordWrite(collectionName: string, count = 1): void {
+  rotateHourBucket();
+  telemetry.writes += count;
+  telemetry.hourWrites += count;
+  getCollectionBucket(collectionName).writes += count;
+}
+
+function recordDelete(collectionName: string, count = 1): void {
+  rotateHourBucket();
+  telemetry.deletes += count;
+  telemetry.hourDeletes += count;
+  getCollectionBucket(collectionName).deletes += count;
+}
+
+function recordQuery(collectionName: string, docsReturned: number): void {
+  rotateHourBucket();
+  const billed = Math.max(1, docsReturned);
+  telemetry.queries += 1;
+  telemetry.hourQueries += 1;
+  telemetry.listDocsReturned += docsReturned;
+  telemetry.hourListDocs += docsReturned;
+  const bucket = getCollectionBucket(collectionName);
+  bucket.queries += 1;
+  bucket.listDocsReturned += docsReturned;
+  // Track docs returned in reads counter for conservative quota estimation
+  telemetry.hourReads += billed;
+  bucket.reads += billed;
+}
+
+function recordList(collectionName: string, docsReturned: number): void {
+  rotateHourBucket();
+  const billed = Math.max(1, docsReturned);
+  telemetry.listCalls += 1;
+  telemetry.listDocsReturned += docsReturned;
+  telemetry.hourListDocs += docsReturned;
+  const bucket = getCollectionBucket(collectionName);
+  bucket.listCalls += 1;
+  bucket.listDocsReturned += docsReturned;
+  telemetry.hourReads += billed;
+  bucket.reads += billed;
+}
+
+function recordCacheHit(collectionName: string): void {
+  telemetry.cacheHits += 1;
+  getCollectionBucket(collectionName).cacheHits += 1;
+}
+
+export function invalidateFirestoreDocCache(collectionName: string, docId?: string): void {
+  if (docId) {
+    docReadCache.delete(`${collectionName}/${docId}`);
+    return;
+  }
+  const prefix = `${collectionName}/`;
+  for (const key of docReadCache.keys()) {
+    if (key.startsWith(prefix)) {
+      docReadCache.delete(key);
+    }
+  }
+}
+
+export function getFirestoreUsageSnapshot(): FirestoreUsageSnapshot {
+  rotateHourBucket();
+  const estimatedBilledReads = telemetry.reads + telemetry.listDocsReturned;
+  const totalReadAttempts = telemetry.reads + telemetry.cacheHits;
+  const cacheHitRatePercent =
+    totalReadAttempts > 0 ? Math.round((telemetry.cacheHits / totalReadAttempts) * 1000) / 10 : 0;
+
+  const topCollections = Array.from(telemetry.byCollection.entries())
+    .map(([collection, c]) => ({
+      collection,
+      ...c,
+      totalOps: c.reads + c.writes + c.deletes + c.queries + c.listCalls,
+    }))
+    .sort((a, b) => b.totalOps - a.totalOps)
+    .slice(0, 20);
+
+  return {
+    databaseId: DATABASE_ID,
+    projectId: firebaseConfig.projectId,
+    processStartedAt: telemetry.processStartedAt,
+    uptimeSeconds: Math.max(0, Math.floor((Date.now() - telemetry.processStartedMs) / 1000)),
+    windowStartedAt: telemetry.windowStartedAt,
+    totals: {
+      reads: telemetry.reads,
+      writes: telemetry.writes,
+      deletes: telemetry.deletes,
+      queries: telemetry.queries,
+      listCalls: telemetry.listCalls,
+      listDocsReturned: telemetry.listDocsReturned,
+      estimatedBilledReads,
+      cacheHits: telemetry.cacheHits,
+      dedupedInFlight: telemetry.dedupedInFlight,
+      cacheHitRatePercent,
+    },
+    currentHour: {
+      reads: telemetry.hourReads,
+      writes: telemetry.hourWrites,
+      deletes: telemetry.hourDeletes,
+      queries: telemetry.hourQueries,
+      listDocsReturned: telemetry.hourListDocs,
+    },
+    cache: {
+      size: docReadCache.size,
+      ttlSeconds: Math.round(CONFIG_CACHE_TTL_MS / 1000),
+      collections: Array.from(CACHEABLE_CONFIG_COLLECTIONS),
+    },
+    topCollections,
+  };
+}
+
+export function resetFirestoreUsageSnapshot(): void {
+  telemetry.windowStartedAt = new Date().toISOString();
+  telemetry.reads = 0;
+  telemetry.writes = 0;
+  telemetry.deletes = 0;
+  telemetry.queries = 0;
+  telemetry.listCalls = 0;
+  telemetry.listDocsReturned = 0;
+  telemetry.cacheHits = 0;
+  telemetry.dedupedInFlight = 0;
+  telemetry.hourReads = 0;
+  telemetry.hourWrites = 0;
+  telemetry.hourDeletes = 0;
+  telemetry.hourQueries = 0;
+  telemetry.hourListDocs = 0;
+  telemetry.byCollection.clear();
+}
+
+function setCacheEntry(key: string, value: Record<string, unknown> | null): void {
+  if (docReadCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = docReadCache.keys().next().value;
+    if (oldestKey) docReadCache.delete(oldestKey);
+  }
+  docReadCache.set(key, {
+    value: value ? { ...value } : null,
+    expiresAt: Date.now() + CONFIG_CACHE_TTL_MS,
+  });
+}
+
 function fromFirestoreValue(val: FirestoreValue): unknown {
   if ('stringValue' in val) return val.stringValue;
   if ('integerValue' in val) return Number(val.integerValue);
@@ -105,17 +378,52 @@ export async function firestoreGetDoc(
   docId: string,
   idToken?: string
 ): Promise<Record<string, unknown> | null> {
-  const url = `${BASE_DOC_URL}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
-  const res = await fetch(url, { headers: buildHeaders(idToken) });
-  if (res.status === 404) {
-    return null;
+  const cacheable = CACHEABLE_CONFIG_COLLECTIONS.has(collectionName);
+  const cacheKey = `${collectionName}/${docId}`;
+
+  if (cacheable) {
+    const cached = docReadCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      recordCacheHit(collectionName);
+      return cached.value ? { ...cached.value } : null;
+    }
+    const existingInFlight = inFlightGets.get(cacheKey);
+    if (existingInFlight) {
+      telemetry.dedupedInFlight += 1;
+      const res = await existingInFlight;
+      return res ? { ...res } : null;
+    }
   }
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`Firestore GET ${collectionName}/${docId} failed (${res.status}): ${body}`);
+
+  const fetchPromise = (async (): Promise<Record<string, unknown> | null> => {
+    recordRead(collectionName, 1);
+    const url = `${BASE_DOC_URL}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
+    const res = await fetch(url, { headers: buildHeaders(idToken) });
+    if (res.status === 404) {
+      if (cacheable) setCacheEntry(cacheKey, null);
+      return null;
+    }
+    if (!res.ok) {
+      const body = await res.text();
+      throw new Error(`Firestore GET ${collectionName}/${docId} failed (${res.status}): ${body}`);
+    }
+    const data = (await res.json()) as FirestoreRestDoc;
+    const parsed = parseDoc(data);
+    if (cacheable) setCacheEntry(cacheKey, parsed);
+    return parsed;
+  })();
+
+  if (cacheable) {
+    inFlightGets.set(cacheKey, fetchPromise);
+    try {
+      const result = await fetchPromise;
+      return result ? { ...result } : null;
+    } finally {
+      inFlightGets.delete(cacheKey);
+    }
   }
-  const data = (await res.json()) as FirestoreRestDoc;
-  return parseDoc(data);
+
+  return fetchPromise;
 }
 
 export async function firestoreListCollection(
@@ -126,11 +434,14 @@ export async function firestoreListCollection(
   const url = `${BASE_DOC_URL}/${encodeURIComponent(collectionName)}?pageSize=${pageSize}`;
   const res = await fetch(url, { headers: buildHeaders(idToken) });
   if (!res.ok) {
+    recordList(collectionName, 0);
     const body = await res.text();
     throw new Error(`Firestore LIST ${collectionName} failed (${res.status}): ${body}`);
   }
   const data = (await res.json()) as { documents?: FirestoreRestDoc[] };
-  return (data.documents || []).map(parseDoc);
+  const docs = (data.documents || []).map(parseDoc);
+  recordList(collectionName, docs.length);
+  return docs;
 }
 
 export async function firestoreSetDoc(
@@ -139,6 +450,8 @@ export async function firestoreSetDoc(
   payload: Record<string, unknown>,
   idToken: string
 ): Promise<Record<string, unknown>> {
+  recordWrite(collectionName, 1);
+  invalidateFirestoreDocCache(collectionName, docId);
   const url = `${BASE_DOC_URL}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
   const fields: Record<string, FirestoreValue> = {};
   for (const [k, v] of Object.entries(payload)) {
@@ -156,6 +469,7 @@ export async function firestoreSetDoc(
     throw new Error(`Firestore PATCH ${collectionName}/${docId} failed (${res.status}): ${body}`);
   }
   const data = (await res.json()) as FirestoreRestDoc;
+  invalidateFirestoreDocCache(collectionName, docId);
   return parseDoc(data);
 }
 
@@ -165,6 +479,8 @@ export async function firestorePatchFields(
   payload: Record<string, unknown>,
   idToken: string
 ): Promise<Record<string, unknown>> {
+  recordWrite(collectionName, 1);
+  invalidateFirestoreDocCache(collectionName, docId);
   const params = new URLSearchParams();
   const fields: Record<string, FirestoreValue> = {};
   for (const [k, v] of Object.entries(payload)) {
@@ -184,6 +500,7 @@ export async function firestorePatchFields(
     throw new Error(`Firestore PATCH fields ${collectionName}/${docId} failed (${res.status}): ${body}`);
   }
   const data = (await res.json()) as FirestoreRestDoc;
+  invalidateFirestoreDocCache(collectionName, docId);
   return parseDoc(data);
 }
 
@@ -192,6 +509,8 @@ export async function firestoreDeleteDoc(
   docId: string,
   idToken: string
 ): Promise<void> {
+  recordDelete(collectionName, 1);
+  invalidateFirestoreDocCache(collectionName, docId);
   const url = `${BASE_DOC_URL}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
   const res = await fetch(url, {
     method: 'DELETE',
@@ -229,11 +548,14 @@ export async function firestoreQueryByField(
     body: JSON.stringify({ structuredQuery }),
   });
   if (!res.ok) {
+    recordQuery(collectionName, 0);
     const body = await res.text();
     throw new Error(`Firestore QUERY ${collectionName} failed (${res.status}): ${body}`);
   }
   const rows = (await res.json()) as Array<{ document?: FirestoreRestDoc }>;
-  return rows.filter((r) => Boolean(r.document)).map((r) => parseDoc(r.document!));
+  const docs = rows.filter((r) => Boolean(r.document)).map((r) => parseDoc(r.document!));
+  recordQuery(collectionName, docs.length);
+  return docs;
 }
 
 export function buildDocResourceName(collectionName: string, docId: string): string {
@@ -245,6 +567,7 @@ export async function firestoreGetDocWithMeta(
   docId: string,
   idToken?: string
 ): Promise<{ data: Record<string, unknown>; updateTime?: string } | null> {
+  recordRead(collectionName, 1);
   const url = `${BASE_DOC_URL}/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}`;
   const res = await fetch(url, { headers: buildHeaders(idToken) });
   if (res.status === 404) {
@@ -274,6 +597,10 @@ export async function firestoreCommitWrites(
   idToken: string
 ): Promise<void> {
   if (!writes.length) return;
+  for (const w of writes) {
+    recordWrite(w.collection, 1);
+    invalidateFirestoreDocCache(w.collection, w.docId);
+  }
   const url = `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/${DATABASE_ID}/documents:commit`;
   const formattedWrites = writes.map((w) => {
     const fields: Record<string, FirestoreValue> = {};
@@ -306,6 +633,7 @@ export async function firestoreCommitWrites(
     const body = await res.text();
     throw new Error(`Firestore COMMIT failed (${res.status}): ${body}`);
   }
+  for (const w of writes) {
+    invalidateFirestoreDocCache(w.collection, w.docId);
+  }
 }
-
-

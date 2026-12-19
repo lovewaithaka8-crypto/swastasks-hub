@@ -14,6 +14,12 @@ import {
   firestoreSetDoc,
 } from '../firestoreRest.ts';
 import {
+  calculateConfiguredWithdrawalFee,
+  getWithdrawalFeeSettings,
+  type WithdrawalFeeCollectionMethod,
+  type WithdrawalFeeSettingsConfig,
+} from './financeFees.ts';
+import {
   acquireSqlIdempotencyLock,
   listRecentSqlAuditLogs,
   listRecentSqlGatewayLogs,
@@ -1564,13 +1570,48 @@ export function calculateWithdrawalFees(params: {
   grossAmountKes: number;
   institution: PayoutInstitutionRecord;
   settings: FinancialSettingsConfig;
-}): { grossAmountKes: number; feeAmountKes: number; netAmountKes: number } {
+  feeSettings?: WithdrawalFeeSettingsConfig | null;
+}): {
+  grossAmountKes: number;
+  feeAmountKes: number;
+  netAmountKes: number;
+  totalWalletDeductionKes: number;
+  feeCollectionMethod: WithdrawalFeeCollectionMethod;
+  feeRuleSource: string;
+  feeEnabled: boolean;
+} {
   const gross = roundMoney(params.grossAmountKes);
+  if (params.feeSettings) {
+    const calc = calculateConfiguredWithdrawalFee({
+      amount: gross,
+      countryCode: params.institution.countryCode,
+      institutionId: params.institution.institutionId,
+      currency: params.institution.defaultCurrency,
+      config: params.feeSettings,
+    });
+    return {
+      grossAmountKes: gross,
+      feeAmountKes: calc.feeAmount,
+      netAmountKes: calc.netPayout,
+      totalWalletDeductionKes: calc.totalWalletDeduction,
+      feeCollectionMethod: calc.collectionMethod,
+      feeRuleSource: calc.ruleSource,
+      feeEnabled: calc.feeEnabled,
+    };
+  }
   const feePercent = params.institution.feePercent ?? params.settings.defaultFeePercent;
   const fixedFee = params.institution.fixedFeeKes ?? params.settings.defaultFixedFeeKes;
   const feeAmountKes = roundMoney((gross * feePercent) / 100 + fixedFee);
   const netAmountKes = roundMoney(gross - feeAmountKes);
-  return { grossAmountKes: gross, feeAmountKes, netAmountKes };
+  return {
+    grossAmountKes: gross,
+    feeAmountKes,
+    netAmountKes,
+    totalWalletDeductionKes: gross,
+    feeCollectionMethod: 'deduct_from_amount',
+    feeRuleSource: 'institution_legacy',
+    feeEnabled: feeAmountKes > 0,
+  };
 }
 
 export async function submitClientWithdrawal(params: {
@@ -1614,11 +1655,18 @@ export async function submitClientWithdrawal(params: {
     throw new Error(`Maximum single withdrawal for ${inst.name} is KES ${maxLimit.toLocaleString()}.`);
   }
 
-  const { feeAmountKes, netAmountKes } = calculateWithdrawalFees({
+  const feeSettings = await getWithdrawalFeeSettings(params.idToken).catch(() => null);
+  const feeCalc = calculateWithdrawalFees({
     grossAmountKes,
     institution: inst,
     settings,
+    // Apply centralized admin fee rule only when explicitly configured (updatedAt after epoch)
+    feeSettings:
+      feeSettings && feeSettings.updatedAt && feeSettings.updatedAt !== new Date(0).toISOString()
+        ? feeSettings
+        : null,
   });
+  const { feeAmountKes, netAmountKes, totalWalletDeductionKes, feeCollectionMethod, feeRuleSource } = feeCalc;
   if (netAmountKes <= 0) {
     throw new Error('Net payout amount after fees must be greater than zero.');
   }
@@ -1626,9 +1674,9 @@ export async function submitClientWithdrawal(params: {
   const walletDoc = await readDocServer('wallets', params.clientUid, params.idToken);
   const availableBefore = roundMoney(Number(walletDoc?.availableBalanceKes || 0));
   const reservedBefore = roundMoney(Number(walletDoc?.reservedBalanceKes || 0));
-  if (grossAmountKes > availableBefore) {
+  if (totalWalletDeductionKes > availableBefore) {
     throw new Error(
-      `Insufficient available wallet balance (Available: KES ${availableBefore.toLocaleString()}).`
+      `Insufficient available wallet balance (Required: KES ${totalWalletDeductionKes.toLocaleString()}, Available: KES ${availableBefore.toLocaleString()}).`
     );
   }
 
@@ -1694,8 +1742,8 @@ export async function submitClientWithdrawal(params: {
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
     const verificationDeadlineAt = new Date(nowMs + 2 * 60 * 60 * 1000).toISOString();
-    const availableAfter = roundMoney(availableBefore - grossAmountKes);
-    const reservedAfter = roundMoney(reservedBefore + grossAmountKes);
+    const availableAfter = roundMoney(availableBefore - totalWalletDeductionKes);
+    const reservedAfter = roundMoney(reservedBefore + totalWalletDeductionKes);
 
     // Reserve balance atomically on client wallet
     if (walletDoc) {
@@ -1746,6 +1794,9 @@ export async function submitClientWithdrawal(params: {
       grossAmountKes,
       feeAmountKes,
       netAmountKes,
+      totalWalletDeductionKes,
+      feeCollectionMethod,
+      feeRuleSource,
       balanceBeforeKes: availableBefore,
       reservedBeforeKes: reservedBefore,
       status: 'pending_verification',
@@ -1765,7 +1816,7 @@ export async function submitClientWithdrawal(params: {
           actorUid: params.clientUid,
           actorEmail: params.clientEmail,
           actorRole: 'client',
-          note: `Ref ${withdrawalReference} · Reserved KES ${grossAmountKes.toLocaleString()} (Fee KES ${feeAmountKes.toLocaleString()}, Net KES ${netAmountKes.toLocaleString()})`,
+          note: `Ref ${withdrawalReference} · Reserved KES ${totalWalletDeductionKes.toLocaleString()} (Requested KES ${grossAmountKes.toLocaleString()}, Fee KES ${feeAmountKes.toLocaleString()} [${feeCollectionMethod}], Net KES ${netAmountKes.toLocaleString()})`,
           timestamp: now,
         },
       ],
@@ -1950,7 +2001,7 @@ export async function cancelClientWithdrawal(params: {
   try {
     const now = new Date().toISOString();
     const refLabel = String(existing.withdrawalReference || params.withdrawalId);
-    const gross = roundMoney(Number(existing.grossAmountKes || 0));
+    const gross = roundMoney(Number(existing.totalWalletDeductionKes ?? existing.grossAmountKes ?? 0));
     const wallet = await readDocServer('wallets', params.clientUid, params.idToken);
     const availBefore = roundMoney(Number(wallet?.availableBalanceKes || 0));
     const resBefore = roundMoney(Number(wallet?.reservedBalanceKes || 0));
@@ -2150,6 +2201,9 @@ export async function evaluateVerificationSlaAlerts(
   lastSlaScanAtMs = nowMs;
 
   const resolvedToken = idToken || getCachedAdminIdToken() || undefined;
+  if (!resolvedToken && !tryGetAdminFirestore()) {
+    return { checked: 0, warningCount: 0, overdueCount: 0 };
+  }
   const rows = await listCollectionServer('client_withdrawal_requests', resolvedToken).catch(() => []);
   const active = rows.filter((w) =>
     ['pending', 'pending_verification', 'under_review'].includes(String(w.status || ''))
@@ -2255,7 +2309,7 @@ export async function evaluateVerificationSlaAlerts(
 
 let slaIntervalHandle: ReturnType<typeof setInterval> | null = null;
 
-export function startVerificationSlaLoop(intervalMs = 120_000) {
+export function startVerificationSlaLoop(intervalMs = 600_000) {
   if (slaIntervalHandle) return;
   slaIntervalHandle = setInterval(() => {
     void evaluateVerificationSlaAlerts(undefined, { force: false }).catch(() => undefined);
@@ -2667,7 +2721,7 @@ export async function reviewClientWithdrawal(params: {
   try {
     const refLabel = String(existing.withdrawalReference || withdrawalId);
     const clientUid = String(existing.clientUid || '');
-    const gross = roundMoney(Number(existing.grossAmountKes || 0));
+    const gross = roundMoney(Number(existing.totalWalletDeductionKes ?? existing.grossAmountKes ?? 0));
     const wallet = clientUid ? await readDocServer('wallets', clientUid, admin.idToken) : null;
     const availBefore = roundMoney(Number(wallet?.availableBalanceKes || 0));
     const resBefore = roundMoney(Number(wallet?.reservedBalanceKes || 0));
@@ -2853,8 +2907,9 @@ export async function finalizePayoutOutcome(params: {
     const wallet = clientUid ? await readDocServer('wallets', clientUid, params.idToken) : null;
     const availNow = roundMoney(Number(wallet?.availableBalanceKes || 0));
     const resBefore = roundMoney(Number(wallet?.reservedBalanceKes || 0));
-    const resAfter = roundMoney(Math.max(0, resBefore - Math.min(gross, resBefore || gross)));
-    const withdrawnTotal = roundMoney(Number(wallet?.totalWithdrawnKes || 0) + gross);
+    const settledReserve = roundMoney(Number(existing.totalWalletDeductionKes ?? gross));
+    const resAfter = roundMoney(Math.max(0, resBefore - Math.min(settledReserve, resBefore || settledReserve)));
+    const withdrawnTotal = roundMoney(Number(wallet?.totalWithdrawnKes || 0) + settledReserve);
 
     if (wallet) {
       await patchDocServer(

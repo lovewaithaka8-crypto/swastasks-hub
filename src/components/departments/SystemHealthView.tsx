@@ -33,6 +33,7 @@ import type {
 } from '../../types/admin';
 import { ConfirmModal } from '../common/ConfirmModal';
 import { StatusText } from '../common/StatusText';
+import { FirebaseQuotaMonitorCard } from './FirebaseQuotaMonitorCard';
 
 function formatTs(ts?: string | null): string {
   if (!ts) return '—';
@@ -894,6 +895,8 @@ export function SystemHealthView() {
           </div>
         ) : null}
       </div>
+
+      <FirebaseQuotaMonitorCard />
 
       {/* Recent Errors & Config Audit Diffs */}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">

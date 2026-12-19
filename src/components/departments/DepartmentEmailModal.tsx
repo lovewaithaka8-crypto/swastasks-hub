@@ -102,6 +102,7 @@ export function DepartmentEmailModal({
   const [ctaUrl, setCtaUrl] = useState('');
   const [attachments, setAttachments] = useState<EmailAttachmentMeta[]>([]);
   const [uploadingAtt, setUploadingAtt] = useState(false);
+  const [uploadAttProgress, setUploadAttProgress] = useState(0);
 
   const [scheduleEnabled, setScheduleEnabled] = useState(false);
   const [scheduledFor, setScheduledFor] = useState('');
@@ -159,9 +160,12 @@ export function DepartmentEmailModal({
     e.target.value = '';
     if (!file || !adminProfile) return;
     setUploadingAtt(true);
+    setUploadAttProgress(0);
     setFeedback(null);
     try {
-      const meta = await uploadEmailAttachment(adminProfile.uid, file);
+      const meta = await uploadEmailAttachment(adminProfile.uid, file, (pct) => {
+        setUploadAttProgress(pct);
+      });
       setAttachments((prev) => [...prev, meta]);
     } catch (err) {
       setFeedback({
@@ -170,6 +174,7 @@ export function DepartmentEmailModal({
       });
     } finally {
       setUploadingAtt(false);
+      setUploadAttProgress(0);
     }
   };
 
@@ -473,10 +478,12 @@ export function DepartmentEmailModal({
           <div className="flex flex-wrap items-center gap-3">
             <label className="inline-flex items-center gap-1.5 px-3 py-1.5 typo-meta font-medium text-[#172B46] bg-[#F3F6FA] hover:bg-slate-200 border border-slate-200 rounded-md cursor-pointer">
               <FileUp className="w-3.5 h-3.5 text-[#1265C8]" />
-              {uploadingAtt ? 'Uploading...' : 'Attach File (PDF/DOCX/XLSX/IMG)'}
+              {uploadingAtt
+                ? `Uploading (${uploadAttProgress}%)...`
+                : 'Attach File (PDF/DOCX/XLSX/PPTX/IMG/ZIP)'}
               <input
                 type="file"
-                accept=".pdf,.docx,.xlsx,.png,.jpg,.jpeg"
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.png,.jpg,.jpeg,.webp,.zip"
                 onChange={(e) => void handleUploadAttachment(e)}
                 disabled={uploadingAtt}
                 className="hidden"

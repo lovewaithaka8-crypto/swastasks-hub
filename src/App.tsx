@@ -89,30 +89,43 @@ function captureReferralQueryParam(): void {
   }
 }
 
+function cleanInviteToken(raw?: string | null): string | null {
+  if (!raw) return null;
+  let value = raw.trim();
+  try {
+    value = decodeURIComponent(value);
+  } catch {
+    // keep raw string if percent-encoding is already decoded or malformed
+  }
+  value = value.trim().replace(/[.,;:)>\]]+$/g, '').replace(/^[<(\[]+/g, '');
+  return value.length >= 4 && value.length <= 128 ? value : null;
+}
+
 function extractInviteTokenFromLocation(): string | null {
   const pathname = window.location.pathname || '/';
   const params = new URLSearchParams(window.location.search);
-  const joinMatch = pathname.match(/^\/join\/([A-Za-z0-9_.-]{4,128})\/?$/);
+  const joinMatch = pathname.match(/^\/join\/([^/?#]+)\/?$/);
   if (joinMatch && joinMatch[1]) {
-    return decodeURIComponent(joinMatch[1]);
+    return cleanInviteToken(joinMatch[1]);
   }
   const acceptMatch = pathname.match(/^\/invitation\/accept\/?$/i);
   if (acceptMatch) {
     const q = params.get('token') || params.get('code') || params.get('invite');
-    if (q && q.trim()) return q.trim();
+    const cleaned = cleanInviteToken(q);
+    if (cleaned) return cleaned;
   }
-  const directInvMatch = pathname.match(/^\/invitation\/([A-Za-z0-9_.-]{4,128})\/?$/i);
+  const directInvMatch = pathname.match(/^\/invitation\/([^/?#]+)\/?$/i);
   if (directInvMatch && directInvMatch[1] && directInvMatch[1].toLowerCase() !== 'accept') {
-    return decodeURIComponent(directInvMatch[1]);
+    return cleanInviteToken(directInvMatch[1]);
   }
   const qToken =
     params.get('invite') ||
     (pathname.toLowerCase().includes('invitation') ? params.get('token') || params.get('code') : null);
-  if (qToken && qToken.trim()) return qToken.trim();
+  const cleanedQuery = cleanInviteToken(qToken);
+  if (cleanedQuery) return cleanedQuery;
   const hash = window.location.hash;
   if (hash.startsWith('#/invite/')) {
-    const raw = hash.slice('#/invite/'.length).trim();
-    return raw ? decodeURIComponent(raw) : null;
+    return cleanInviteToken(hash.slice('#/invite/'.length));
   }
   return null;
 }

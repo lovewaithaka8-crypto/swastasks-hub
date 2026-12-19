@@ -19,6 +19,18 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidDeptId(d) {
+      return d in ['user_management', 'client_management', 'task_monitoring', 'bids_assignments', 'finance_control', 'api_management', 'activity_logs', 'platform_settings'];
+    }
+
+    function isValidAcctStatus(s) {
+      return s in ['pending', 'pending_verification', 'active', 'restricted', 'suspended', 'banned', 'rejected', 'recovery_requested', 'ACTIVE', 'PENDING_APPROVAL', 'PENDING_VERIFICATION', 'PENDING_REVIEW', 'INFO_REQUESTED', 'APPROVED', 'REJECTED', 'SUSPENDED', 'RESTRICTED'];
+    }
+
+    function isIso(v) {
+      return v is string && v.size() <= 64;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -445,7 +457,7 @@ service cloud.firestore {
         && (!('invitationType' in data) || data.invitationType in ['staff_account', 'department_member', 'department_admin', 'client_account', 'worker_account'])
         && (!('emailDeliveryStatus' in data) || data.emailDeliveryStatus in ['sent', 'not_configured', 'failed', 'not_sent'])
         && (!('email' in data) || (data.email is string && data.email.size() <= 254))
-        && data.department in ['user_management', 'client_management', 'task_monitoring', 'bids_assignments', 'finance_control', 'api_management', 'activity_logs', 'platform_settings']
+        && isValidDeptId(data.department)
         && data.departmentRole is string && data.departmentRole.size() >= 2 && data.departmentRole.size() <= 80
         && data.permissions is list && data.permissions.size() >= 1 && data.permissions.size() <= 48
         && (data.permissions.size() == 0 || data.permissions[0] is string)
@@ -468,7 +480,7 @@ service cloud.firestore {
         && isStrId(data.codeHash)
         && isStrId(data.invitationId)
         && (!('invitationType' in data) || data.invitationType in ['staff_account', 'department_member', 'department_admin', 'client_account', 'worker_account'])
-        && data.department in ['user_management', 'client_management', 'task_monitoring', 'bids_assignments', 'finance_control', 'api_management', 'activity_logs', 'platform_settings']
+        && isValidDeptId(data.department)
         && (!('departmentLabel' in data) || (data.departmentLabel is string && data.departmentLabel.size() <= 120))
         && data.departmentRole is string && data.departmentRole.size() >= 2 && data.departmentRole.size() <= 80
         && (!('inviterName' in data) || (data.inviterName is string && data.inviterName.size() <= 140))
@@ -476,9 +488,9 @@ service cloud.firestore {
         && (!('requiresPhone' in data) || data.requiresPhone is bool)
         && data.singleUse is bool
         && data.status in ['pending', 'opened', 'accepted', 'expired', 'revoked']
-        && data.expiresAt is string && data.expiresAt.size() <= 64
-        && data.createdAt is string && data.createdAt.size() <= 64
-        && data.updatedAt is string && data.updatedAt.size() <= 64;
+        && isIso(data.expiresAt)
+        && isIso(data.createdAt)
+        && isIso(data.updatedAt);
     }
 
     function isValidStaffVerificationAudit(data) {
@@ -501,19 +513,19 @@ service cloud.firestore {
         && isStrId(data.decidedByUid)
         && (!('decidedByName' in data) || (data.decidedByName is string && data.decidedByName.size() <= 140))
         && (!('decisionReason' in data) || (data.decisionReason is string && data.decisionReason.size() <= 500))
-        && data.createdAt is string && data.createdAt.size() <= 64;
+        && isIso(data.createdAt);
     }
 
     function isValidDepartmentMessage(data) {
       return data.keys().hasAll(['messageId', 'department', 'senderUid', 'senderName', 'body', 'createdAt'])
         && data.keys().hasOnly(['messageId', 'department', 'senderUid', 'senderName', 'senderRole', 'body', 'createdAt'])
         && isStrId(data.messageId)
-        && data.department in ['user_management', 'client_management', 'task_monitoring', 'bids_assignments', 'finance_control', 'api_management', 'activity_logs', 'platform_settings']
+        && isValidDeptId(data.department)
         && isStrId(data.senderUid)
         && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
         && (!('senderRole' in data) || (data.senderRole is string && data.senderRole.size() <= 80))
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
-        && data.createdAt is string && data.createdAt.size() <= 64;
+        && isIso(data.createdAt);
     }
 
     function isValidStaffLoginHistory(data) {
@@ -525,7 +537,7 @@ service cloud.firestore {
         && (!('department' in data) || (data.department is string && data.department.size() <= 64))
         && data.outcome in ['success', 'denied', 'locked', 'session_revoked']
         && (!('detail' in data) || (data.detail is string && data.detail.size() <= 400))
-        && data.createdAt is string && data.createdAt.size() <= 64;
+        && isIso(data.createdAt);
     }
 
     function isValidUserAccount(data) {
@@ -534,7 +546,7 @@ service cloud.firestore {
           'uid', 'email', 'firstName', 'lastName', 'fullName', 'phone', 'phoneNumber', 'countryCode',
           'country', 'region', 'town', 'businessName', 'professionalTitle', 'experience',
           'specialization', 'portfolioUrl', 'accountType', 'requestedAccountType', 'status', 'accountStatus',
-          'verificationStatus', 'emailVerified', 'role', 'skills', 'reportCount',
+          'verificationStatus', 'emailVerified', 'emailVerifiedSyncedAt', 'role', 'skills', 'reportCount',
           'rating', 'completedTasks', 'registrationDate', 'reviewedAt', 'reviewedByUid', 'reviewedByEmail',
           'reviewReason', 'infoRequestMessage', 'infoResponseMessage', 'infoRespondedAt',
           'rejectionReason', 'approvedAt', 'approvedByUid', 'referralCode', 'referredByCode',
@@ -550,12 +562,12 @@ service cloud.firestore {
         && (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5))
         && (!('completedTasks' in data) || (data.completedTasks is number && data.completedTasks >= 0))
         && (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() >= 5 && data.referralCode.size() <= 32))
-        && data.status in ['pending', 'active', 'suspended', 'banned', 'recovery_requested']
-        && (!('accountStatus' in data) || data.accountStatus in ['pending', 'active', 'suspended', 'banned', 'recovery_requested', 'PENDING_REVIEW', 'INFO_REQUESTED', 'APPROVED', 'REJECTED', 'SUSPENDED'])
+        && data.status in ['pending', 'pending_verification', 'active', 'restricted', 'suspended', 'banned', 'rejected', 'recovery_requested']
+        && (!('accountStatus' in data) || isValidAcctStatus(data.accountStatus))
         && (!('emailVerified' in data) || data.emailVerified is bool)
         && data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']
-        && data.createdAt is string && data.createdAt.size() <= 64
-        && data.updatedAt is string && data.updatedAt.size() <= 64;
+        && isIso(data.createdAt)
+        && isIso(data.updatedAt);
     }
 
     function isValidClientAccount(data) {
@@ -566,7 +578,9 @@ service cloud.firestore {
           'verificationStatus', 'totalProjects', 'openComplaints', 'registrationDate', 'reviewedAt',
           'reviewedByUid', 'reviewedByEmail', 'reviewReason', 'infoRequestMessage', 'infoResponseMessage',
           'infoRespondedAt', 'rejectionReason', 'approvedAt', 'approvedByUid', 'referralCode',
-          'referredByCode', 'referredByUid', 'referredAt', 'createdAt', 'updatedAt'
+          'referredByCode', 'referredByUid', 'referredAt', 'emailVerified', 'emailVerifiedSyncedAt',
+          'authDisabled', 'lastLoginAt', 'lastVerificationSentAt', 'lastVerificationStatus',
+          'lastVerificationProvider', 'lastVerificationMessageId', 'internalNotes', 'createdAt', 'updatedAt'
         ])
         && isStrId(data.clientId)
         && isStrId(data.ownerUid)
@@ -574,14 +588,17 @@ service cloud.firestore {
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
         && (!('businessDescription' in data) || (data.businessDescription is string && data.businessDescription.size() <= 1000))
         && data.accountTier in ['individual', 'business', 'enterprise']
-        && data.status in ['pending', 'active', 'restricted', 'suspended']
-        && (!('accountStatus' in data) || data.accountStatus in ['pending', 'active', 'restricted', 'suspended', 'PENDING_REVIEW', 'INFO_REQUESTED', 'APPROVED', 'REJECTED', 'SUSPENDED'])
+        && data.status in ['pending', 'pending_verification', 'active', 'restricted', 'suspended', 'rejected']
+        && (!('accountStatus' in data) || isValidAcctStatus(data.accountStatus))
+        && (!('emailVerified' in data) || data.emailVerified is bool)
+        && (!('authDisabled' in data) || data.authDisabled is bool)
+        && (!('internalNotes' in data) || (data.internalNotes is list && data.internalNotes.size() <= 50))
         && data.verificationStatus in ['unverified', 'pending', 'verified', 'rejected']
         && (!('totalProjects' in data) || (data.totalProjects is number && data.totalProjects >= 0))
         && (!('openComplaints' in data) || (data.openComplaints is number && data.openComplaints >= 0))
         && (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() >= 5 && data.referralCode.size() <= 32))
-        && data.createdAt is string && data.createdAt.size() <= 64
-        && data.updatedAt is string && data.updatedAt.size() <= 64;
+        && isIso(data.createdAt)
+        && isIso(data.updatedAt);
     }
 
     function isValidTask(data) {
@@ -620,8 +637,8 @@ service cloud.firestore {
         && (!('description' in data) || (data.description is string && data.description.size() <= 500))
         && data.active is bool
         && (!('minBudgetKes' in data) || (data.minBudgetKes is number && data.minBudgetKes >= 0))
-        && data.createdAt is string && data.createdAt.size() <= 64
-        && data.updatedAt is string && data.updatedAt.size() <= 64;
+        && isIso(data.createdAt)
+        && isIso(data.updatedAt);
     }
 
     function isValidBid(data) {
@@ -636,8 +653,8 @@ service cloud.firestore {
         && data.amountKes is number && data.amountKes >= 0
         && (!('proposal' in data) || (data.proposal is string && data.proposal.size() <= 3000))
         && data.status in ['pending', 'submitted', 'under_review', 'shortlisted', 'clarification_requested', 'accepted', 'rejected', 'withdrawn']
-        && data.createdAt is string && data.createdAt.size() <= 64
-        && data.updatedAt is string && data.updatedAt.size() <= 64;
+        && isIso(data.createdAt)
+        && isIso(data.updatedAt);
     }
 
     function isValidAssignment(data) {
@@ -1048,7 +1065,7 @@ service cloud.firestore {
         && data.keys().hasOnly(['notificationId', 'recipientUid', 'department', 'type', 'title', 'message', 'read', 'createdAt'])
         && isStrId(data.notificationId)
         && (!('recipientUid' in data) || isStrId(data.recipientUid))
-        && (!('department' in data) || data.department in ['user_management', 'client_management', 'task_monitoring', 'bids_assignments', 'finance_control', 'api_management', 'activity_logs', 'platform_settings'])
+        && (!('department' in data) || isValidDeptId(data.department))
         && data.type in ['user_registration', 'worker_registration', 'client_registration', 'new_task', 'reported_account', 'dispute', 'withdrawal', 'failed_payment', 'api_failure', 'security_alert', 'system_error', 'staff_invitation', 'staff_verification', 'bid_update', 'assignment_update', 'message', 'job_funding', 'payment_release', 'gateway_alert', 'reconciliation_alert', 'referral']
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
@@ -1580,7 +1597,7 @@ service cloud.firestore {
 
     match /staff_invitations/{invitationId} {
       allow get: if isValidId(invitationId) && (
-        (isEmailVerified() && (existing().email == request.auth.token.email || existing().email == ''))
+        (isEmailVerified() && request.auth.token.email is string && (existing().email == '' || existing().email.lower() == request.auth.token.email.lower()))
         || canManageDeptInvitations(existing().department)
       );
       allow list: if canManageDeptInvitations(existing().department);
@@ -1589,7 +1606,8 @@ service cloud.firestore {
         (canManageDeptInvitations(existing().department) && incoming().department == existing().department && incoming().invitationId == existing().invitationId)
         || (
           isEmailVerified()
-          && (existing().email == '' || existing().email == request.auth.token.email)
+          && request.auth.token.email is string
+          && (existing().email == '' || existing().email.lower() == request.auth.token.email.lower())
           && existing().status in ['pending', 'opened']
           && (
             (existing().singleUse == true && incoming().status == 'accepted')

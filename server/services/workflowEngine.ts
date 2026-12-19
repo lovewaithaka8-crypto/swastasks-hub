@@ -11,41 +11,53 @@ import { triggerAutomaticWorkflowEmail } from './messaging.ts';
 import { ensureClientReferralProfile } from './referrals.ts';
 
 export type CanonicalAccountReviewStatus =
+  | 'ACTIVE'
+  | 'PENDING_APPROVAL'
+  | 'PENDING_VERIFICATION'
   | 'PENDING_REVIEW'
   | 'INFO_REQUESTED'
   | 'APPROVED'
   | 'REJECTED'
-  | 'SUSPENDED';
+  | 'SUSPENDED'
+  | 'RESTRICTED';
 
 export type AccountReviewAction = 'approve' | 'reject' | 'request_info' | 'suspend' | 'reactivate';
 
 export function resolveCanonicalAccountStatus(
   doc?: Record<string, unknown> | null
 ): CanonicalAccountReviewStatus {
-  if (!doc) return 'PENDING_REVIEW';
+  if (!doc) return 'PENDING_APPROVAL';
   const rawAcctStatus = String(doc.accountStatus || '').trim().toUpperCase();
   const rawStatus = String(doc.status || '').trim().toLowerCase();
   const rawVerif = String(doc.verificationStatus || '').trim().toLowerCase();
 
   if (rawAcctStatus === 'INFO_REQUESTED') return 'INFO_REQUESTED';
-  if (rawAcctStatus === 'REJECTED' || (rawStatus !== 'active' && rawVerif === 'rejected')) {
+  if (rawAcctStatus === 'RESTRICTED' || rawStatus === 'restricted') return 'RESTRICTED';
+  if (
+    rawAcctStatus === 'REJECTED' ||
+    rawStatus === 'banned' ||
+    rawStatus === 'rejected' ||
+    (rawStatus !== 'active' && rawVerif === 'rejected')
+  ) {
     return 'REJECTED';
   }
-  if (
-    rawAcctStatus === 'SUSPENDED' ||
-    rawStatus === 'suspended' ||
-    rawStatus === 'banned' ||
-    rawStatus === 'restricted'
-  ) {
+  if (rawAcctStatus === 'SUSPENDED' || rawStatus === 'suspended') {
     return 'SUSPENDED';
   }
+  if (rawAcctStatus === 'PENDING_VERIFICATION' || rawStatus === 'pending_verification') {
+    return 'PENDING_VERIFICATION';
+  }
+  if (rawAcctStatus === 'PENDING_APPROVAL') return 'PENDING_APPROVAL';
   if (rawAcctStatus === 'PENDING_REVIEW' || rawStatus === 'pending') {
     return 'PENDING_REVIEW';
   }
-  if (rawStatus === 'active' || rawAcctStatus === 'APPROVED' || rawAcctStatus === 'ACTIVE') {
+  if (rawAcctStatus === 'ACTIVE') {
+    return rawStatus === 'suspended' || rawStatus === 'restricted' ? 'SUSPENDED' : 'ACTIVE';
+  }
+  if (rawStatus === 'active' || rawAcctStatus === 'APPROVED') {
     return 'APPROVED';
   }
-  return 'PENDING_REVIEW';
+  return 'PENDING_APPROVAL';
 }
 
 export function isApprovedAccountDoc(doc?: Record<string, unknown> | null): boolean {

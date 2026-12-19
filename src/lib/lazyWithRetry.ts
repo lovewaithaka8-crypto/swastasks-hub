@@ -1,5 +1,5 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
-import { captureUnsavedDraftsBeforeReload } from './draftPreservation';
+import { captureUnsavedDraftsBeforeReload } from './draftPreservation.ts';
 
 const CHUNK_RELOAD_GUARD_KEY = 'swas_chunk_reload_at';
 const CHUNK_RELOAD_COOLDOWN_MS = 25_000;

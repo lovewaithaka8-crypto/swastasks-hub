@@ -315,13 +315,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               setResolvedRedirect(role === 'client' ? '/client/dashboard' : '/worker/dashboard');
               return null;
             }
+            const rawStatusLower = String(userData.status || '').toLowerCase();
             const derivedCanonical =
               rawAcctStatus === 'INFO_REQUESTED'
                 ? 'INFO_REQUESTED'
-                : rawAcctStatus === 'REJECTED' || userData.status === 'banned'
+                : rawAcctStatus === 'RESTRICTED' || rawStatusLower === 'restricted'
+                ? 'RESTRICTED'
+                : rawAcctStatus === 'REJECTED' || rawStatusLower === 'banned' || rawStatusLower === 'rejected'
                 ? 'REJECTED'
-                : rawAcctStatus === 'SUSPENDED' || userData.status === 'suspended'
+                : rawAcctStatus === 'SUSPENDED' || rawStatusLower === 'suspended'
                 ? 'SUSPENDED'
+                : rawAcctStatus === 'PENDING_VERIFICATION' || rawStatusLower === 'pending_verification'
+                ? 'PENDING_VERIFICATION'
+                : rawAcctStatus === 'PENDING_APPROVAL'
+                ? 'PENDING_APPROVAL'
                 : 'PENDING_REVIEW';
             setAdminProfile(null);
             setUserProfile(null);
@@ -339,7 +346,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               infoResponseMessage: userData.infoResponseMessage,
               emailVerified: user.emailVerified,
             });
-            setAuthError(`Account status is '${derivedCanonical}'.`);
+            setAuthError(
+              derivedCanonical === 'PENDING_VERIFICATION'
+                ? 'Your account is awaiting email or identity verification before workspace access is enabled.'
+                : derivedCanonical === 'PENDING_APPROVAL' || derivedCanonical === 'PENDING_REVIEW'
+                ? 'Your registration has been received and is pending administrator approval before workspace access is enabled.'
+                : derivedCanonical === 'INFO_REQUESTED'
+                ? 'An administrator requested additional information before approving your account.'
+                : derivedCanonical === 'RESTRICTED'
+                ? 'Your account currently has limited access while under review. Contact SWAS TASKS support for details.'
+                : derivedCanonical === 'REJECTED'
+                ? 'Your account registration was not approved by administration.'
+                : 'Your account is currently suspended. Contact SWAS TASKS support for assistance.'
+            );
             return null;
           }
         } catch {
@@ -351,8 +370,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAdminProfile(null);
         setUserProfile(null);
         setClientProfile(null);
-        setAccountStatusInfo(null);
-        setAuthError(msg || 'Unable to verify account authorization.');
+        setAccountStatusInfo({
+          status: 'connection_error',
+          canonicalStatus: 'CONNECTION_ERROR',
+          emailVerified: user.emailVerified,
+        });
+        setAuthError(msg || 'Unable to reach the authorization server. Please retry.');
         return null;
       }
     },

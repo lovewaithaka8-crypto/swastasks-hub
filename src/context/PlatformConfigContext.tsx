@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
+import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import type { Announcement, PlatformSetting } from '../types/admin';
 
@@ -84,7 +84,7 @@ export function PlatformConfigProvider({ children }: { children: React.ReactNode
     );
 
     const unsubAnnouncements = onSnapshot(
-      query(collection(db, 'announcements'), where('active', '==', true)),
+      query(collection(db, 'announcements'), where('active', '==', true), limit(25)),
       (snap) => {
         const list = snap.docs
           .map((d) => d.data() as Announcement)

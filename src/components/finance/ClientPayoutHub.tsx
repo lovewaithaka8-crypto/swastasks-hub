@@ -168,6 +168,9 @@ export const ClientPayoutHub: React.FC<ClientPayoutHubProps> = ({
     grossAmountKes: number;
     feeAmountKes: number;
     netAmountKes: number;
+    totalWalletDeductionKes?: number;
+    feeCollectionMethod?: 'add_to_deduction' | 'deduct_from_amount';
+    feeEnabled?: boolean;
     minAmountKes: number;
     maxAmountKes: number;
     canSelectForWithdrawal: boolean;
@@ -1670,15 +1673,32 @@ export const ClientPayoutHub: React.FC<ClientPayoutHubProps> = ({
                     {feePreview ? (
                       <div className="bg-[#f9fbfe] border border-[#d6e0ee] rounded-xl p-4 space-y-2 text-[13px]">
                         <div className="flex justify-between">
-                          <span className="text-[#5b6d85]">Gross Deduction from Wallet</span>
+                          <span className="text-[#5b6d85]">Requested Withdrawal Amount</span>
                           <span className="font-mono font-semibold text-[#102b50] tabular-nums">
                             {formatMoney(feePreview.grossAmountKes)}
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-[#5b6d85]">Processing &amp; Gateway Fee</span>
+                          <span className="text-[#5b6d85]">
+                            Withdrawal Fee{' '}
+                            {feePreview.feeAmountKes > 0 && feePreview.feeCollectionMethod === 'add_to_deduction'
+                              ? '(Added on top)'
+                              : feePreview.feeAmountKes > 0
+                              ? '(Deducted from amount)'
+                              : '(Disabled)'}
+                          </span>
                           <span className="font-mono text-[#D34552] tabular-nums">
-                            - {formatMoney(feePreview.feeAmountKes)}
+                            {feePreview.feeAmountKes > 0
+                              ? feePreview.feeCollectionMethod === 'add_to_deduction'
+                                ? `+ ${formatMoney(feePreview.feeAmountKes)}`
+                                : `- ${formatMoney(feePreview.feeAmountKes)}`
+                              : formatMoney(0)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-[#5b6d85]">Total Deducted from Wallet</span>
+                          <span className="font-mono font-semibold text-[#102b50] tabular-nums">
+                            {formatMoney(feePreview.totalWalletDeductionKes ?? feePreview.grossAmountKes)}
                           </span>
                         </div>
                         <div className="pt-2 border-t border-[#e1e8f2] flex justify-between text-[14px]">
@@ -1773,15 +1793,32 @@ export const ClientPayoutHub: React.FC<ClientPayoutHubProps> = ({
 
                 <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-4 space-y-2 text-[13px]">
                   <div className="flex justify-between">
-                    <span className="text-[#42556f]">Gross Withdrawal Deduction</span>
+                    <span className="text-[#42556f]">Requested Amount</span>
                     <span className="font-mono font-semibold text-[#102b50]">
                       {formatMoney(feePreview?.grossAmountKes ?? Number(grossAmountInput))}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[#42556f]">Processing Fee</span>
+                    <span className="text-[#42556f]">
+                      Withdrawal Fee{' '}
+                      {(feePreview?.feeAmountKes ?? 0) > 0 && feePreview?.feeCollectionMethod === 'add_to_deduction'
+                        ? '(Charged in addition)'
+                        : (feePreview?.feeAmountKes ?? 0) > 0
+                        ? '(Deducted from payout)'
+                        : '(None)'}
+                    </span>
                     <span className="font-mono text-[#D34552]">
-                      - {formatMoney(feePreview?.feeAmountKes ?? 0)}
+                      {(feePreview?.feeAmountKes ?? 0) > 0
+                        ? feePreview?.feeCollectionMethod === 'add_to_deduction'
+                          ? `+ ${formatMoney(feePreview?.feeAmountKes ?? 0)}`
+                          : `- ${formatMoney(feePreview?.feeAmountKes ?? 0)}`
+                        : formatMoney(0)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-[#42556f]">Total Wallet Deduction</span>
+                    <span className="font-mono font-semibold text-[#102b50]">
+                      {formatMoney(feePreview?.totalWalletDeductionKes ?? feePreview?.grossAmountKes ?? Number(grossAmountInput))}
                     </span>
                   </div>
                   <div className="flex justify-between text-[15px] font-bold text-[#00875A] pt-2 border-t border-emerald-200">

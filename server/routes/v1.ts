@@ -9,6 +9,14 @@ import {
 } from '../config.ts';
 import { verifyFirebaseIdToken } from '../firebaseAuth.ts';
 import {
+  addClientInternalNote,
+  getClientVerificationAndActivityHistory,
+  resendClientFirebaseVerificationEmail,
+  sendClientPasswordResetEmail,
+  syncClientAuthStatus,
+  updateClientPermittedProfile,
+} from '../services/clientAccountService.ts';
+import {
   type AtomicWriteOperation,
   firestoreCommitWrites,
   firestoreDeleteDoc,
@@ -209,8 +217,10 @@ const DEPARTMENT_LABELS: Record<string, string> = {
 
 const VALID_PERMISSIONS = [
   'view',
+  'read',
   'create',
   'edit',
+  'update',
   'approve',
   'reject',
   'suspend',
@@ -619,9 +629,50 @@ v1Router.get('/platform/status', async (_req, res: Response) => {
   } catch (err) {
     firestoreError = err instanceof Error ? err.message : 'Firestore check failed';
   }
+
+  let storageReachable = false;
+  let storageHttpStatus: number | null = null;
+  let storageMessage: string | null = null;
+  if (firebaseConfig.storageBucket) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+      const storageResp = await fetch(
+        `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(firebaseConfig.storageBucket)}/o?maxResults=1`,
+        { method: 'GET', signal: controller.signal }
+      );
+      storageHttpStatus = storageResp.status;
+      if (storageResp.status === 200 || storageResp.status === 401 || storageResp.status === 403) {
+        storageReachable = true;
+        storageMessage =
+          storageResp.status === 200
+            ? 'Bucket reachable'
+            : 'Bucket provisioned (protected by security rules)';
+      } else if (storageResp.status === 404) {
+        storageReachable = false;
+        storageMessage = `Bucket "${firebaseConfig.storageBucket}" returned HTTP 404 (not provisioned in Firebase Storage).`;
+      } else {
+        storageReachable = false;
+        storageMessage = `Storage endpoint returned HTTP ${storageResp.status}.`;
+      }
+    } catch (err) {
+      storageReachable = false;
+      storageMessage =
+        err instanceof Error
+          ? err.name === 'AbortError'
+            ? 'Storage reachability check timed out.'
+            : err.message
+          : 'Storage check failed.';
+    } finally {
+      clearTimeout(timer);
+    }
+  } else {
+    storageMessage = 'Storage bucket is not configured.';
+  }
+
   res.json({
     service: 'SWAS TASKS – Central Control Centre API',
-    status: firestoreReachable ? 'operational' : 'degraded',
+    status: firestoreReachable && storageReachable ? 'operational' : 'degraded',
     timestamp: new Date().toISOString(),
     uptimeSeconds: Math.floor(process.uptime()),
     latencyMs: Date.now() - started,
@@ -632,6 +683,9 @@ v1Router.get('/platform/status', async (_req, res: Response) => {
       storageBucket: firebaseConfig.storageBucket,
       firestoreReachable,
       firestoreError,
+      storageReachable,
+      storageHttpStatus,
+      storageMessage,
     },
   });
 });
@@ -1102,6 +1156,7 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
           accountType: 'client',
           role: 'client',
           status: 'active',
+          accountStatus: 'ACTIVE',
           verificationStatus: 'verified',
           rating: 0,
           completedTasks: 0,
@@ -1125,6 +1180,7 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
           phone: resolvedPhone,
           accountTier,
           status: 'active',
+          accountStatus: 'ACTIVE',
           verificationStatus: 'verified',
           totalProjects: 0,
           openComplaints: 0,
@@ -1344,6 +1400,7 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
           accountType: 'worker',
           role: 'worker',
           status: 'active',
+          accountStatus: 'ACTIVE',
           verificationStatus: 'verified',
           skills: [],
           rating: 0,
@@ -1658,7 +1715,7 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
         staffEmail: authedEmail,
         departmentLabel: deptLabel,
         departmentRole: serverRole,
-        loginUrl: `${origin}/#/staff_management/staff_verification`,
+        loginUrl: `${origin}/control-centre#/staff_management/staff_verification`,
         triggeredByUid: decoded.uid,
         idToken,
       }).catch(() => undefined);
@@ -1675,12 +1732,12 @@ v1Router.post('/invitations/accept', authAttemptRateLimiter, async (req, res: Re
       greeting: 'Hello Super Administrator,',
       bodyText: `${trimmedName} (${authedEmail}) has completed invitation registration for ${deptLabel} (${serverRole}) and is awaiting final verification.`,
       ctaLabel: 'Review Verification Queue',
-      ctaUrl: `${origin}/#/staff_management/staff_verification`,
+      ctaUrl: `${origin}/control-centre#/staff_management/staff_verification`,
       vars: {
         DISPLAY_NAME: trimmedName,
         EMAIL: authedEmail,
         INVITATION_ROLE: `${deptLabel} · ${serverRole}`,
-        LINK: `${origin}/#/staff_management/staff_verification`,
+        LINK: `${origin}/control-centre#/staff_management/staff_verification`,
       },
       sourceRecord: `staff_invitations/${invMeta.invitationId}`,
       idempotencyKey: `inv_acc_${invMeta.invitationId}_${decoded.uid}`,
@@ -1765,9 +1822,19 @@ v1Router.post(
   async (req: AuthenticatedRequest, res: Response) => {
     const parsed = createInvitationSchema.safeParse(req.body);
     if (!parsed.success) {
+      const flat = parsed.error.flatten();
+      const issueMessages = parsed.error.issues
+        .slice(0, 3)
+        .map((issue) => {
+          const field = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
+          return `${field}${issue.message}`;
+        });
       res.status(400).json({
-        error: 'Invalid invitation parameters.',
-        details: parsed.error.flatten(),
+        error:
+          issueMessages.length > 0
+            ? `Invalid invitation parameters — ${issueMessages.join('; ')}`
+            : 'Invalid invitation parameters.',
+        details: flat,
       });
       return;
     }
@@ -2929,13 +2996,28 @@ v1Router.get('/admin/overview', requireAdminAuth, async (req: AuthenticatedReque
 
     const pendingRegistrations = users.filter((u) => {
       const c = resolveCanonicalAccountStatus(u);
-      return c === 'PENDING_REVIEW' || c === 'INFO_REQUESTED';
+      return (
+        c === 'PENDING_APPROVAL' ||
+        c === 'PENDING_VERIFICATION' ||
+        c === 'PENDING_REVIEW' ||
+        c === 'INFO_REQUESTED'
+      );
     }).length;
-    const approvedAccounts = users.filter((u) => resolveCanonicalAccountStatus(u) === 'APPROVED').length;
+    const approvedAccounts = users.filter((u) => {
+      const c = resolveCanonicalAccountStatus(u);
+      return c === 'ACTIVE' || c === 'APPROVED';
+    }).length;
     const rejectedAccounts = users.filter((u) => resolveCanonicalAccountStatus(u) === 'REJECTED').length;
     const suspendedAccounts =
-      users.filter((u) => resolveCanonicalAccountStatus(u) === 'SUSPENDED').length +
-      clients.filter((c) => c.status === 'suspended' && !users.some((u) => u.uid === c.ownerUid)).length;
+      users.filter((u) => {
+        const c = resolveCanonicalAccountStatus(u);
+        return c === 'SUSPENDED' || c === 'RESTRICTED';
+      }).length +
+      clients.filter(
+        (c) =>
+          (c.status === 'suspended' || c.status === 'restricted') &&
+          !users.some((u) => u.uid === c.ownerUid)
+      ).length;
 
     const publishedJobs = tasks.filter((t) =>
       ['published', 'open_for_proposals'].includes(String(t.status || ''))
@@ -3507,8 +3589,10 @@ v1Router.post(
       } else if (parsed.data.verificationStatus === 'rejected') {
         updates.accountStatus = 'REJECTED';
         updates.rejectionReason = parsed.data.reason || 'Client verification rejected';
-      } else if (parsed.data.status === 'suspended' || parsed.data.status === 'restricted') {
+      } else if (parsed.data.status === 'suspended') {
         updates.accountStatus = 'SUSPENDED';
+      } else if (parsed.data.status === 'restricted') {
+        updates.accountStatus = 'RESTRICTED';
       } else if (parsed.data.status === 'pending') {
         updates.accountStatus = 'PENDING_REVIEW';
       }
@@ -3531,10 +3615,13 @@ v1Router.post(
           userPatch.accountStatus = 'APPROVED';
           userPatch.approvedAt = now;
           userPatch.approvedByUid = req.admin!.uid;
-        } else if (parsed.data.status === 'suspended' || parsed.data.status === 'restricted') {
+        } else if (parsed.data.status === 'suspended') {
           userPatch.status = 'suspended';
           userPatch.accountStatus =
             parsed.data.verificationStatus === 'rejected' ? 'REJECTED' : 'SUSPENDED';
+        } else if (parsed.data.status === 'restricted') {
+          userPatch.status = 'restricted';
+          userPatch.accountStatus = 'RESTRICTED';
         } else if (parsed.data.status === 'pending') {
           userPatch.status = 'pending';
           userPatch.accountStatus = 'PENDING_REVIEW';
@@ -3644,6 +3731,168 @@ v1Router.post(
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Client update failed' });
     }
+  }
+);
+
+function requireClientManagementAction(actions: string[]) {
+  return (req: express.Request, res: Response, next: express.NextFunction) => {
+    const admin = (req as AuthenticatedRequest).admin;
+    if (
+      admin &&
+      (admin.role === 'SUPER_ADMIN' ||
+        (admin.departments.includes('client_management') &&
+          actions.some((a) => admin.actions.includes(a))))
+    ) {
+      next();
+      return;
+    }
+    res.status(403).json({
+      error: `Insufficient permissions: requires 'client_management' (${actions.join(' / ')}) permission.`,
+    });
+  };
+}
+
+v1Router.post(
+  '/admin/clients/:id/sync-auth-status',
+  requireAdminAuth,
+  requireClientManagementAction(['view', 'read', 'edit', 'update', 'approve', 'manage']),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const clientId = String(req.params.id || '');
+    if (!validateSafeId(clientId)) {
+      res.status(400).json({ error: 'Invalid client ID.' });
+      return;
+    }
+    const result = await syncClientAuthStatus({ clientId, admin: req.admin! });
+    if (!result.ok) {
+      res.status(result.httpStatus).json({ error: result.error, iamRequired: Boolean(result.iamRequired) });
+      return;
+    }
+    res.json(result);
+  }
+);
+
+v1Router.post(
+  '/admin/clients/:id/resend-verification',
+  requireAdminAuth,
+  requireClientManagementAction(['edit', 'update', 'approve', 'manage']),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const clientId = String(req.params.id || '');
+    if (!validateSafeId(clientId)) {
+      res.status(400).json({ error: 'Invalid client ID.' });
+      return;
+    }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : undefined;
+    const result = await resendClientFirebaseVerificationEmail({
+      clientId,
+      admin: req.admin!,
+      reason,
+    });
+    res.status(result.httpStatus).json(result);
+  }
+);
+
+v1Router.post(
+  '/admin/clients/:id/send-password-reset',
+  requireAdminAuth,
+  requireClientManagementAction(['edit', 'update', 'manage']),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const clientId = String(req.params.id || '');
+    if (!validateSafeId(clientId)) {
+      res.status(400).json({ error: 'Invalid client ID.' });
+      return;
+    }
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : undefined;
+    const result = await sendClientPasswordResetEmail({
+      clientId,
+      admin: req.admin!,
+      reason,
+    });
+    res.status(result.httpStatus).json(result);
+  }
+);
+
+const clientProfileEditSchema = z.object({
+  name: z.string().trim().min(2).max(140).optional(),
+  companyName: z.string().trim().max(160).optional(),
+  phone: z.string().trim().max(32).optional(),
+  country: z.string().trim().max(80).optional(),
+  region: z.string().trim().max(80).optional(),
+  town: z.string().trim().max(80).optional(),
+  accountTier: z.enum(['individual', 'business', 'enterprise']).optional(),
+  businessDescription: z.string().trim().max(800).optional(),
+  reason: z.string().trim().min(3).max(300),
+});
+
+v1Router.patch(
+  '/admin/clients/:id/profile',
+  requireAdminAuth,
+  requireClientManagementAction(['edit', 'update', 'manage']),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const clientId = String(req.params.id || '');
+    if (!validateSafeId(clientId)) {
+      res.status(400).json({ error: 'Invalid client ID.' });
+      return;
+    }
+    const parsed = clientProfileEditSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide valid client profile fields and a change reason (min 3 characters).' });
+      return;
+    }
+    try {
+      const { reason, ...updates } = parsed.data;
+      const client = await updateClientPermittedProfile({
+        clientId,
+        admin: req.admin!,
+        updates,
+        reason,
+      });
+      res.json({ client });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to update client profile.' });
+    }
+  }
+);
+
+v1Router.post(
+  '/admin/clients/:id/notes',
+  requireAdminAuth,
+  requireClientManagementAction(['edit', 'update', 'approve', 'reject', 'suspend', 'manage']),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const clientId = String(req.params.id || '');
+    if (!validateSafeId(clientId)) {
+      res.status(400).json({ error: 'Invalid client ID.' });
+      return;
+    }
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim() : '';
+    if (note.length < 3 || note.length > 1000) {
+      res.status(400).json({ error: 'Internal note must be between 3 and 1000 characters.' });
+      return;
+    }
+    try {
+      const result = await addClientInternalNote({
+        clientId,
+        admin: req.admin!,
+        note,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save internal note.' });
+    }
+  }
+);
+
+v1Router.get(
+  '/admin/clients/:id/history',
+  requireAdminAuth,
+  requireClientManagementAction(['view', 'read', 'edit', 'update', 'approve', 'manage']),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const clientId = String(req.params.id || '');
+    if (!validateSafeId(clientId)) {
+      res.status(400).json({ error: 'Invalid client ID.' });
+      return;
+    }
+    const history = await getClientVerificationAndActivityHistory(clientId, req.admin!.idToken);
+    res.json(history);
   }
 );
 
@@ -9042,13 +9291,17 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
 
       if (!isApprovedAccountDoc(userDoc)) {
         const statusMsg =
-          canonicalStatus === 'PENDING_REVIEW'
-            ? 'Your registration has been received and is pending administrator review before workspace access is enabled.'
-            : canonicalStatus === 'INFO_REQUESTED'
-              ? 'An administrator requested additional information before approving your account.'
-              : canonicalStatus === 'REJECTED'
-                ? 'Your account registration was not approved by administration.'
-                : 'Your account is currently suspended. Contact SWAS TASKS support for assistance.';
+          canonicalStatus === 'PENDING_VERIFICATION'
+            ? 'Your account is awaiting email or identity verification before workspace access is enabled.'
+            : canonicalStatus === 'PENDING_APPROVAL' || canonicalStatus === 'PENDING_REVIEW'
+              ? 'Your registration has been received and is pending administrator approval before workspace access is enabled.'
+              : canonicalStatus === 'INFO_REQUESTED'
+                ? 'An administrator requested additional information before approving your account.'
+                : canonicalStatus === 'RESTRICTED'
+                  ? 'Your account currently has limited access while under review. Contact SWAS TASKS support for details.'
+                  : canonicalStatus === 'REJECTED'
+                    ? 'Your account registration was not approved by administration.'
+                    : 'Your account is currently suspended. Contact SWAS TASKS support for assistance.';
         res.json({
           success: false,
           role,
@@ -9446,6 +9699,8 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
           status: 'pending',
           accountStatus: 'PENDING_REVIEW',
           verificationStatus,
+          emailVerified: Boolean(decoded.email_verified),
+          lastLoginAt: now,
           registrationDate: now,
           totalProjects: 0,
           openComplaints: 0,
@@ -9497,7 +9752,8 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
       idToken
     );
 
-    const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    // Deterministic notification ID prevents duplicate registration notifications under concurrent retries
+    const notifId = `ntf_reg_${decoded.uid}`;
     await firestoreSetDoc(
       'notifications',
       notifId,

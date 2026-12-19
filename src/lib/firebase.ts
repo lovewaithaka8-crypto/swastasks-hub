@@ -17,7 +17,9 @@ export const db =
     : getFirestore(app);
 
 export const auth = getAuth(app);
-export const storage = getStorage(app);
+export const storage = firebaseConfig.storageBucket
+  ? getStorage(app, `gs://${firebaseConfig.storageBucket}`)
+  : getStorage(app);
 export const firebaseRuntimeConfig = firebaseConfig;
 
 export const PRODUCTION_CONTINUE_URL = 'https://swastasks-hub.vercel.app/';
@@ -37,7 +39,7 @@ export function getAuthContinueUrl(path = '/'): string {
   const isLocal = host === 'localhost' || host === '127.0.0.1';
   const baseOrigin = isLocal
     ? window.location.origin
-    : host === 'swas-tasks-org.vercel.app'
+    : host === 'swas-tasks-org.vercel.app' || host === 'www.swas-tasks-org.vercel.app'
     ? 'https://swas-tasks-org.vercel.app'
     : 'https://swastasks-hub.vercel.app';
   return cleanPath === '/' ? `${baseOrigin}/` : `${baseOrigin}${cleanPath}`;

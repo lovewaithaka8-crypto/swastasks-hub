@@ -473,23 +473,33 @@ export function LoginView({
                   </div>
                 </div>
               ) : accountStatusInfo?.status === 'pending_verification' ||
+                (accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'PENDING_VERIFICATION' ||
+                (accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'PENDING_APPROVAL' ||
                 (accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'PENDING_REVIEW' ||
+                accountStatusInfo?.status === 'PENDING_VERIFICATION' ||
+                accountStatusInfo?.status === 'PENDING_APPROVAL' ||
                 accountStatusInfo?.status === 'PENDING_REVIEW' ||
                 accountStatusInfo?.status === 'pending' ? (
                 <div>
                   <div className="flex items-center gap-2.5 text-[#d99527] mb-2">
                     <Clock className="w-5 h-5 shrink-0" />
                     <h1 className="swas-heading-page">
-                      {accountStatusInfo?.department || accountStatusInfo?.role === 'staff'
+                      {accountStatusInfo?.status === 'pending_verification' ||
+                      (accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'PENDING_VERIFICATION' ||
+                      accountStatusInfo?.department ||
+                      accountStatusInfo?.role === 'staff'
                         ? 'Account Pending Verification'
-                        : 'Account Pending Administrator Review'}
+                        : 'Account Pending Approval'}
                     </h1>
                   </div>
                   <p className="swas-desc leading-relaxed">
                     Signed in as <strong className="text-[#172b46]">{firebaseUser.email}</strong>.{' '}
-                    {accountStatusInfo?.department || accountStatusInfo?.role === 'staff'
-                      ? 'Your staff account is awaiting administrator verification before Control Centre access is enabled.'
-                      : `Your registration is currently under administrator review. An automated notification will be sent from ${OFFICIAL_PLATFORM_EMAIL} once approved.`}
+                    {accountStatusInfo?.status === 'pending_verification' ||
+                    (accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'PENDING_VERIFICATION' ||
+                    accountStatusInfo?.department ||
+                    accountStatusInfo?.role === 'staff'
+                      ? 'Your account is awaiting administrator verification before workspace access is enabled.'
+                      : `Your registration is awaiting administrator approval. An automated notification will be sent from ${OFFICIAL_PLATFORM_EMAIL} once approved.`}
                   </p>
                   <div className="mt-4 p-3.5 rounded-[10px] bg-[#f9fbfe] border border-[#dce5f0] space-y-2 text-[13px]">
                     {accountStatusInfo?.department ? (
@@ -571,9 +581,61 @@ export function LoginView({
                     />
                   </div>
                 </div>
+              ) : accountStatusInfo?.status === 'connection_error' ||
+                (accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'CONNECTION_ERROR' ? (
+                <div>
+                  <div className="flex items-center gap-2.5 text-[#d99527] mb-2">
+                    <AlertCircle className="w-5 h-5 shrink-0" />
+                    <h1 className="swas-heading-page">Unable to Verify Session Right Now</h1>
+                  </div>
+                  <p className="swas-desc leading-relaxed">
+                    Signed in as <strong className="text-[#172b46]">{firebaseUser.email}</strong>.{' '}
+                    {authError ||
+                      'A temporary network or server issue prevented loading your account status. Your account has not been restricted.'}
+                  </p>
+                  <div className="mt-5 space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={refreshingStatus}
+                      onClick={async () => {
+                        setRefreshingStatus(true);
+                        try {
+                          const res = await refreshProfile();
+                          if (res?.success && res.redirectTo && onAuthResolved) {
+                            onAuthResolved(
+                              resolvePostLoginDestination(res.redirectTo, res.role, fallbackNextPath)
+                            );
+                          }
+                        } finally {
+                          setRefreshingStatus(false);
+                        }
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] disabled:opacity-60 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${refreshingStatus ? 'animate-spin' : ''}`} />
+                      <span>{refreshingStatus ? 'Retrying...' : 'Retry Verification'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void logout()}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#42556f] swas-btn-text rounded-[9px] cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Sign Out and Switch Account</span>
+                    </button>
+                  </div>
+                </div>
               ) : (
                 <div>
-                  <div className="flex items-center gap-2.5 text-[#d34552] mb-2">
+                  <div
+                    className={`flex items-center gap-2.5 mb-2 ${
+                      (accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'RESTRICTED' ||
+                      accountStatusInfo?.status === 'restricted' ||
+                      accountStatusInfo?.status === 'RESTRICTED'
+                        ? 'text-[#d99527]'
+                        : 'text-[#d34552]'
+                    }`}
+                  >
                     {(accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'REJECTED' ||
                     accountStatusInfo?.status === 'rejected' ||
                     accountStatusInfo?.status === 'REJECTED' ? (
@@ -590,12 +652,17 @@ export function LoginView({
                           accountStatusInfo?.status === 'suspended' ||
                           accountStatusInfo?.status === 'SUSPENDED'
                         ? 'Account Suspended'
-                        : 'Account Access Restricted'}
+                        : (accountStatusInfo?.canonicalStatus || '').toUpperCase() === 'RESTRICTED' ||
+                          accountStatusInfo?.status === 'restricted' ||
+                          accountStatusInfo?.status === 'RESTRICTED'
+                        ? 'Account Temporarily Restricted'
+                        : 'Account Setup Incomplete'}
                     </h1>
                   </div>
                   <p className="swas-desc leading-relaxed">
                     Signed in as <strong className="text-[#172b46]">{firebaseUser.email}</strong>.{' '}
-                    {authError || 'This account is currently inactive or restricted.'}
+                    {authError ||
+                      'We could not match an active workspace role to this account yet. Retry verification or contact SWAS TASKS support.'}
                   </p>
                   {accountStatusInfo?.reviewReason || accountStatusInfo?.rejectionReason ? (
                     <div className="mt-4 p-3 rounded-[9px] bg-[#fff0f0] border border-[#f1c7c7] text-[13px] text-[#d34552]">
@@ -613,14 +680,37 @@ export function LoginView({
                       onNavigate={navigate}
                     />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void logout()}
-                    className="mt-4 w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    <span>Sign Out and Switch Account</span>
-                  </button>
+                  <div className="mt-4 space-y-2.5">
+                    <button
+                      type="button"
+                      disabled={refreshingStatus}
+                      onClick={async () => {
+                        setRefreshingStatus(true);
+                        try {
+                          const res = await refreshProfile();
+                          if (res?.success && res.redirectTo && onAuthResolved) {
+                            onAuthResolved(
+                              resolvePostLoginDestination(res.redirectTo, res.role, fallbackNextPath)
+                            );
+                          }
+                        } finally {
+                          setRefreshingStatus(false);
+                        }
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 swas-btn-primary swas-btn-text rounded-[9px] disabled:opacity-60 cursor-pointer"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${refreshingStatus ? 'animate-spin' : ''}`} />
+                      <span>{refreshingStatus ? 'Checking...' : 'Check Account Status Again'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void logout()}
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white hover:bg-[#f3f6fa] border border-[#dce5f0] text-[#172b46] swas-btn-text rounded-[9px] cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Sign Out and Switch Account</span>
+                    </button>
+                  </div>
                 </div>
               )
             ) : (

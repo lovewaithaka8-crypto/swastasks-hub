@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
   apiRateLimiter,
@@ -56,6 +57,16 @@ export function createApiApp(): express.Express {
     res.type('application/xml; charset=utf-8').send(generateSitemapXml(baseUrl));
   });
 
+  const handleHealth = (_req: Request, res: Response) => {
+    res.status(200).json({
+      ok: true,
+      service: 'swas-tasks-api',
+      timestamp: new Date().toISOString(),
+    });
+  };
+  app.get('/api/health', handleHealth);
+  app.get('/api/v1/health', handleHealth);
+
   app.use(
     express.json({
       limit: '1mb',
@@ -80,9 +91,24 @@ export function createApiApp(): express.Express {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
-  app.use('/api', (err: Error, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('API Error:', err.message);
-    res.status(500).json({ error: err.message || 'Internal server error' });
+  app.use('/api', (err: Error & { statusCode?: number; status?: number }, req: Request, res: Response, _next: NextFunction) => {
+    const rawCid = req.headers['x-correlation-id'];
+    const correlationId =
+      typeof rawCid === 'string' && /^[a-zA-Z0-9._-]{8,80}$/.test(rawCid)
+        ? rawCid
+        : crypto.randomUUID();
+    const status =
+      typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600
+        ? err.statusCode
+        : typeof err.status === 'number' && err.status >= 400 && err.status < 600
+          ? err.status
+          : 500;
+    console.error(`[API ${status}] [${correlationId}] ${req.method} ${req.path}: ${err.message}`);
+    res.setHeader('X-Correlation-Id', correlationId);
+    res.status(status).json({
+      error: status >= 500 ? 'Internal server error' : err.message || 'Request rejected',
+      correlationId,
+    });
   });
 
   return app;

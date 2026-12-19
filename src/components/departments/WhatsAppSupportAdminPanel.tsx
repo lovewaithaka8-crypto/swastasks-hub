@@ -64,6 +64,7 @@ export function WhatsAppSupportAdminPanel({
   const [canEditGlobalContact, setCanEditGlobalContact] = useState(false);
   const [savingConfig, setSavingConfig] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState<'logo' | 'background' | null>(null);
+  const [assetUploadProgress, setAssetUploadProgress] = useState(0);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [copiedPreview, setCopiedPreview] = useState(false);
 
@@ -305,9 +306,12 @@ export function WhatsAppSupportAdminPanel({
   const handleUploadAsset = async (kind: 'logo' | 'background', file?: File | null) => {
     if (!file || !adminProfile) return;
     setUploadingAsset(kind);
+    setAssetUploadProgress(0);
     setFeedback(null);
     try {
-      const url = await uploadSupportPortalAsset(adminProfile, kind, file);
+      const url = await uploadSupportPortalAsset(adminProfile, kind, file, (pct) => {
+        setAssetUploadProgress(pct);
+      });
       if (kind === 'logo') setLogoUrl(url);
       else setBackgroundImageUrl(url);
       setFeedback({
@@ -321,6 +325,7 @@ export function WhatsAppSupportAdminPanel({
       });
     } finally {
       setUploadingAsset(null);
+      setAssetUploadProgress(0);
     }
   };
 
@@ -885,12 +890,19 @@ export function WhatsAppSupportAdminPanel({
                     />
                     <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1265C8] bg-white border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />
-                      <span>{uploadingAsset === 'logo' ? 'Uploading...' : 'Upload Logo Image'}</span>
+                      <span>
+                        {uploadingAsset === 'logo'
+                          ? `Uploading (${assetUploadProgress}%)...`
+                          : 'Upload Logo Image'}
+                      </span>
                       <input
                         type="file"
                         accept="image/png,image/jpeg,image/webp,image/svg+xml"
                         className="hidden"
-                        onChange={(e) => void handleUploadAsset('logo', e.target.files?.[0])}
+                        onChange={(e) => {
+                          void handleUploadAsset('logo', e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
                       />
                     </label>
                   </div>
@@ -906,13 +918,18 @@ export function WhatsAppSupportAdminPanel({
                     <label className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1265C8] bg-white border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer">
                       <Upload className="w-3.5 h-3.5" />
                       <span>
-                        {uploadingAsset === 'background' ? 'Uploading...' : 'Upload Background'}
+                        {uploadingAsset === 'background'
+                          ? `Uploading (${assetUploadProgress}%)...`
+                          : 'Upload Background'}
                       </span>
                       <input
                         type="file"
                         accept="image/png,image/jpeg,image/webp"
                         className="hidden"
-                        onChange={(e) => void handleUploadAsset('background', e.target.files?.[0])}
+                        onChange={(e) => {
+                          void handleUploadAsset('background', e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
                       />
                     </label>
                   </div>

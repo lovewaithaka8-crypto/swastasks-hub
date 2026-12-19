@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import firebaseConfigJson from '../firebase-applet-config.json' with { type: 'json' };
+import fs from 'node:fs';
+import path from 'node:path';
 
 export interface FirebaseAppletConfig {
   projectId: string;
@@ -11,7 +12,25 @@ export interface FirebaseAppletConfig {
   messagingSenderId: string;
 }
 
-export const firebaseConfig: FirebaseAppletConfig = firebaseConfigJson as FirebaseAppletConfig;
+function loadFirebaseAppletConfig(): FirebaseAppletConfig {
+  const candidates = [
+    new URL('../firebase-applet-config.json', import.meta.url),
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const raw = fs.readFileSync(candidate, 'utf8');
+        return JSON.parse(raw) as FirebaseAppletConfig;
+      }
+    } catch {
+      // Try next candidate
+    }
+  }
+  throw new Error('Unable to load firebase-applet-config.json from server bundle.');
+}
+
+export const firebaseConfig: FirebaseAppletConfig = loadFirebaseAppletConfig();
 
 const fallbackHmacSecret = crypto.randomBytes(32).toString('hex');
 const fallbackInviteSecret = crypto.randomBytes(32).toString('hex');

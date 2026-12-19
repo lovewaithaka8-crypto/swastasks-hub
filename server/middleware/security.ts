@@ -20,7 +20,11 @@ export const corsMiddleware = cors({
       callback(null, true);
       return;
     }
-    callback(new Error(`CORS origin not allowed: ${origin}`));
+    const corsError = new Error(`CORS origin not allowed: ${origin}`) as Error & {
+      statusCode?: number;
+    };
+    corsError.statusCode = 403;
+    callback(corsError);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],

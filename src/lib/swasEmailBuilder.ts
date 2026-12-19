@@ -8,7 +8,7 @@ import {
   OFFICIAL_REPLY_TO_EMAIL,
   SUPPORTED_TEMPLATE_PLACEHOLDERS,
   type FirebaseAuthTemplateSpec,
-} from '../config/platformIdentity';
+} from '../config/platformIdentity.ts';
 
 export { SUPPORTED_TEMPLATE_PLACEHOLDERS };
 

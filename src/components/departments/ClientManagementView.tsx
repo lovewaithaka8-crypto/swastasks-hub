@@ -46,21 +46,26 @@ import { ConfirmModal } from '../common/ConfirmModal';
 import { EmptyState } from '../common/EmptyState';
 import { StatusText } from '../common/StatusText';
 import { TablePagination, usePaginatedList } from '../common/TablePagination';
+import { ClientVerificationControls } from './ClientVerificationControls';
 import { DepartmentEmailModal, type DepartmentEmailTarget } from './DepartmentEmailModal';
 
 function resolveClientCanonicalStatus(c: ClientAccount): string {
   const raw = String(c.accountStatus || '').toUpperCase();
+  if (raw === 'ACTIVE' || raw === 'APPROVED') return 'APPROVED';
   if (
+    raw === 'PENDING_APPROVAL' ||
+    raw === 'PENDING_VERIFICATION' ||
     raw === 'PENDING_REVIEW' ||
     raw === 'INFO_REQUESTED' ||
-    raw === 'APPROVED' ||
     raw === 'REJECTED' ||
-    raw === 'SUSPENDED'
+    raw === 'SUSPENDED' ||
+    raw === 'RESTRICTED'
   ) {
     return raw;
   }
   if (c.status === 'active') return 'APPROVED';
-  if (c.status === 'suspended' || c.status === 'restricted') return 'SUSPENDED';
+  if (c.status === 'restricted') return 'RESTRICTED';
+  if (c.status === 'suspended') return 'SUSPENDED';
   return 'PENDING_REVIEW';
 }
 
@@ -91,6 +96,16 @@ export function ClientManagementView({
     EIGHT_DEPARTMENTS.find((d) => d.id === 'client_management')?.subdepartments || [];
 
   const [search, setSearch] = useState('');
+  const [clientFilter, setClientFilter] = useState<
+    | 'all'
+    | 'new'
+    | 'verified'
+    | 'unverified'
+    | 'pending_approval'
+    | 'active'
+    | 'restricted'
+    | 'suspended'
+  >('all');
   const [selectedClient, setSelectedClient] = useState<ClientAccount | null>(null);
   const [reviewHistory, setReviewHistory] = useState<AccountReviewDecisionRecord[]>([]);
   const [loadingReviewHistory, setLoadingReviewHistory] = useState(false);
@@ -401,13 +416,23 @@ export function ClientManagementView({
 
   const filteredClients = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const fourteenDaysMs = 14 * 86400_000;
+    const nowMs = Date.now();
     return clients.filter((c) => {
       const canonical = resolveClientCanonicalStatus(c);
+      const isEmailVerified = c.emailVerified === true || c.verificationStatus === 'verified';
+      const regMs = Date.parse(c.registrationDate || c.createdAt || '');
+      const isRecent = Number.isFinite(regMs) && nowMs - regMs <= fourteenDaysMs;
+
+      if (subId === 'new_client_registrations' && !isRecent && canonical !== 'PENDING_REVIEW' && canonical !== 'PENDING_APPROVAL') {
+        return false;
+      }
       if (subId === 'business_accounts' && c.accountTier === 'individual') return false;
-      if (subId === 'client_verification' && c.verificationStatus === 'verified') return false;
+      if (subId === 'client_verification' && isEmailVerified) return false;
       if (
         subId === 'client_approvals' &&
         canonical !== 'PENDING_REVIEW' &&
+        canonical !== 'PENDING_APPROVAL' &&
         canonical !== 'INFO_REQUESTED' &&
         canonical !== 'REJECTED'
       ) {
@@ -417,14 +442,35 @@ export function ClientManagementView({
       if (subId === 'client_restrictions' && c.status !== 'restricted' && c.status !== 'suspended') {
         return false;
       }
+
+      if (clientFilter === 'new' && !isRecent && canonical !== 'PENDING_REVIEW' && canonical !== 'PENDING_APPROVAL') {
+        return false;
+      }
+      if (clientFilter === 'verified' && !isEmailVerified) return false;
+      if (clientFilter === 'unverified' && isEmailVerified) return false;
+      if (
+        clientFilter === 'pending_approval' &&
+        canonical !== 'PENDING_REVIEW' &&
+        canonical !== 'PENDING_APPROVAL' &&
+        canonical !== 'INFO_REQUESTED'
+      ) {
+        return false;
+      }
+      if (clientFilter === 'active' && canonical !== 'APPROVED') return false;
+      if (clientFilter === 'restricted' && c.status !== 'restricted' && canonical !== 'RESTRICTED') return false;
+      if (clientFilter === 'suspended' && c.status !== 'suspended' && canonical !== 'SUSPENDED') return false;
+
       if (!q) return true;
       return (
         c.name.toLowerCase().includes(q) ||
         c.email.toLowerCase().includes(q) ||
-        (c.companyName || '').toLowerCase().includes(q)
+        (c.companyName || '').toLowerCase().includes(q) ||
+        (c.phone || c.phoneNumber || '').toLowerCase().includes(q) ||
+        (c.ownerUid || c.clientId || '').toLowerCase().includes(q) ||
+        (c.country || '').toLowerCase().includes(q)
       );
     });
-  }, [clients, subId, search]);
+  }, [clients, subId, search, clientFilter]);
 
   const clientTickets = useMemo(
     () => tickets.filter((t) => t.requesterType === 'client'),
@@ -1597,15 +1643,44 @@ export function ClientManagementView({
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-lg p-3 flex items-center gap-3">
-            <Search className="w-4 h-4 text-[#75869D]" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search client accounts by name, company, or email..."
-              className="flex-1 typo-input text-[#172B46] focus:outline-none"
-            />
+          <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-3">
+            <div className="flex items-center gap-3">
+              <Search className="w-4 h-4 text-[#75869D]" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search by full name, email, phone, Firebase UID, company, or country..."
+                className="flex-1 typo-input text-[#172B46] focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
+              {(
+                [
+                  { id: 'all', label: 'All clients' },
+                  { id: 'new', label: 'Newly registered' },
+                  { id: 'verified', label: 'Verified' },
+                  { id: 'unverified', label: 'Unverified' },
+                  { id: 'pending_approval', label: 'Pending approval' },
+                  { id: 'active', label: 'Active' },
+                  { id: 'restricted', label: 'Restricted' },
+                  { id: 'suspended', label: 'Suspended' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setClientFilter(f.id)}
+                  className={`px-2.5 py-1 text-xs rounded-md border transition-colors ${
+                    clientFilter === f.id
+                      ? 'bg-[#102B50] text-white border-[#102B50] font-semibold'
+                      : 'bg-slate-50 text-[#546881] border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           {filteredClients.length === 0 ? (
@@ -1616,13 +1691,15 @@ export function ClientManagementView({
           ) : (
             <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full typo-table">
+                <table className="w-full typo-table min-w-[1020px]">
                   <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
                     <tr>
-                      <th className="px-4 py-3 font-medium">Client</th>
-                      <th className="px-4 py-3 font-medium">Tier</th>
-                      <th className="px-4 py-3 font-medium">Verification</th>
-                      <th className="px-4 py-3 font-medium">Status</th>
+                      <th className="px-4 py-3 font-medium">Client / UID</th>
+                      <th className="px-4 py-3 font-medium">Phone &amp; Country</th>
+                      <th className="px-4 py-3 font-medium">Email Verification</th>
+                      <th className="px-4 py-3 font-medium">Approval / Access</th>
+                      <th className="px-4 py-3 font-medium">Registered / Last Login</th>
+                      <th className="px-4 py-3 font-medium">Activity</th>
                       <th className="px-4 py-3 font-medium text-right">Actions</th>
                     </tr>
                   </thead>
@@ -1630,7 +1707,11 @@ export function ClientManagementView({
                     {clientPagination.pagedItems.map((c) => {
                       const canonical = resolveClientCanonicalStatus(c);
                       const isPendingReview =
-                        canonical === 'PENDING_REVIEW' || canonical === 'INFO_REQUESTED';
+                        canonical === 'PENDING_REVIEW' ||
+                        canonical === 'PENDING_APPROVAL' ||
+                        canonical === 'INFO_REQUESTED';
+                      const emailVer = c.emailVerified === true;
+                      const taskCount = tasks.filter((t) => t.clientId === c.clientId).length;
                       return (
                         <tr key={c.clientId} className="hover:bg-slate-50">
                           <td className="px-4 py-3">
@@ -1646,14 +1727,49 @@ export function ClientManagementView({
                                 {c.companyName ? `${c.companyName} · ` : ''}
                                 {c.email}
                               </p>
+                              <p className="text-[11px] font-mono text-[#94A3B8] truncate max-w-[200px]">
+                                UID: {c.ownerUid || c.clientId}
+                              </p>
                             </button>
                           </td>
-                          <td className="px-4 py-3 capitalize">{c.accountTier}</td>
-                          <td className="px-4 py-3">
-                            <StatusText status={c.verificationStatus} />
+                          <td className="px-4 py-3 text-xs">
+                            <p className="text-[#172B46]">{c.phone || c.phoneNumber || '—'}</p>
+                            <p className="text-[#75869D]">{c.country || '—'}</p>
                           </td>
                           <td className="px-4 py-3">
+                            <span
+                              className={`text-xs font-semibold ${
+                                emailVer ? 'text-[#15966B]' : 'text-[#B7791F]'
+                              }`}
+                            >
+                              {emailVer ? 'Email Verified' : 'Email Unverified'}
+                            </span>
+                            {c.lastVerificationStatus ? (
+                              <p className="text-[11px] text-[#75869D] capitalize">
+                                Last send: {c.lastVerificationStatus.replace(/_/g, ' ')}
+                              </p>
+                            ) : null}
+                          </td>
+                          <td className="px-4 py-3 space-y-0.5">
                             <StatusText status={canonical.toLowerCase()} />
+                            {c.status === 'restricted' ? (
+                              <p className="text-[11px] font-medium text-[#B7791F]">Restricted Access</p>
+                            ) : c.status === 'suspended' ? (
+                              <p className="text-[11px] font-medium text-[#D34552]">Suspended</p>
+                            ) : null}
+                          </td>
+                          <td className="px-4 py-3 text-xs tabular-nums text-[#546881]">
+                            <p>
+                              {new Date(c.registrationDate || c.createdAt).toLocaleDateString()}
+                            </p>
+                            <p className="text-[11px] text-[#75869D]">
+                              {c.lastLoginAt
+                                ? `Login: ${new Date(c.lastLoginAt).toLocaleDateString()}`
+                                : 'Login: —'}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 text-xs tabular-nums text-[#546881]">
+                            {taskCount} task{taskCount === 1 ? '' : 's'}
                           </td>
                           <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
                             {hasAction('approve') && (isPendingReview || canonical === 'REJECTED') ? (
@@ -1866,24 +1982,55 @@ export function ClientManagementView({
                 </button>
               ) : null}
               {hasAction('suspend') && resolveClientCanonicalStatus(selectedClient) === 'APPROVED' ? (
-                <button
-                  type="button"
-                  onClick={() => triggerClientReviewAction(selectedClient, 'suspend')}
-                  className="px-3 py-1.5 typo-button text-white bg-[#E6A23C] hover:bg-[#c88a2e] rounded-md"
-                >
-                  Suspend
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleClientUpdate(
+                        selectedClient,
+                        { status: 'restricted' },
+                        'RESTRICT_CLIENT',
+                        'Restrict Client Account',
+                        `Place ${selectedClient.name} (${selectedClient.email}) under restricted access. This is distinct from suspension and preserves audit history.`,
+                        true,
+                        true,
+                        'Reason for restriction'
+                      )
+                    }
+                    className="px-3 py-1.5 typo-button text-white bg-[#B7791F] hover:bg-[#975A16] rounded-md"
+                  >
+                    Restrict
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => triggerClientReviewAction(selectedClient, 'suspend')}
+                    className="px-3 py-1.5 typo-button text-white bg-[#E6A23C] hover:bg-[#c88a2e] rounded-md"
+                  >
+                    Suspend
+                  </button>
+                </>
               ) : null}
-              {hasAction('update') && resolveClientCanonicalStatus(selectedClient) === 'SUSPENDED' ? (
+              {hasAction('update') &&
+              (resolveClientCanonicalStatus(selectedClient) === 'SUSPENDED' ||
+                resolveClientCanonicalStatus(selectedClient) === 'RESTRICTED' ||
+                selectedClient.status === 'restricted') ? (
                 <button
                   type="button"
                   onClick={() => triggerClientReviewAction(selectedClient, 'reactivate')}
                   className="px-3 py-1.5 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md"
                 >
-                  Reactivate
+                  Restore Account
                 </button>
               ) : null}
             </div>
+
+            <ClientVerificationControls
+              client={selectedClient}
+              canEdit={hasAction('edit') || hasAction('update')}
+              canApproveOrVerify={hasAction('approve') || hasAction('update')}
+              onClientPatched={(patch) => setSelectedClient((prev) => (prev ? { ...prev, ...patch } : prev))}
+              onFeedback={(fb) => setFeedback(fb)}
+            />
 
             {canEmail && selectedClient.email ? (
               <div className="mt-4">

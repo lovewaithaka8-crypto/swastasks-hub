@@ -6,7 +6,7 @@ import type {
   EmailPermission,
   FinancePermission,
   JobPermission,
-} from '../types/admin';
+} from '../types/admin.ts';
 
 export interface SubDepartmentItem {
   id: string;
@@ -168,6 +168,7 @@ export const EIGHT_DEPARTMENTS: DepartmentNavConfig[] = [
     subdepartments: [
       { id: 'dashboard', label: 'Dashboard' },
       { id: 'all_clients', label: 'All Clients' },
+      { id: 'new_client_registrations', label: 'New Registrations' },
       { id: 'client_profiles', label: 'Client Profiles' },
       { id: 'business_accounts', label: 'Business Accounts' },
       { id: 'client_verification', label: 'Client Verification' },
@@ -272,6 +273,7 @@ export const EIGHT_DEPARTMENTS: DepartmentNavConfig[] = [
       { id: 'gateway_logs', label: 'Gateway Logs' },
       { id: 'audit_logs', label: 'Financial Audit Logs' },
       { id: 'financial_reports', label: 'Financial Reports' },
+      { id: 'fees_charges', label: 'Fees & Charges' },
       { id: 'financial_settings', label: 'Financial Settings' },
       { id: 'my_profile', label: 'My Profile' },
       { id: 'settings', label: 'Settings' },

@@ -139,13 +139,17 @@ async function authenticateCaller(
     }
     if (!isApprovedAccountDoc(userDoc)) {
       const canonical = resolveCanonicalAccountStatus(userDoc);
+      const isPending =
+        canonical === 'PENDING_REVIEW' ||
+        canonical === 'PENDING_APPROVAL' ||
+        canonical === 'PENDING_VERIFICATION' ||
+        canonical === 'INFO_REQUESTED';
       return {
         ok: false,
         status: 403,
-        error:
-          canonical === 'PENDING_REVIEW' || canonical === 'INFO_REQUESTED'
-            ? `Account status is '${canonical}'. Administrator approval is required before accessing marketplace workflows.`
-            : `Account status is '${canonical}'. Action not permitted.`,
+        error: isPending
+          ? `Account status is '${canonical}'. Administrator approval or verification is required before accessing marketplace workflows.`
+          : `Account status is '${canonical}'. Action not permitted.`,
       };
     }
 

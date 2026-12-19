@@ -195,15 +195,18 @@ export const ALLOWED_DOCUMENT_EXTENSIONS = new Set([
   'docx',
   'xls',
   'xlsx',
+  'ppt',
+  'pptx',
   'csv',
   'txt',
   'jpg',
   'jpeg',
   'png',
+  'webp',
   'zip',
 ]);
 
-export const DEFAULT_MAX_DOCUMENT_SIZE_BYTES = 15 * 1024 * 1024; // 15 MB
+export const DEFAULT_MAX_DOCUMENT_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 
 const ALLOWED_EXTENSION_MIME_PREFIXES: Record<string, string[]> = {
   pdf: ['application/pdf'],
@@ -219,11 +222,18 @@ const ALLOWED_EXTENSION_MIME_PREFIXES: Record<string, string[]> = {
     'application/zip',
     'application/octet-stream',
   ],
+  ppt: ['application/vnd.ms-powerpoint', 'application/octet-stream'],
+  pptx: [
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    'application/zip',
+    'application/octet-stream',
+  ],
   csv: ['text/csv', 'application/csv', 'text/plain', 'application/vnd.ms-excel'],
   txt: ['text/plain'],
   jpg: ['image/jpeg'],
   jpeg: ['image/jpeg'],
   png: ['image/png'],
+  webp: ['image/webp'],
   zip: ['application/zip', 'application/x-zip-compressed', 'application/octet-stream'],
 };
 
@@ -250,10 +260,11 @@ export function validateMagicHeaderHex(extension: string, headerHex?: string): b
   if (extension === 'pdf') return normalized.startsWith('25504446'); // %PDF
   if (extension === 'png') return normalized.startsWith('89504e47'); // .PNG
   if (extension === 'jpg' || extension === 'jpeg') return normalized.startsWith('ffd8ff');
-  if (extension === 'zip' || extension === 'docx' || extension === 'xlsx') {
+  if (extension === 'webp') return normalized.startsWith('52494646'); // RIFF
+  if (extension === 'zip' || extension === 'docx' || extension === 'xlsx' || extension === 'pptx') {
     return normalized.startsWith('504b0304') || normalized.startsWith('504b0506');
   }
-  if (extension === 'doc' || extension === 'xls') {
+  if (extension === 'doc' || extension === 'xls' || extension === 'ppt') {
     return normalized.startsWith('d0cf11e0') || normalized.startsWith('504b0304');
   }
   if (extension === 'txt' || extension === 'csv') {

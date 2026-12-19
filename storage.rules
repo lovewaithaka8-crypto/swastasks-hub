@@ -1,0 +1,272 @@
+rules_version = '2';
+
+// SWAS TASKS — Firebase Storage Security Rules
+// Project: distributed-boulder-n4dh4
+// Enforces authenticated identity, email verification, account approval, role checks,
+// ownership isolation, safe content types, and size limits.
+// Note: Default deny on all unmatched paths. Never make the bucket publicly writable.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isEmailVerified()
+        && request.auth.token.email != null
+        && (
+          request.auth.token.email.lower() == 'lovewaithaka8@gmail.com'
+          || request.auth.token.email.lower() == 'brianwaithakamuiru@gmail.com'
+        );
+    }
+
+    // NOTE: Project distributed-boulder-n4dh4 stores primary records in named Firestore DB
+    // `ai-studio-f3428e3f-12e8-44d2-bb0a-6cbcf32afe26`. Firebase Storage cross-service
+    // firestore.get()/exists() currently targets `(default)`. Therefore admin checks support
+    // verified bootstrapped Super Admin emails and Firebase Auth custom claims (`admin`,
+    // `role`, `approved`) alongside `(default)` Firestore lookups. Never bypass ownership.
+    function adminDoc() {
+      return firestore.get(/databases/(default)/documents/admin_users/$(request.auth.uid));
+    }
+
+    function hasActiveAdmin() {
+      return isEmailVerified()
+        && (
+          request.auth.token.admin == true
+          || request.auth.token.role in ['SUPER_ADMIN', 'staff', 'admin']
+          || (
+            firestore.exists(/databases/(default)/documents/admin_users/$(request.auth.uid))
+            && adminDoc().data.status == 'active'
+            && (!('accessStatus' in adminDoc().data) || adminDoc().data.accessStatus != 'blocked')
+          )
+        );
+    }
+
+    function isSuperAdmin() {
+      return isBootstrappedSuperAdmin()
+        || (isEmailVerified() && request.auth.token.role == 'SUPER_ADMIN')
+        || (
+          isEmailVerified()
+          && firestore.exists(/databases/(default)/documents/admin_users/$(request.auth.uid))
+          && adminDoc().data.status == 'active'
+          && adminDoc().data.role == 'SUPER_ADMIN'
+        );
+    }
+
+    function isActiveAdminOrStaff() {
+      return isBootstrappedSuperAdmin() || hasActiveAdmin();
+    }
+
+    function isActiveApprovedUser() {
+      return isEmailVerified()
+        && (
+          request.auth.token.approved == true
+          || (
+            firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+            && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.status == 'active'
+          )
+        );
+    }
+
+    function isImageContentType() {
+      return request.resource.contentType.matches('image/(png|jpeg|jpg|webp)');
+    }
+
+    function isBrandingImageContentType() {
+      return request.resource.contentType.matches('image/(png|jpeg|jpg|webp|svg\\+xml)');
+    }
+
+    function isSafeDocumentContentType() {
+      return request.resource.contentType.matches(
+        '^(application/pdf'
+        + '|application/msword'
+        + '|application/vnd\\.openxmlformats-officedocument\\.wordprocessingml\\.document'
+        + '|application/vnd\\.ms-excel'
+        + '|application/vnd\\.openxmlformats-officedocument\\.spreadsheetml\\.sheet'
+        + '|application/vnd\\.ms-powerpoint'
+        + '|application/vnd\\.openxmlformats-officedocument\\.presentationml\\.presentation'
+        + '|text/csv|application/csv|text/plain'
+        + '|image/(png|jpeg|jpg|webp)'
+        + '|application/zip|application/x-zip-compressed'
+        + '|application/octet-stream)$'
+      );
+    }
+
+    function isNotDangerousExtension(fileName) {
+      return !fileName.lower().matches('.*\\.(exe|msi|bat|cmd|sh|ps1|js|mjs|cjs|php|py|rb|jar|dll|com|scr|vbs|hta|html|htm|xhtml)$');
+    }
+
+    // 1. Platform Branding (Logo / Wallpaper) — Public read, Super Admin / active admin write
+    match /branding/{fileName} {
+      allow read: if true;
+      allow create, update: if isActiveAdminOrStaff()
+        && isBrandingImageContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow delete: if isSuperAdmin();
+    }
+
+    // 2. Support Portal Branding — Public read, active admin/staff write
+    match /support_branding/{fileName} {
+      allow read: if true;
+      allow create, update: if isActiveAdminOrStaff()
+        && isBrandingImageContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow delete: if isActiveAdminOrStaff();
+    }
+
+    // 3. Payout Institution Logos — Public read, active admin/staff write
+    match /payout_institutions/{fileName} {
+      allow read: if true;
+      allow create, update: if isActiveAdminOrStaff()
+        && isBrandingImageContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 2 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow delete: if isSuperAdmin();
+    }
+
+    // 4. Profile Avatars — Owner write (images <= 5 MB), authenticated read
+    match /avatars/{uid}/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isOwner(uid)
+        && isEmailVerified()
+        && isImageContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow delete: if isOwner(uid) || isSuperAdmin();
+    }
+
+    // 5. Email Attachments (SWAS MAIL) — Active Admin/Staff only (<= 10 MB)
+    match /email_attachments/{uid}/{fileName} {
+      allow read: if isActiveAdminOrStaff();
+      allow create: if isOwner(uid)
+        && isActiveAdminOrStaff()
+        && isSafeDocumentContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow update: if false;
+      allow delete: if (isOwner(uid) && isActiveAdminOrStaff()) || isSuperAdmin();
+    }
+
+    // 6. Support Ticket Attachments — Owner or active admin/staff (<= 10 MB)
+    match /support_attachments/{uid}/{fileName} {
+      allow read: if isOwner(uid) || isActiveAdminOrStaff();
+      allow create: if isOwner(uid)
+        && isSignedIn()
+        && isSafeDocumentContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow update: if false;
+      allow delete: if isOwner(uid) || isActiveAdminOrStaff();
+    }
+
+    // 7. Marketplace Task Reference Documents — Authenticated approved users/admins read, owner/admin write (<= 25 MB)
+    match /tasks/{taskId}/reference/{docId}/{fileName} {
+      allow read: if isActiveApprovedUser() || isActiveAdminOrStaff();
+      allow create: if (isActiveApprovedUser() || isActiveAdminOrStaff())
+        && isSafeDocumentContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
+    // 8. Proposal Supporting Documents — Approved users & active admins (<= 25 MB)
+    match /proposals/{proposalId}/{docId}/{fileName} {
+      allow read: if isActiveApprovedUser() || isActiveAdminOrStaff();
+      allow create: if (isActiveApprovedUser() || isActiveAdminOrStaff())
+        && isSafeDocumentContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
+    // 9. Assignment Deliverables, Corrections & Dispute Evidence (<= 25 MB)
+    match /assignments/{assignmentId}/{folder}/{docId}/{fileName} {
+      allow read: if isActiveApprovedUser() || isActiveAdminOrStaff();
+      allow create: if (isActiveApprovedUser() || isActiveAdminOrStaff())
+        && folder in ['submissions', 'evidence', 'revisions', 'messages']
+        && isSafeDocumentContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
+    // 10. Restricted Identity & Financial Verification Documents (strict owner + admin only)
+    match /verification_documents/{uid}/{fileName} {
+      allow read: if isOwner(uid) || isActiveAdminOrStaff();
+      allow create: if isOwner(uid)
+        && isEmailVerified()
+        && isSafeDocumentContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 15 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
+    // 11. Finance & Withdrawal Supporting Documents (strict owner + admin only)
+    match /withdrawals/{uid}/{fileName} {
+      allow read: if isOwner(uid) || isActiveAdminOrStaff();
+      allow create: if isOwner(uid)
+        && isActiveApprovedUser()
+        && isSafeDocumentContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 15 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow update: if false;
+      allow delete: if isSuperAdmin();
+    }
+
+    // 12. SWAS CONNECT Message Attachments (approved users + admins, <= 15 MB)
+    match /connect_attachments/{conversationId}/{uid}/{fileName} {
+      allow read: if isActiveApprovedUser() || isActiveAdminOrStaff();
+      allow create: if isOwner(uid)
+        && (isActiveApprovedUser() || isActiveAdminOrStaff())
+        && isSafeDocumentContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 15 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow update: if false;
+      allow delete: if isOwner(uid) || isSuperAdmin();
+    }
+
+    // 13. Admin Policy & Documentation Attachments
+    match /documentation/{fileName} {
+      allow read: if true;
+      allow create, update: if isActiveAdminOrStaff()
+        && isSafeDocumentContentType()
+        && request.resource.size > 0
+        && request.resource.size <= 25 * 1024 * 1024
+        && isNotDangerousExtension(fileName);
+      allow delete: if isSuperAdmin();
+    }
+
+    // Default deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
