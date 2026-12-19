@@ -66,6 +66,7 @@ jobs:
           node-version: '22'
 
       - name: Verify and link existing Vercel project
+        id: link
         run: |
           rm -rf .vercel
           node .github/scripts/verify-vercel-link.mjs
@@ -74,15 +75,35 @@ jobs:
         run: npm install --global vercel@latest
 
       - name: Pull Vercel preview environment (preserves existing env vars)
-        run: vercel pull --yes --environment=preview
+        env:
+          VERCEL_SCOPE: ${{ steps.link.outputs.vercel_scope }}
+        run: |
+          if [ -n "$VERCEL_SCOPE" ]; then
+            vercel pull --yes --environment=preview --scope="$VERCEL_SCOPE"
+          else
+            vercel pull --yes --environment=preview
+          fi
 
       - name: Build Vercel preview artifacts
-        run: vercel build
+        env:
+          VERCEL_SCOPE: ${{ steps.link.outputs.vercel_scope }}
+        run: |
+          if [ -n "$VERCEL_SCOPE" ]; then
+            vercel build --scope="$VERCEL_SCOPE"
+          else
+            vercel build
+          fi
 
       - name: Deploy preview to Vercel
         id: deploy
+        env:
+          VERCEL_SCOPE: ${{ steps.link.outputs.vercel_scope }}
         run: |
-          URL=$(vercel deploy --prebuilt)
+          if [ -n "$VERCEL_SCOPE" ]; then
+            URL=$(vercel deploy --prebuilt --scope="$VERCEL_SCOPE")
+          else
+            URL=$(vercel deploy --prebuilt)
+          fi
           echo "preview_url=$URL" >> "$GITHUB_OUTPUT"
           echo "Preview deployment URL: $URL"
 
@@ -108,6 +129,7 @@ jobs:
           node-version: '22'
 
       - name: Verify and link existing Vercel project
+        id: link
         run: |
           rm -rf .vercel
           node .github/scripts/verify-vercel-link.mjs
@@ -116,14 +138,34 @@ jobs:
         run: npm install --global vercel@latest
 
       - name: Pull Vercel production environment (preserves existing env vars)
-        run: vercel pull --yes --environment=production
+        env:
+          VERCEL_SCOPE: ${{ steps.link.outputs.vercel_scope }}
+        run: |
+          if [ -n "$VERCEL_SCOPE" ]; then
+            vercel pull --yes --environment=production --scope="$VERCEL_SCOPE"
+          else
+            vercel pull --yes --environment=production
+          fi
 
       - name: Build Vercel production artifacts
-        run: vercel build --prod
+        env:
+          VERCEL_SCOPE: ${{ steps.link.outputs.vercel_scope }}
+        run: |
+          if [ -n "$VERCEL_SCOPE" ]; then
+            vercel build --prod --scope="$VERCEL_SCOPE"
+          else
+            vercel build --prod
+          fi
 
       - name: Deploy production to Vercel (non-destructive to Firestore)
         id: prod_deploy
+        env:
+          VERCEL_SCOPE: ${{ steps.link.outputs.vercel_scope }}
         run: |
-          URL=$(vercel deploy --prebuilt --prod)
+          if [ -n "$VERCEL_SCOPE" ]; then
+            URL=$(vercel deploy --prebuilt --prod --scope="$VERCEL_SCOPE")
+          else
+            URL=$(vercel deploy --prebuilt --prod)
+          fi
           echo "production_url=$URL" >> "$GITHUB_OUTPUT"
           echo "Production deployment URL: $URL"

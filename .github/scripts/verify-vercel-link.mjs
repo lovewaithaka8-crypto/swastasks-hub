@@ -136,6 +136,24 @@ fs.writeFileSync(
   'utf8'
 );
 
+let vercelScope = '';
+if (isTeamOrgId) {
+  const teamsRes = await fetchJson('https://api.vercel.com/v2/teams');
+  const teams = Array.isArray(teamsRes.body?.teams) ? teamsRes.body.teams : [];
+  const matched = teams.find((t) => String(t?.id || '') === resolvedAccountId);
+  vercelScope = matched?.slug ? String(matched.slug) : resolvedAccountId;
+}
+
+if (process.env.GITHUB_OUTPUT) {
+  const lines = [
+    `vercel_project_id=${resolvedProjectId}`,
+    `vercel_org_id=${resolvedAccountId}`,
+    `vercel_scope=${vercelScope}`,
+    `vercel_project_name=${resolvedName}`,
+  ];
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join('\n')}\n`, 'utf8');
+}
+
 console.log(
-  `Verified and linked existing Vercel project "${resolvedName}" (${resolvedProjectId}) under ${isTeamOrgId ? 'team' : 'personal'} scope (${resolvedAccountId}).`
+  `Verified and linked existing Vercel project "${resolvedName}" (${resolvedProjectId}) under ${isTeamOrgId ? `team scope "${vercelScope}"` : 'personal scope'} (${resolvedAccountId}).`
 );
