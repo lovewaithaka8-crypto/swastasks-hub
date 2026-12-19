@@ -5,8 +5,17 @@ const token = (process.env.VERCEL_TOKEN || '').trim();
 const orgId = (process.env.VERCEL_ORG_ID || '').trim();
 const projectId = (process.env.VERCEL_PROJECT_ID || '').trim();
 
+function sanitizeMessage(raw) {
+  let msg = String(raw || '').replace(/[\r\n]+/g, ' ').trim();
+  if (token) {
+    msg = msg.split(token).join('[REDACTED]');
+  }
+  msg = msg.replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]');
+  return msg.slice(0, 180);
+}
+
 function fail(message) {
-  console.error(`::error::${message}`);
+  console.error(`::error::${sanitizeMessage(message)}`);
   process.exit(1);
 }
 
@@ -33,19 +42,38 @@ async function fetchJson(url) {
   return { ok: res.ok, status: res.status, body };
 }
 
-// 1. Validate VERCEL_TOKEN without logging any token or personal secret
-const userRes = await fetchJson('https://api.vercel.com/v2/user');
-if (userRes.status === 401 || userRes.status === 403) {
+// 1. Validate VERCEL_TOKEN via documented /v5/user/tokens/current endpoint (HTTP 200 = valid)
+const tokenRes = await fetchJson('https://api.vercel.com/v5/user/tokens/current');
+if (tokenRes.status !== 200) {
+  const errDetail = sanitizeMessage(
+    tokenRes.body?.error?.message || tokenRes.body?.error?.code || 'Token verification failed.'
+  );
   fail(
-    `VERCEL_TOKEN authentication failed (HTTP ${userRes.status}). Verify the token is valid, not expired, and has deployment access.`
+    `VERCEL_TOKEN authentication failed (HTTP ${tokenRes.status}): ${errDetail}`
   );
 }
-if (!userRes.ok || !userRes.body?.user?.id) {
-  fail(`Unable to verify Vercel account for VERCEL_TOKEN (HTTP ${userRes.status}).`);
-}
+console.log('VERCEL_TOKEN authentication succeeded (HTTP 200).');
 
-const userId = String(userRes.body.user.id);
 const isTeamOrgId = orgId.startsWith('team_');
+
+// 1b. Separately verify access to the configured team when using a team org ID
+let verifiedTeamSlug = '';
+if (isTeamOrgId) {
+  const teamRes = await fetchJson(`https://api.vercel.com/v2/teams/${encodeURIComponent(orgId)}`);
+  if (teamRes.status === 401 || teamRes.status === 403 || teamRes.status === 404) {
+    const errDetail = sanitizeMessage(
+      teamRes.body?.error?.message || teamRes.body?.error?.code || 'Unable to access configured team.'
+    );
+    fail(
+      `Authenticated VERCEL_TOKEN cannot access team "${orgId}" (HTTP ${teamRes.status}): ${errDetail}. Check token team scope and VERCEL_ORG_ID.`
+    );
+  }
+  if (!teamRes.ok) {
+    fail(`Failed to verify access to team "${orgId}" (HTTP ${teamRes.status}).`);
+  }
+  verifiedTeamSlug = teamRes.body?.slug ? String(teamRes.body.slug) : orgId;
+  console.log(`Verified access to Vercel team "${verifiedTeamSlug}" (${orgId}).`);
+}
 
 // 2. Look up the existing project under the configured org/team scope (never creates a new project)
 let projectRes;
@@ -97,7 +125,7 @@ if (projectRes.status === 404) {
     );
     if (personalCheck.ok) {
       fail(
-        `Project was found under your personal Vercel account (${userId}), not team ${orgId}. Update VERCEL_ORG_ID accordingly.`
+        `Project was found under your personal Vercel account, not team ${orgId}. Update VERCEL_ORG_ID accordingly.`
       );
     }
   }
@@ -138,10 +166,7 @@ fs.writeFileSync(
 
 let vercelScope = '';
 if (isTeamOrgId) {
-  const teamsRes = await fetchJson('https://api.vercel.com/v2/teams');
-  const teams = Array.isArray(teamsRes.body?.teams) ? teamsRes.body.teams : [];
-  const matched = teams.find((t) => String(t?.id || '') === resolvedAccountId);
-  vercelScope = matched?.slug ? String(matched.slug) : resolvedAccountId;
+  vercelScope = verifiedTeamSlug || resolvedAccountId;
 }
 
 if (process.env.GITHUB_OUTPUT) {
