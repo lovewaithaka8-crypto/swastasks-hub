@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export interface FirebaseAppletConfig {
   projectId: string;
@@ -13,21 +14,54 @@ export interface FirebaseAppletConfig {
 }
 
 function loadFirebaseAppletConfig(): FirebaseAppletConfig {
-  const candidates = [
-    new URL('../firebase-applet-config.json', import.meta.url),
-    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+  const candidates: Array<{ label: string; target: string | URL }> = [
+    {
+      label: path.resolve(process.cwd(), 'firebase-applet-config.json'),
+      target: path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    },
+    {
+      label: 'import.meta.url(../firebase-applet-config.json)',
+      target: new URL('../firebase-applet-config.json', import.meta.url),
+    },
+    {
+      label: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'firebase-applet-config.json'),
+      target: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'firebase-applet-config.json'),
+    },
+    {
+      label: path.resolve(process.cwd(), 'api', '..', 'firebase-applet-config.json'),
+      target: path.resolve(process.cwd(), 'api', '..', 'firebase-applet-config.json'),
+    },
+    {
+      label: path.resolve(process.cwd(), 'dist', 'firebase-applet-config.json'),
+      target: path.resolve(process.cwd(), 'dist', 'firebase-applet-config.json'),
+    },
   ];
+
+  const tried: string[] = [];
+  const seen = new Set<string>();
   for (const candidate of candidates) {
+    if (seen.has(candidate.label)) continue;
+    seen.add(candidate.label);
+    tried.push(candidate.label);
     try {
-      if (fs.existsSync(candidate)) {
-        const raw = fs.readFileSync(candidate, 'utf8');
-        return JSON.parse(raw) as FirebaseAppletConfig;
+      if (fs.existsSync(candidate.target)) {
+        const raw = fs.readFileSync(candidate.target, 'utf8');
+        const parsed = JSON.parse(raw) as FirebaseAppletConfig;
+        if (!parsed || typeof parsed.projectId !== 'string' || !parsed.projectId.trim()) {
+          throw new Error(`Invalid firebase-applet-config.json (missing projectId) at ${candidate.label}`);
+        }
+        return parsed;
       }
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith('Invalid firebase-applet-config.json')) {
+        throw err;
+      }
       // Try next candidate
     }
   }
-  throw new Error('Unable to load firebase-applet-config.json from server bundle.');
+  throw new Error(
+    `Unable to load firebase-applet-config.json from server bundle. Tried paths: ${tried.join(', ')}`
+  );
 }
 
 export const firebaseConfig: FirebaseAppletConfig = loadFirebaseAppletConfig();
