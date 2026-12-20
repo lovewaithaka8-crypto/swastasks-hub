@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { RefreshCw, Sparkles, X } from 'lucide-react';
 import { captureUnsavedDraftsBeforeReload } from '../../lib/draftPreservation';
+import { onConnectivityRestored, reportNetworkSuccess } from '../../lib/connectivity';
 import { db } from '../../lib/firebase';
 
 interface VersionResponse {
@@ -70,6 +71,9 @@ export function VersionUpdateBanner() {
   const checkForUpdate = useCallback(async () => {
     try {
       const res = await fetch('/api/v1/system/version', { cache: 'no-store' });
+      if (res.status < 500 && res.status !== 429) {
+        reportNetworkSuccess('api', res.status);
+      }
       if (!res.ok) return;
       const data = (await res.json()) as VersionResponse;
       if (data.version) {
@@ -125,7 +129,12 @@ export function VersionUpdateBanner() {
       }
     );
 
+    const unsubRestore = onConnectivityRestored(() => {
+      void checkForUpdate();
+    });
+
     return () => {
+      unsubRestore();
       window.clearInterval(intervalId);
       window.removeEventListener('focus', onFocus);
       unsubManifest();

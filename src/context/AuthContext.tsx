@@ -129,8 +129,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
 
+  const inFlightVerifyRef = React.useRef<Map<string, Promise<AccountResolutionResponse | null>>>(
+    new Map()
+  );
+
   const verifyUnifiedAccount = useCallback(
     async (user: User, forceTokenRefresh = false): Promise<AccountResolutionResponse | null> => {
+      const dedupeKey = `${user.uid}:${forceTokenRefresh ? 'refresh' : 'std'}`;
+      const existing = inFlightVerifyRef.current.get(dedupeKey);
+      if (existing) {
+        return existing;
+      }
+
+      const run = (async (): Promise<AccountResolutionResponse | null> => {
       try {
         const resolved = await resolveAccountBackend(forceTokenRefresh);
         setResolvedRole(resolved.role);
@@ -223,10 +234,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
 
-        // Direct Firestore fallback if API is momentarily restarting
+        // Direct Firestore fallback if API is momentarily unavailable/restarting.
+        // Each doc lookup MUST be isolated: for non-admin clients/workers, reading
+        // a non-existent admin_users/{uid} throws permission-denied in Firestore Rules.
         try {
-          const adminSnap = await getDoc(doc(db, 'admin_users', user.uid));
-          if (adminSnap.exists()) {
+          const adminSnap = await getDoc(doc(db, 'admin_users', user.uid)).catch(() => null);
+          if (adminSnap && adminSnap.exists()) {
             const docData = adminSnap.data() as AdminUser;
             const role: UnifiedRole = docData.role === 'SUPER_ADMIN' ? 'super_admin' : 'staff';
             setResolvedRole(role);
@@ -271,8 +284,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             return null;
           }
 
-          const userSnap = await getDoc(doc(db, 'users', user.uid));
-          if (userSnap.exists()) {
+          const userSnap = await getDoc(doc(db, 'users', user.uid)).catch(() => null);
+          if (userSnap && userSnap.exists()) {
             const userData = userSnap.data() as UserAccount;
             const role: UnifiedRole = userData.accountType === 'client' ? 'client' : 'worker';
             setResolvedRole(role);
@@ -378,6 +391,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAuthError(msg || 'Unable to reach the authorization server. Please retry.');
         return null;
       }
+      })();
+
+      inFlightVerifyRef.current.set(dedupeKey, run);
+      try {
+        return await run;
+      } finally {
+        if (inFlightVerifyRef.current.get(dedupeKey) === run) {
+          inFlightVerifyRef.current.delete(dedupeKey);
+        }
+      }
     },
     []
   );
@@ -481,13 +504,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               setAuthError(null);
               setResolvedRedirect(role === 'client' ? '/client/dashboard' : '/worker/dashboard');
             } else {
+              const rawStatusLower = String(userData.status || '').toLowerCase();
               const derivedCanonical: CanonicalAccountReviewStatus =
                 rawAcctStatus === 'INFO_REQUESTED'
                   ? 'INFO_REQUESTED'
-                  : rawAcctStatus === 'REJECTED' || userData.status === 'banned'
+                  : rawAcctStatus === 'RESTRICTED' || rawStatusLower === 'restricted'
+                  ? 'RESTRICTED'
+                  : rawAcctStatus === 'REJECTED' || rawStatusLower === 'banned' || rawStatusLower === 'rejected'
                   ? 'REJECTED'
-                  : rawAcctStatus === 'SUSPENDED' || userData.status === 'suspended'
+                  : rawAcctStatus === 'SUSPENDED' || rawStatusLower === 'suspended'
                   ? 'SUSPENDED'
+                  : rawAcctStatus === 'PENDING_VERIFICATION' || rawStatusLower === 'pending_verification'
+                  ? 'PENDING_VERIFICATION'
+                  : rawAcctStatus === 'PENDING_APPROVAL'
+                  ? 'PENDING_APPROVAL'
                   : 'PENDING_REVIEW';
               setUserProfile(null);
               setAccountStatusInfo({

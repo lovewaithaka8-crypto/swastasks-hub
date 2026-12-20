@@ -607,7 +607,16 @@ export async function enqueueEmailJob(params: {
     );
   } catch (err) {
     const msg = err instanceof Error ? err.message : '';
-    if (msg.includes('ALREADY_EXISTS') || msg.includes('409') || msg.includes('FAILED_PRECONDITION')) {
+    const status = (err as { status?: number } | null)?.status;
+    const isDuplicateCandidate =
+      status === 409 ||
+      status === 403 ||
+      msg.includes('ALREADY_EXISTS') ||
+      msg.includes('409') ||
+      msg.includes('FAILED_PRECONDITION') ||
+      msg.includes('PERMISSION_DENIED') ||
+      msg.includes('(403)');
+    if (isDuplicateCandidate) {
       const existing = await firestoreGetDoc('emailQueue', queueId, params.idToken).catch(() => null);
       if (existing) {
         return {

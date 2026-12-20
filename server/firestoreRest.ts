@@ -731,14 +731,36 @@ export async function firestoreCommitWrites(
     return writeObj;
   });
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: buildHeaders(idToken),
-    body: JSON.stringify({ writes: formattedWrites }),
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: buildHeaders(idToken),
+      body: JSON.stringify({ writes: formattedWrites }),
+      signal: AbortSignal.timeout(FIRESTORE_FETCH_TIMEOUT_MS),
+    });
+  } catch (err) {
+    const timedOut = isTimeoutError(err);
+    throw new FirestoreRestError({
+      message: timedOut
+        ? `Firestore COMMIT timed out after ${FIRESTORE_FETCH_TIMEOUT_MS}ms`
+        : 'Firestore COMMIT network error',
+      status: timedOut ? 504 : 503,
+      collectionName: writes[0]?.collection || 'unknown',
+      operation: 'COMMIT',
+      isTimeout: timedOut,
+    });
+  }
   if (!res.ok) {
     const body = await res.text();
-    throw new Error(`Firestore COMMIT failed (${res.status}): ${body}`);
+    const quota = isQuotaBody(res.status, body);
+    throw new FirestoreRestError({
+      message: `Firestore COMMIT failed (${res.status}): ${body.slice(0, 600)}`,
+      status: quota ? 429 : res.status,
+      collectionName: writes[0]?.collection || 'unknown',
+      operation: 'COMMIT',
+      isQuotaExceeded: quota,
+    });
   }
   for (const w of writes) {
     invalidateFirestoreDocCache(w.collection, w.docId);

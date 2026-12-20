@@ -709,7 +709,7 @@ v1Router.get('/config/public', async (_req, res: Response) => {
   try {
     const [rawPublicSettings, emailSettingsDoc, senderIdentity, supportPortalDoc, supportLegacyDoc] =
       await Promise.all([
-        firestoreGetDoc('platform_settings', 'public'),
+        firestoreGetDoc('platform_settings', 'public').catch(() => null),
         firestoreGetDoc('platform_settings', 'email_configuration').catch(() => null),
         resolveEffectiveSenderIdentity(),
         firestoreGetDoc('support_settings', 'default').catch(() => null),

@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { onConnectivityRestored, reportNetworkSuccess } from '../lib/connectivity';
 import type { Announcement, PlatformSetting } from '../types/admin';
 
 interface PublicConfigApiPayload {
@@ -48,6 +49,9 @@ export function PlatformConfigProvider({ children }: { children: React.ReactNode
   const refreshPlatformConfig = useCallback(async () => {
     try {
       const res = await fetch('/api/v1/config/public');
+      if (res.status < 500 && res.status !== 429) {
+        reportNetworkSuccess('api', res.status);
+      }
       if (!res.ok) return;
       const data = (await res.json()) as PublicConfigApiPayload;
       if (data.publicSettings) {
@@ -94,7 +98,12 @@ export function PlatformConfigProvider({ children }: { children: React.ReactNode
       () => {}
     );
 
+    const unsubRestore = onConnectivityRestored(() => {
+      void refreshPlatformConfig();
+    });
+
     return () => {
+      unsubRestore();
       unsubSettings();
       unsubAnnouncements();
     };

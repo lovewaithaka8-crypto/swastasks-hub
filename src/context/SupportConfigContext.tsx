@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../lib/firebase';
+import { onConnectivityRestored, reportNetworkSuccess } from '../lib/connectivity';
 import {
   DEFAULT_OFFICIAL_SUPPORT_CONTACT,
   formatLocalPhoneDisplay,
@@ -179,6 +180,9 @@ export function SupportConfigProvider({ children }: { children: React.ReactNode 
     const unsubPortal = onSnapshot(
       doc(db, 'support_settings', 'default'),
       (snap) => {
+        if (!snap.metadata.fromCache) {
+          reportNetworkSuccess('firebase');
+        }
         if (snap.exists()) {
           setPortalDoc(snap.data() as Partial<SystemSupportSettings>);
         }
@@ -219,7 +223,12 @@ export function SupportConfigProvider({ children }: { children: React.ReactNode 
       () => {}
     );
 
+    const unsubRestore = onConnectivityRestored(() => {
+      void refreshSupportConfig();
+    });
+
     return () => {
+      unsubRestore();
       unsubPortal();
       unsubLegacy();
       unsubFaqs();

@@ -254,4 +254,5 @@ export async function testConnection(): Promise<{ ok: boolean; error?: string }>
   }
 }
 
-void testConnection();
+// Keep testConnection() available for explicit diagnostics without consuming
+// a Firestore server read on every unauthenticated public page load.

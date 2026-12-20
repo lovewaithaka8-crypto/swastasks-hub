@@ -380,7 +380,7 @@ export function decodeFirebaseStorageError(
   } else if (code === 'storage/canceled') {
     userMessage = 'Upload canceled.';
   } else if (code === 'storage/retry-limit-exceeded') {
-    userMessage = 'Network interruption: Upload timed out after multiple retries. Check your internet connection and click Retry.';
+    userMessage = 'Upload timed out after multiple retries due to a slow connection or temporary storage interruption. Please click Retry.';
     retryable = true;
   } else if (code === 'storage/invalid-checksum') {
     userMessage = 'Upload integrity check failed due to a network interruption. Please retry the upload.';

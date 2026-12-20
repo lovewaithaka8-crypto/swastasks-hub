@@ -14,6 +14,11 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import {
+  classifyConnectivityError,
+  reportNetworkFailure,
+  reportNetworkSuccess,
+} from '../lib/connectivity';
+import {
   sanitizeUploadFileName,
   uploadPlatformFile,
   type UploadModuleCategory,
@@ -105,16 +110,21 @@ export function truncateStr(val: string, maxLen: number): string {
 export function subscribeCollection<T>(
   collectionName: string,
   onData: (items: T[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  maxLimit = 200
 ): Unsubscribe {
-  const q = query(collection(db, collectionName));
+  const q = query(collection(db, collectionName), limit(maxLimit));
   return onSnapshot(
     q,
     (snapshot) => {
+      if (!snapshot.metadata.fromCache) {
+        reportNetworkSuccess('firebase');
+      }
       const items = snapshot.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
       onData(items);
     },
     (error) => {
+      reportNetworkFailure(error, 'firebase');
       try {
         handleFirestoreError(error, OperationType.LIST, collectionName);
       } catch (wrapped) {
@@ -130,19 +140,28 @@ export function subscribeDepartmentMessages<T>(
   department: EightDepartmentId | null,
   isSuperAdmin: boolean,
   onData: (items: T[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  maxLimit = 200
 ): Unsubscribe {
   const q = isSuperAdmin
-    ? query(collection(db, 'department_messages'))
-    : query(collection(db, 'department_messages'), where('department', '==', department || ''));
+    ? query(collection(db, 'department_messages'), limit(maxLimit))
+    : query(
+        collection(db, 'department_messages'),
+        where('department', '==', department || ''),
+        limit(maxLimit)
+      );
 
   return onSnapshot(
     q,
     (snapshot) => {
+      if (!snapshot.metadata.fromCache) {
+        reportNetworkSuccess('firebase');
+      }
       const items = snapshot.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
       onData(items);
     },
     (error) => {
+      reportNetworkFailure(error, 'firebase');
       try {
         handleFirestoreError(error, OperationType.LIST, 'department_messages');
       } catch (wrapped) {
@@ -158,19 +177,28 @@ export function subscribeDepartmentInvitations<T>(
   department: EightDepartmentId | null,
   isGlobal: boolean,
   onData: (items: T[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  maxLimit = 200
 ): Unsubscribe {
   const q = isGlobal
-    ? query(collection(db, 'staff_invitations'))
-    : query(collection(db, 'staff_invitations'), where('department', '==', department || ''));
+    ? query(collection(db, 'staff_invitations'), limit(maxLimit))
+    : query(
+        collection(db, 'staff_invitations'),
+        where('department', '==', department || ''),
+        limit(maxLimit)
+      );
 
   return onSnapshot(
     q,
     (snapshot) => {
+      if (!snapshot.metadata.fromCache) {
+        reportNetworkSuccess('firebase');
+      }
       const items = snapshot.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
       onData(items);
     },
     (error) => {
+      reportNetworkFailure(error, 'firebase');
       try {
         handleFirestoreError(error, OperationType.LIST, 'staff_invitations');
       } catch (wrapped) {
@@ -185,16 +213,25 @@ export function subscribeDepartmentInvitations<T>(
 export function subscribeOwnLoginHistory<T>(
   uid: string,
   onData: (items: T[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  maxLimit = 100
 ): Unsubscribe {
-  const q = query(collection(db, 'staff_login_history'), where('uid', '==', uid));
+  const q = query(
+    collection(db, 'staff_login_history'),
+    where('uid', '==', uid),
+    limit(maxLimit)
+  );
   return onSnapshot(
     q,
     (snapshot) => {
+      if (!snapshot.metadata.fromCache) {
+        reportNetworkSuccess('firebase');
+      }
       const items = snapshot.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
       onData(items);
     },
     (error) => {
+      reportNetworkFailure(error, 'firebase');
       try {
         handleFirestoreError(error, OperationType.LIST, 'staff_login_history');
       } catch (wrapped) {
@@ -211,27 +248,41 @@ export function subscribeDepartmentEmailCollection<T>(
   scopeMode: 'all' | 'dept' | 'templates_dept' | 'owner',
   scopeValue: string | null,
   onData: (items: T[]) => void,
-  onError?: (err: Error) => void
+  onError?: (err: Error) => void,
+  maxLimit = 200
 ): Unsubscribe {
-  let q = query(collection(db, collectionName));
+  let q = query(collection(db, collectionName), limit(maxLimit));
   if (scopeMode === 'dept') {
-    q = query(collection(db, collectionName), where('department', '==', scopeValue || ''));
+    q = query(
+      collection(db, collectionName),
+      where('department', '==', scopeValue || ''),
+      limit(maxLimit)
+    );
   } else if (scopeMode === 'templates_dept') {
     q = query(
       collection(db, collectionName),
-      where('department', 'in', scopeValue ? ['all', scopeValue] : ['all'])
+      where('department', 'in', scopeValue ? ['all', scopeValue] : ['all']),
+      limit(maxLimit)
     );
   } else if (scopeMode === 'owner') {
-    q = query(collection(db, collectionName), where('createdByUid', '==', scopeValue || ''));
+    q = query(
+      collection(db, collectionName),
+      where('createdByUid', '==', scopeValue || ''),
+      limit(maxLimit)
+    );
   }
 
   return onSnapshot(
     q,
     (snapshot) => {
+      if (!snapshot.metadata.fromCache) {
+        reportNetworkSuccess('firebase');
+      }
       const items = snapshot.docs.map((d) => ({ ...d.data(), id: d.id }) as T);
       onData(items);
     },
     (error) => {
+      reportNetworkFailure(error, 'firebase');
       try {
         handleFirestoreError(error, OperationType.LIST, collectionName);
       } catch (wrapped) {
@@ -273,10 +324,49 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
       headers.set('X-Gmail-Access-Token', gmailToken);
     }
   }
-  const response = await fetch(path, {
-    ...init,
-    headers,
-  });
+  const controller = new AbortController();
+  let timedOut = false;
+  const timeoutTimer =
+    typeof window !== 'undefined' && !init.signal
+      ? window.setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, 20_000)
+      : undefined;
+
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers,
+      signal: init.signal || controller.signal,
+    });
+  } catch (err) {
+    if (timeoutTimer) window.clearTimeout(timeoutTimer);
+    if (init.signal?.aborted) {
+      throw err;
+    }
+    const rawErr = timedOut
+      ? new Error('Request timed out.')
+      : err instanceof Error
+      ? err
+      : new Error('Unable to reach server.');
+    const classified = timedOut
+      ? classifyConnectivityError(rawErr, { source: 'api' })
+      : reportNetworkFailure(rawErr, 'api');
+    throw new ApiError(classified.message, timedOut ? 504 : 0, {
+      kind: classified.kind,
+      retryable: classified.retryable,
+    });
+  } finally {
+    if (timeoutTimer) window.clearTimeout(timeoutTimer);
+  }
+
+  if (response.status < 500 && response.status !== 429) {
+    // Receiving any non-5xx/429 HTTP response proves the internet and API are reachable.
+    reportNetworkSuccess('api', response.status);
+  }
+
   const text = await response.text();
   let json: unknown = {};
   if (text) {
@@ -290,8 +380,23 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
     const obj = typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : {};
     let baseMessage =
       'error' in obj && obj.error ? String(obj.error).trim() : `Request failed (${response.status})`;
-    if (baseMessage.startsWith('<!DOCTYPE') || baseMessage.startsWith('<html')) {
-      baseMessage = `Request failed (${response.status}). Endpoint unavailable or unreachable.`;
+    if (
+      baseMessage.startsWith('<!DOCTYPE') ||
+      baseMessage.startsWith('<html') ||
+      baseMessage.includes('FUNCTION_INVOCATION_FAILED')
+    ) {
+      baseMessage =
+        response.status >= 500
+          ? `SWAS TASKS server is temporarily unavailable (HTTP ${response.status}). Your internet is connected — please retry shortly.`
+          : `Request failed (${response.status}). The server could not process this request.`;
+    }
+    const classified = reportNetworkFailure(
+      new Error(baseMessage),
+      'api',
+      response.status
+    );
+    if (!('error' in obj && obj.error)) {
+      baseMessage = classified.message;
     }
     const details =
       obj.details && typeof obj.details === 'object'
@@ -314,7 +419,11 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
       fieldMessages.length > 0 && !baseMessage.includes(fieldMessages[0])
         ? ` (${fieldMessages.slice(0, 3).join('; ')})`
         : '';
-    throw new ApiError(`${baseMessage}${detailSuffix}`, response.status, obj);
+    throw new ApiError(`${baseMessage}${detailSuffix}`, response.status, {
+      ...obj,
+      kind: classified.kind,
+      retryable: classified.retryable,
+    });
   }
   return json as T;
 }
