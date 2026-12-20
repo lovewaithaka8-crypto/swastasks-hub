@@ -593,6 +593,11 @@ export function LoginView({
                     {authError ||
                       'A temporary network or server issue prevented loading your account status. Your account has not been restricted.'}
                   </p>
+                  {accountStatusInfo?.correlationId ? (
+                    <p className="mt-1.5 text-xs text-[#6b7e97]">
+                      Reference ID: <code className="font-mono">{accountStatusInfo.correlationId}</code>
+                    </p>
+                  ) : null}
                   <div className="mt-5 space-y-2.5">
                     <button
                       type="button"

@@ -9108,12 +9108,22 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
 
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ success: false, error: 'Missing Firebase ID token.', correlationId });
+    res.status(401).json({
+      success: false,
+      code: 'MISSING_TOKEN',
+      error: 'Missing Firebase ID token.',
+      correlationId,
+    });
     return;
   }
   const idToken = authHeader.slice('Bearer '.length).trim();
   if (!idToken) {
-    res.status(401).json({ success: false, error: 'Empty authorization token.', correlationId });
+    res.status(401).json({
+      success: false,
+      code: 'EMPTY_TOKEN',
+      error: 'Empty authorization token.',
+      correlationId,
+    });
     return;
   }
 
@@ -9123,7 +9133,12 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Invalid or expired Firebase ID token.';
     console.warn(`[resolve-account] [${correlationId}] step=verify_token status=401`);
-    res.status(401).json({ success: false, error: `Unauthorized: ${message}`, correlationId });
+    res.status(401).json({
+      success: false,
+      code: 'INVALID_TOKEN',
+      error: `Unauthorized: ${message}`,
+      correlationId,
+    });
     return;
   }
 
@@ -9206,7 +9221,9 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         if (authTimeMs > 0 && authTimeMs < revokedMs) {
           res.status(401).json({
             success: false,
+            code: 'SESSION_REVOKED',
             error: 'Your session was revoked by the Super Administrator. Please sign in again.',
+            correlationId,
           });
           return;
         }
@@ -9538,6 +9555,7 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
     // 4. Authenticated in Firebase Auth, no profile yet -> guide to public registration
     res.json({
       success: false,
+      code: 'PROFILE_MISSING',
       role: 'unregistered',
       department: null,
       permissions: [],
@@ -9547,17 +9565,32 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
       displayName: decoded.name || '',
       redirectTo: '/register',
       error: 'No SWAS TASKS profile found for this login. Complete public registration as a Client or Worker.',
+      correlationId,
     });
   } catch (err) {
     if (err instanceof FirestoreRestError) {
-      if (err.isQuotaExceeded) {
+      if (err.isQuotaExceeded || err.status === 429) {
         console.error(
           `[resolve-account] [${correlationId}] step=firestore_lookup collection=${err.collectionName} status=429 quota_exceeded=true`
         );
         res.status(429).json({
           success: false,
           code: 'FIRESTORE_QUOTA_EXCEEDED',
+          retryable: true,
           error: 'Account service is temporarily busy due to database quota limits. Please retry shortly.',
+          correlationId,
+        });
+        return;
+      }
+      if (err.status === 403) {
+        console.error(
+          `[resolve-account] [${correlationId}] step=firestore_lookup collection=${err.collectionName} status=403`
+        );
+        res.status(403).json({
+          success: false,
+          code: 'FIRESTORE_PERMISSION_DENIED',
+          retryable: false,
+          error: 'Access to your account profile was denied by database security rules. Contact support if this persists.',
           correlationId,
         });
         return;
@@ -9569,6 +9602,7 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         res.status(503).json({
           success: false,
           code: err.isTimeout ? 'FIRESTORE_TIMEOUT' : 'SERVICE_UNAVAILABLE',
+          retryable: true,
           error: 'Unable to reach account records right now. Please retry in a moment.',
           correlationId,
         });
@@ -9580,6 +9614,7 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
     res.status(503).json({
       success: false,
       code: 'SERVICE_UNAVAILABLE',
+      retryable: true,
       error: 'Unable to verify account profile right now. Please retry shortly.',
       correlationId,
     });

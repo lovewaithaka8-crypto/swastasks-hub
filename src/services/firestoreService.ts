@@ -309,7 +309,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   const user = auth.currentUser;
   const headers = new Headers(init.headers || {});
   headers.set('Content-Type', 'application/json');
-  if (user) {
+  if (user && !headers.has('Authorization')) {
     const token = await user.getIdToken();
     headers.set('Authorization', `Bearer ${token}`);
   }

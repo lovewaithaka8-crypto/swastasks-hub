@@ -25,6 +25,7 @@ import {
   sendVerificationEmailSafely,
 } from '../lib/firebase';
 import {
+  ApiError,
   apiFetch,
   resolveAccountBackend,
 } from '../services/firestoreService';
@@ -66,6 +67,8 @@ export interface AccountStatusInfo {
   department?: string;
   adminRole?: string;
   emailVerified?: boolean;
+  errorCode?: string;
+  correlationId?: string;
 }
 
 interface AuthContextValue {
@@ -143,7 +146,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       const run = (async (): Promise<AccountResolutionResponse | null> => {
       try {
-        const resolved = await resolveAccountBackend(forceTokenRefresh);
+        let resolved: AccountResolutionResponse;
+        try {
+          resolved = await resolveAccountBackend(forceTokenRefresh);
+        } catch (firstErr) {
+          const isTransient =
+            firstErr instanceof ApiError &&
+            (firstErr.status === 429 || firstErr.status === 503 || firstErr.status === 504);
+          if (!isTransient) {
+            throw firstErr;
+          }
+          await new Promise((r) => setTimeout(r, 500));
+          resolved = await resolveAccountBackend(forceTokenRefresh);
+        }
         setResolvedRole(resolved.role);
         setResolvedRedirect(resolved.redirectTo || null);
 
@@ -233,6 +248,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return resolved;
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
+        const errCode =
+          err instanceof ApiError && typeof err.data.code === 'string' ? err.data.code : undefined;
+        const correlationId =
+          err instanceof ApiError && typeof err.data.correlationId === 'string'
+            ? err.data.correlationId
+            : undefined;
 
         // Direct Firestore fallback if API is momentarily unavailable/restarting.
         // Each doc lookup MUST be isolated: for non-admin clients/workers, reading
@@ -387,8 +408,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           status: 'connection_error',
           canonicalStatus: 'CONNECTION_ERROR',
           emailVerified: user.emailVerified,
+          errorCode: errCode,
+          correlationId,
         });
-        setAuthError(msg || 'Unable to reach the authorization server. Please retry.');
+        const baseError = msg || 'Unable to reach the authorization server. Please retry.';
+        setAuthError(
+          errCode ? `${baseError} [${errCode}]` : baseError
+        );
         return null;
       }
       })();
