@@ -7,15 +7,22 @@ import {
   getFirestoreUsageSnapshot,
   type FirestoreUsageSnapshot,
 } from '../firestoreRest.ts';
+import { firebaseConfig } from '../config.ts';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getAdminApp } from '../firebaseAuth.ts';
 import { getCachedAdminIdToken } from './messaging.ts';
 import type { AdminPrincipal } from '../middleware/auth.ts';
 
+function getDatabaseId(): string {
+  return firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
+    ? firebaseConfig.firestoreDatabaseId
+    : '(default)';
+}
+
 function tryGetAdminFirestore() {
   try {
     const app = getAdminApp();
-    return app ? getFirestore(app) : null;
+    return app ? getFirestore(app, getDatabaseId()) : null;
   } catch {
     return null;
   }
