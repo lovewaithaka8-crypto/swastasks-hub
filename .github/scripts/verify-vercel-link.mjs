@@ -42,17 +42,10 @@ async function fetchJson(url) {
   return { ok: res.ok, status: res.status, body };
 }
 
-// 1. Validate VERCEL_TOKEN via documented /v5/user/tokens/current endpoint (HTTP 200 = valid)
-const tokenRes = await fetchJson('https://api.vercel.com/v5/user/tokens/current');
-if (tokenRes.status !== 200) {
-  const errDetail = sanitizeMessage(
-    tokenRes.body?.error?.message || tokenRes.body?.error?.code || 'Token verification failed.'
-  );
-  fail(
-    `VERCEL_TOKEN authentication failed (HTTP ${tokenRes.status}): ${errDetail}`
-  );
-}
-console.log('VERCEL_TOKEN authentication succeeded (HTTP 200).');
+// Do not call /v5/user/tokens/current here: it is a user-level token-metadata
+// endpoint and rejects Team-scoped tokens. Validate the credential against the
+// existing team/project resources below instead.
+console.log('Checking Vercel access using the configured team and existing project.');
 
 const isTeamOrgId = orgId.startsWith('team_');
 
@@ -78,9 +71,17 @@ if (isTeamOrgId) {
 // 2. Look up the existing project under the configured org/team scope (never creates a new project)
 let projectRes;
 if (isTeamOrgId) {
+  // Team-scoped tokens already identify their team; Vercel recommends omitting
+  // teamId for scoped tokens. Retry with teamId for Full Account tokens.
   projectRes = await fetchJson(
-    `https://api.vercel.com/v9/projects/${encodeURIComponent(projectId)}?teamId=${encodeURIComponent(orgId)}`
+    `https://api.vercel.com/v9/projects/${encodeURIComponent(projectId)}`
   );
+  if (!projectRes.ok && (projectRes.status === 401 || projectRes.status === 403 || projectRes.status === 404)) {
+    const scopedRetry = await fetchJson(
+      `https://api.vercel.com/v9/projects/${encodeURIComponent(projectId)}?teamId=${encodeURIComponent(orgId)}`
+    );
+    if (scopedRetry.ok) projectRes = scopedRetry;
+  }
 } else {
   projectRes = await fetchJson(
     `https://api.vercel.com/v9/projects/${encodeURIComponent(projectId)}`
