@@ -2320,19 +2320,39 @@ marketplaceRouter.post('/marketplace/assignments/:assignmentId/start', async (re
       return;
     }
     const currentStatus = String(asg.status || '').toLowerCase();
-    if (!['active', 'assigned', 'in_progress', 'revision_requested'].includes(currentStatus)) {
+    if (currentStatus === 'completed' || currentStatus === 'cancelled' || currentStatus === 'submitted' || currentStatus === 'approved') {
+      res.status(409).json({
+        error: `Work cannot be started while assignment status is '${currentStatus}'.`,
+      });
+      return;
+    }
+    if (asg.allocationType === 'client_bid' && !asg.adminApprovedAt && !caller.isAdmin) {
+      res.status(403).json({
+        error: 'This task requires administrator bid approval before work can be started.',
+      });
+      return;
+    }
+    if (typeof asg.startedAt === 'string' && asg.startedAt.trim() && currentStatus === 'in_progress') {
+      res.status(409).json({
+        error: 'This task has already been started and cannot be started more than once.',
+      });
+      return;
+    }
+    if (!['active', 'assigned', 'revision_requested'].includes(currentStatus) && !caller.isAdmin) {
       res.status(409).json({
         error: `Work cannot be started while assignment status is '${currentStatus}'.`,
       });
       return;
     }
 
+    // Trusted server timestamp only — never accept client-supplied startedAt
     const now = new Date().toISOString();
+    const serverStartedAt = typeof asg.startedAt === 'string' && asg.startedAt.trim() ? asg.startedAt : now;
     const startPatch: Record<string, unknown> = {
       status: 'in_progress',
       supervisionStatus: 'in_progress',
       startedBy: caller.uid,
-      startedAt: typeof asg.startedAt === 'string' && asg.startedAt ? asg.startedAt : now,
+      startedAt: serverStartedAt,
       confirmedAt: typeof asg.confirmedAt === 'string' && asg.confirmedAt ? asg.confirmedAt : now,
       updatedAt: now,
     };
@@ -2352,33 +2372,69 @@ marketplaceRouter.post('/marketplace/assignments/:assignmentId/start', async (re
         : Promise.resolve(),
     ]);
 
-    if (asg.clientId && String(asg.clientId) !== 'platform_swas' && String(asg.clientId) !== 'platform_admin') {
+    if (asg.clientId && String(asg.clientId) !== caller.uid && String(asg.clientId) !== 'platform_swas' && String(asg.clientId) !== 'platform_admin') {
       await pushTaskNotification({
         recipientUid: String(asg.clientId),
         department: 'bids_assignments',
         taskId: String(asg.taskId || ''),
         assignmentId,
         eventType: 'work_started',
-        title: 'Worker Started Work',
-        message: `${caller.fullName} confirmed and started work on "${String(asg.taskTitle || 'Assignment')}".`,
+        title: 'Task Started',
+        message: `${caller.fullName} started work on "${String(asg.taskTitle || 'Assignment')}".`,
         actionUrl: buildAssignmentWorkspaceUrl(assignmentId),
         legacyType: 'assignment_update',
         idToken: caller.idToken,
       });
     }
 
-    await logTaskActivity({
-      taskId: String(asg.taskId || ''),
-      assignmentId,
-      actorUid: caller.uid,
-      actorEmail: caller.email,
-      actorRole: caller.role,
-      action: 'ASSIGNMENT_WORK_STARTED',
-      summary: `${caller.fullName} started work on "${String(asg.taskTitle || assignmentId)}".`,
-      idToken: caller.idToken,
-    });
+    const adminNotifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    await firestoreSetDoc(
+      'notifications',
+      adminNotifId,
+      {
+        notificationId: adminNotifId,
+        department: 'bids_assignments',
+        type: 'assignment_update',
+        title: 'Approved Task Started',
+        message: `${caller.fullName} started approved task "${String(asg.taskTitle || assignmentId)}".`,
+        read: false,
+        createdAt: now,
+      },
+      caller.idToken
+    ).catch(() => undefined);
 
-    res.json({ ok: true, assignment: updatedAsg, status: 'in_progress' });
+    await Promise.all([
+      logTaskActivity({
+        taskId: String(asg.taskId || ''),
+        assignmentId,
+        actorUid: caller.uid,
+        actorEmail: caller.email,
+        actorRole: caller.role,
+        action: 'TASK_STARTED',
+        summary: `${caller.fullName} started work on "${String(asg.taskTitle || assignmentId)}" (server startedAt: ${serverStartedAt}).`,
+        metadata: { startedAt: serverStartedAt, allocationType: String(asg.allocationType || 'individual') },
+        idToken: caller.idToken,
+      }),
+      firestoreSetDoc(
+        'activity_logs',
+        `evt_start_${assignmentId}_${Date.now()}`,
+        {
+          eventId: `evt_start_${assignmentId}_${Date.now()}`,
+          category: 'task',
+          actorId: caller.uid,
+          actorEmail: caller.email,
+          actorRole: caller.role,
+          action: 'TASK_STARTED',
+          affectedRecord: `assignments/${assignmentId}`,
+          result: 'success',
+          metadata: { taskId: String(asg.taskId || ''), startedAt: serverStartedAt },
+          createdAt: now,
+        },
+        caller.idToken
+      ).catch(() => undefined),
+    ]);
+
+    res.json({ ok: true, assignment: updatedAsg, status: 'in_progress', startedAt: serverStartedAt });
   } catch (err) {
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to start assignment work.',

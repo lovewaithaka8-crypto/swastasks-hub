@@ -139,6 +139,10 @@ function hasAdminHashRoute(): boolean {
 function getClientTabFromPath(pathname: string): ClientTab {
   if (pathname === '/client/activate') return 'activate';
   if (pathname === '/client/jobs' || pathname === '/client/marketplace') return 'jobs';
+  if (pathname === '/client/my-bids') return 'my_bids';
+  if (pathname === '/client/approved-tasks') return 'approved_tasks';
+  if (pathname === '/client/active-tasks') return 'active_tasks';
+  if (pathname === '/client/submissions') return 'my_submissions';
   if (pathname === '/client/post-task' || pathname === '/client/post-job') return 'post_task';
   if (pathname === '/client/tasks' || pathname === '/client/posted-jobs') return 'my_tasks';
   if (pathname === '/client/task-center') return 'task_center';

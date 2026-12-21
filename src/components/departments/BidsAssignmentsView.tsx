@@ -31,6 +31,7 @@ import {
   cancelAdminAssignment,
   decideAdminProposal,
   exportRecordsToCsv,
+  extendAssignmentDeadline,
   fetchMarketplaceDocuments,
   fetchMarketplaceProposals,
   fetchWorkerWorkload,
@@ -40,6 +41,7 @@ import {
   reviewBidDecision,
   reviewWorkSubmission,
   searchEligibleAllocationAccounts,
+  sendAssignmentDeadlineReminder,
   subscribeCollection,
   submitWorkspaceReview,
   superviseAdminAssignment,
@@ -461,6 +463,20 @@ export function BidsAssignmentsView({
     requireReason: boolean;
     onConfirm: (reason: string) => Promise<void>;
   } | null>(null);
+
+  // Full Bid Review Modal State (Approve / Reject / Request Corrections)
+  const [bidReviewTarget, setBidReviewTarget] = useState<BidRecord | null>(null);
+  const [bidApprovedAmountKes, setBidApprovedAmountKes] = useState('');
+  const [bidApprovedDeadline, setBidApprovedDeadline] = useState('');
+  const [bidReviewComment, setBidReviewComment] = useState('');
+  const [bidReviewBusy, setBidReviewBusy] = useState(false);
+
+  // Admin Deadline Extension Modal State
+  const [extendTarget, setExtendTarget] = useState<AssignmentRecord | null>(null);
+  const [extendNewDeadline, setExtendNewDeadline] = useState('');
+  const [extendReason, setExtendReason] = useState('');
+  const [extendBusy, setExtendBusy] = useState(false);
+  const [remindingAsgId, setRemindingAsgId] = useState<string | null>(null);
 
   const [structuredProposals, setStructuredProposals] = useState<TaskProposal[]>([]);
   const [proposalLoading, setProposalLoading] = useState(false);
@@ -996,7 +1012,7 @@ export function BidsAssignmentsView({
     }> = [];
 
     for (const s of workSubmissions) {
-      if (s.status !== 'under_admin_review') continue;
+      if (s.status !== 'under_admin_review' && s.status !== 'submitted') continue;
       const asg = assignments.find((a) => a.assignmentId === s.assignmentId);
       if (asg?.status === 'completed' || asg?.status === 'approved') continue;
       seenAsgIds.add(s.assignmentId);
@@ -1150,25 +1166,119 @@ export function BidsAssignmentsView({
     });
   };
 
-  const handleBidReview = (bid: BidRecord, decision: 'accepted' | 'rejected') => {
-    setConfirmState({
-      open: true,
-      title: `${decision === 'accepted' ? 'Accept' : 'Reject'} Bid · KES ${Number(bid.amountKes).toLocaleString()}`,
-      description: `Confirm ${decision} decision for bid ${bid.bidId} on "${bid.taskTitle || bid.taskId}".`,
-      danger: decision === 'rejected',
-      requireReason: false,
-      onConfirm: async () => {
-        setFeedback(null);
-        try {
-          await reviewBidDecision(bid.bidId, decision);
-          setFeedback({ type: 'ok', text: `Bid ${bid.bidId} marked ${decision}.` });
-        } catch (err) {
-          setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Bid review failed' });
-        } finally {
-          setConfirmState(null);
-        }
-      },
-    });
+  const openBidReviewModal = (bid: BidRecord) => {
+    const matchedProposal = structuredProposals.find(
+      (p) => p.bidId === bid.bidId || p.proposalId === bid.bidId
+    );
+    const matchedTask = tasks.find((t) => t.taskId === bid.taskId);
+    setBidReviewTarget(bid);
+    setBidApprovedAmountKes(String(bid.approvedAmountKes || bid.amountKes || ''));
+    setBidApprovedDeadline(
+      (
+        bid.approvedDeadline ||
+        bid.proposedDeadline ||
+        matchedProposal?.proposedDeadline ||
+        matchedTask?.deadline ||
+        ''
+      ).slice(0, 10)
+    );
+    setBidReviewComment('');
+  };
+
+  const executeBidReviewDecision = async (
+    decision: 'accepted' | 'rejected' | 'clarification_requested'
+  ) => {
+    if (!bidReviewTarget) return;
+    const comment = bidReviewComment.trim();
+    if (decision !== 'accepted' && comment.length < 3) {
+      setFeedback({
+        type: 'err',
+        text:
+          decision === 'rejected'
+            ? 'Please enter a rejection reason (at least 3 characters).'
+            : 'Please explain the requested corrections (at least 3 characters).',
+      });
+      return;
+    }
+    const approvedAmount = Number(bidApprovedAmountKes);
+    if (decision === 'accepted' && (!Number.isFinite(approvedAmount) || approvedAmount <= 0)) {
+      setFeedback({ type: 'err', text: 'Enter a valid approved price in KES.' });
+      return;
+    }
+    setBidReviewBusy(true);
+    setFeedback(null);
+    try {
+      await reviewBidDecision(bidReviewTarget.bidId, decision, {
+        comment: comment || undefined,
+        rejectionReason: decision === 'rejected' ? comment : undefined,
+        approvedAmountKes: decision === 'accepted' ? Math.round(approvedAmount) : undefined,
+        approvedDeadline:
+          decision === 'accepted' && bidApprovedDeadline.trim()
+            ? bidApprovedDeadline.trim()
+            : undefined,
+      });
+      setFeedback({
+        type: 'ok',
+        text:
+          decision === 'accepted'
+            ? `Bid ${bidReviewTarget.bidId} approved. Task moved to bidder's Approved Tasks (ready to start when they click Start Task).`
+            : decision === 'clarification_requested'
+            ? `Corrections requested for bid ${bidReviewTarget.bidId}. Bidder notified.`
+            : `Bid ${bidReviewTarget.bidId} rejected. Bidder notified.`,
+      });
+      setBidReviewTarget(null);
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Bid review failed' });
+    } finally {
+      setBidReviewBusy(false);
+    }
+  };
+
+  const executeExtendDeadline = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!extendTarget) return;
+    if (!extendNewDeadline.trim()) {
+      setFeedback({ type: 'err', text: 'Select a new official deadline.' });
+      return;
+    }
+    if (extendReason.trim().length < 3) {
+      setFeedback({ type: 'err', text: 'Provide a reason for extending the deadline.' });
+      return;
+    }
+    setExtendBusy(true);
+    setFeedback(null);
+    try {
+      await extendAssignmentDeadline(extendTarget.assignmentId, {
+        newDeadline: extendNewDeadline.trim(),
+        reason: extendReason.trim(),
+      });
+      setFeedback({
+        type: 'ok',
+        text: `Deadline extended for ${extendTarget.taskTitle || extendTarget.assignmentId} to ${extendNewDeadline.trim()}.`,
+      });
+      setExtendTarget(null);
+      setExtendReason('');
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Deadline extension failed' });
+    } finally {
+      setExtendBusy(false);
+    }
+  };
+
+  const handleSendDeadlineReminder = async (a: AssignmentRecord) => {
+    setRemindingAsgId(a.assignmentId);
+    setFeedback(null);
+    try {
+      await sendAssignmentDeadlineReminder(a.assignmentId);
+      setFeedback({
+        type: 'ok',
+        text: `Deadline reminder sent to ${a.workerName || a.workerUid}.`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Reminder failed' });
+    } finally {
+      setRemindingAsgId(null);
+    }
   };
 
   const handleSubmissionReview = (
@@ -1869,6 +1979,31 @@ export function BidsAssignmentsView({
                                   <ClipboardCheck className="w-3 h-3" />
                                   Supervise
                                 </button>
+                              ) : null}
+                              {(canSupervise || canApprove || canAllocate) && !isSettled && a.status !== 'cancelled' ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setExtendTarget(a);
+                                      setExtendNewDeadline((a.approvedDeadline || a.deadline || '').slice(0, 10));
+                                      setExtendReason('');
+                                    }}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#1265C8] hover:underline"
+                                  >
+                                    <Clock className="w-3 h-3" />
+                                    Extend Deadline
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={remindingAsgId === a.assignmentId}
+                                    onClick={() => void handleSendDeadlineReminder(a)}
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-[#9A6700] hover:underline disabled:opacity-50"
+                                  >
+                                    <Bell className="w-3 h-3" />
+                                    {remindingAsgId === a.assignmentId ? 'Sending...' : 'Remind'}
+                                  </button>
+                                </>
                               ) : null}
                               {canPayAdvance ? (
                                 <button
@@ -2830,23 +2965,18 @@ export function BidsAssignmentsView({
                             <StatusText status={b.status} />
                           </td>
                           <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
-                            {hasAction('approve') && b.status === 'pending' ? (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => handleBidReview(b, 'accepted')}
-                                  className="text-xs font-medium text-[#15966B] hover:underline"
-                                >
-                                  Accept
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleBidReview(b, 'rejected')}
-                                  className="text-xs font-medium text-[#D34552] hover:underline"
-                                >
-                                  Reject
-                                </button>
-                              </>
+                            {hasAction('approve') &&
+                            ['pending', 'submitted', 'under_review', 'shortlisted', 'clarification_requested'].includes(
+                              b.status
+                            ) ? (
+                              <button
+                                type="button"
+                                onClick={() => openBidReviewModal(b)}
+                                className="inline-flex items-center gap-1 text-xs font-semibold text-[#1265C8] hover:underline"
+                              >
+                                <Gavel className="w-3 h-3" />
+                                Review Bid
+                              </button>
                             ) : (
                               <span className="tabular-nums typo-meta text-[#75869D]">
                                 {new Date(b.createdAt).toLocaleDateString()}
@@ -3574,6 +3704,223 @@ export function BidsAssignmentsView({
               </button>
             </div>
           </div>
+        </div>
+      ) : null}
+
+      {bidReviewTarget
+        ? (() => {
+            const matchedProposal = structuredProposals.find(
+              (p) => p.bidId === bidReviewTarget.bidId || p.proposalId === bidReviewTarget.bidId
+            );
+            const matchedTask = tasks.find((t) => t.taskId === bidReviewTarget.taskId);
+            return (
+              <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+                <div className="bg-white border border-slate-200 rounded-xl w-full max-w-2xl p-6 space-y-4 shadow-xl">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="typo-card-heading text-[#172B46]">Review Marketplace Bid</h3>
+                      <p className="typo-meta text-[#75869D] mt-0.5">
+                        {bidReviewTarget.taskTitle || matchedTask?.title || bidReviewTarget.taskId}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setBidReviewTarget(null)}
+                      className="p-1 text-[#75869D] hover:text-[#172B46]"
+                      aria-label="Close bid review"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-3 rounded-lg bg-[#F7F9FC] border border-slate-200 p-4 text-xs">
+                    <div>
+                      <span className="text-[#75869D]">Bidder</span>
+                      <p className="font-semibold text-[#172B46] mt-0.5">
+                        {bidReviewTarget.workerName || bidReviewTarget.workerUid}
+                        {bidReviewTarget.bidderRole || matchedProposal?.bidderRole
+                          ? ` (${bidReviewTarget.bidderRole || matchedProposal?.bidderRole})`
+                          : ''}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[#75869D]">Proposed Price</span>
+                      <p className="font-semibold tabular-nums text-[#1265C8] mt-0.5">
+                        KES {Number(bidReviewTarget.amountKes || 0).toLocaleString()}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[#75869D]">Estimated Delivery Duration</span>
+                      <p className="font-medium text-[#172B46] mt-0.5">
+                        {bidReviewTarget.estimatedDeliveryDuration ||
+                          matchedProposal?.estimatedDeliveryTime ||
+                          '—'}
+                      </p>
+                    </div>
+                    <div>
+                      <span className="text-[#75869D]">Proposed Task Deadline</span>
+                      <p className="font-medium text-[#172B46] mt-0.5">
+                        {bidReviewTarget.proposedDeadline ||
+                          matchedProposal?.proposedDeadline ||
+                          matchedTask?.deadline ||
+                          '—'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg bg-white border border-slate-200 p-3.5 text-xs text-[#42556f] whitespace-pre-line max-h-40 overflow-y-auto">
+                    {bidReviewTarget.proposal || matchedProposal?.proposedApproach || 'No proposal text.'}
+                  </div>
+
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-medium text-[#172B46] mb-1">
+                        Approved Price (KES)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={bidApprovedAmountKes}
+                        onChange={(e) => setBidApprovedAmountKes(e.target.value)}
+                        className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-[#172B46] mb-1">
+                        Official Task Deadline
+                      </label>
+                      <input
+                        type="date"
+                        value={bidApprovedDeadline}
+                        onChange={(e) => setBidApprovedDeadline(e.target.value)}
+                        className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-[#172B46] mb-1">
+                      Reviewer Comments / Reason (required for Reject or Request Corrections)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={bidReviewComment}
+                      onChange={(e) => setBidReviewComment(e.target.value)}
+                      placeholder="Add approval instructions, correction notes, or rejection reason..."
+                      className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-200">
+                    <button
+                      type="button"
+                      disabled={bidReviewBusy}
+                      onClick={() => setBidReviewTarget(null)}
+                      className="px-3.5 py-2 typo-button text-[#172B46] bg-slate-100 hover:bg-slate-200 rounded-md"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bidReviewBusy}
+                      onClick={() => void executeBidReviewDecision('rejected')}
+                      className="px-3.5 py-2 typo-button text-white bg-[#D34552] hover:bg-[#b53642] rounded-md disabled:opacity-60"
+                    >
+                      Reject
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bidReviewBusy}
+                      onClick={() => void executeBidReviewDecision('clarification_requested')}
+                      className="px-3.5 py-2 typo-button text-[#9A6700] bg-[#FFF8E6] border border-[#F0D590] hover:bg-[#fef0cc] rounded-md disabled:opacity-60"
+                    >
+                      Request Corrections
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bidReviewBusy}
+                      onClick={() => void executeBidReviewDecision('accepted')}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 typo-button text-white bg-[#15966B] hover:bg-[#117a57] rounded-md disabled:opacity-60"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      {bidReviewBusy ? 'Saving...' : 'Approve Bid'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()
+        : null}
+
+      {extendTarget ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={(e) => void executeExtendDeadline(e)}
+            className="bg-white border border-slate-200 rounded-xl w-full max-w-md p-6 space-y-4 shadow-xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="typo-card-heading text-[#172B46]">Extend Task Deadline</h3>
+                <p className="typo-meta text-[#75869D] mt-0.5">
+                  {extendTarget.taskTitle || extendTarget.assignmentId}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExtendTarget(null)}
+                className="p-1 text-[#75869D] hover:text-[#172B46]"
+                aria-label="Close deadline extension"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="typo-meta text-[#42556f]">
+              Current deadline:{' '}
+              <strong>{extendTarget.approvedDeadline || extendTarget.deadline || 'Not set'}</strong>
+            </p>
+            <div>
+              <label className="block text-xs font-medium text-[#172B46] mb-1">
+                New Official Deadline
+              </label>
+              <input
+                type="date"
+                required
+                value={extendNewDeadline}
+                onChange={(e) => setExtendNewDeadline(e.target.value)}
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#172B46] mb-1">
+                Audit Reason (required)
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={extendReason}
+                onChange={(e) => setExtendReason(e.target.value)}
+                placeholder="Explain why the deadline is being extended..."
+                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                disabled={extendBusy}
+                onClick={() => setExtendTarget(null)}
+                className="px-4 py-2 typo-button text-[#172B46] bg-slate-100 hover:bg-slate-200 rounded-md"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={extendBusy}
+                className="px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60"
+              >
+                {extendBusy ? 'Extending...' : 'Save Extended Deadline'}
+              </button>
+            </div>
+          </form>
         </div>
       ) : null}
 

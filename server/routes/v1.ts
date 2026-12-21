@@ -7844,7 +7844,11 @@ v1Router.post(
 );
 
 const bidReviewSchema = z.object({
-  status: z.enum(['accepted', 'rejected']),
+  status: z.enum(['accepted', 'rejected', 'clarification_requested']),
+  comment: z.string().trim().max(1000).optional(),
+  rejectionReason: z.string().trim().max(1000).optional(),
+  approvedAmountKes: z.number().min(50).max(50000000).optional(),
+  approvedDeadline: z.string().trim().max(64).optional(),
 });
 
 v1Router.post(
@@ -7855,6 +7859,7 @@ v1Router.post(
     if (
       admin &&
       (admin.role === 'SUPER_ADMIN' ||
+        admin.actions.includes('job.approve') ||
         (admin.departments.includes('bids_assignments') &&
           ['edit', 'update', 'approve', 'reject', 'manage'].some((a) => admin.actions.includes(a))))
     ) {
@@ -7871,7 +7876,18 @@ v1Router.post(
     }
     const parsed = bidReviewSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ error: 'Invalid bid review status.' });
+      res.status(400).json({ error: 'Invalid bid review payload.' });
+      return;
+    }
+    const { status, approvedAmountKes, approvedDeadline } = parsed.data;
+    const noteText = (parsed.data.comment || parsed.data.rejectionReason || '').trim();
+    if ((status === 'rejected' || status === 'clarification_requested') && noteText.length < 3) {
+      res.status(400).json({
+        error:
+          status === 'rejected'
+            ? 'Please provide a rejection reason (at least 3 characters).'
+            : 'Please describe the requested corrections (at least 3 characters).',
+      });
       return;
     }
     try {
@@ -7880,44 +7896,222 @@ v1Router.post(
         res.status(404).json({ error: 'Bid not found.' });
         return;
       }
+      const curStatus = String(existing.status || '').toLowerCase();
+      if (curStatus === 'accepted' || curStatus === 'withdrawn') {
+        res.status(409).json({
+          error: `Cannot review a bid that is already '${curStatus}'.`,
+        });
+        return;
+      }
+      if (curStatus === 'rejected' && status === 'accepted') {
+        res.status(409).json({
+          error: 'Rejected bids cannot be approved directly. Ask the bidder to submit a new bid.',
+        });
+        return;
+      }
+
+      const [proposalDoc, taskDoc] = await Promise.all([
+        firestoreGetDoc('task_proposals', bidId, req.admin!.idToken).catch(() => null),
+        existing.taskId
+          ? firestoreGetDoc('tasks', String(existing.taskId), req.admin!.idToken).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
       const now = new Date().toISOString();
-      const updated = await firestorePatchFields(
-        'bids',
-        bidId,
-        { status: parsed.data.status, updatedAt: now },
-        req.admin!.idToken
-      );
-      await appendAuditLog(req, 'admin', `BID_${parsed.data.status.toUpperCase()}`, `bids/${bidId}`, 'success');
+      const agreedAmount = Math.round(approvedAmountKes ?? Number(existing.amountKes || 0));
+      const officialDeadline =
+        (approvedDeadline && approvedDeadline.trim()) ||
+        (proposalDoc && typeof proposalDoc.proposedDeadline === 'string' && proposalDoc.proposedDeadline.trim()) ||
+        (taskDoc && typeof taskDoc.deadline === 'string' && taskDoc.deadline.trim()) ||
+        '';
+
+      let createdAssignment: Record<string, unknown> | null = null;
+      let assignmentId = typeof existing.assignmentId === 'string' ? existing.assignmentId : '';
+
+      if (status === 'accepted') {
+        const existingAsgs = existing.taskId
+          ? await firestoreQueryByField('assignments', 'taskId', 'EQUAL', String(existing.taskId), req.admin!.idToken, 20).catch(() => [])
+          : [];
+        const activeBidderAsg = existingAsgs.find(
+          (a) =>
+            String(a.workerUid || '') === String(existing.workerUid || '') &&
+            String(a.status || '').toLowerCase() !== 'cancelled'
+        );
+        if (activeBidderAsg) {
+          assignmentId = String(activeBidderAsg.assignmentId || '');
+          createdAssignment = activeBidderAsg;
+        } else {
+          assignmentId = `asg_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+          const assignmentPayload: Record<string, unknown> = {
+            assignmentId,
+            taskId: String(existing.taskId || ''),
+            taskTitle: String(existing.taskTitle || taskDoc?.title || existing.taskId || ''),
+            bidId,
+            workerUid: String(existing.workerUid || ''),
+            workerName: String(existing.workerName || 'Approved Bidder'),
+            clientId: String(existing.clientId || taskDoc?.clientId || 'platform_swas'),
+            clientName: String(taskDoc?.clientName || 'SWAS TASKS'),
+            agreedAmountKes: agreedAmount,
+            remainingBalanceKes: agreedAmount,
+            status: 'active',
+            supervisionStatus: 'pending_start',
+            allocationType: 'client_bid',
+            ...(officialDeadline ? { deadline: officialDeadline, approvedDeadline: officialDeadline } : {}),
+            adminApprovedAt: now,
+            adminApprovedByUid: req.admin!.uid,
+            adminApprovedByEmail: req.admin!.email,
+            allocatedByUid: req.admin!.uid,
+            allocatedByEmail: req.admin!.email,
+            allocatedAt: now,
+            progressPercent: 0,
+            createdAt: now,
+            updatedAt: now,
+          };
+          createdAssignment = await firestoreSetDoc('assignments', assignmentId, assignmentPayload, req.admin!.idToken);
+          await firestoreSetDoc('task_assignments', assignmentId, assignmentPayload, req.admin!.idToken).catch(
+            () => undefined
+          );
+          if (existing.taskId) {
+            await firestorePatchFields(
+              'tasks',
+              String(existing.taskId),
+              {
+                status: 'assigned',
+                assignedWorkerUid: String(existing.workerUid || ''),
+                assignedWorkerName: String(existing.workerName || ''),
+                assignedAt: now,
+                approvedAt: now,
+                updatedAt: now,
+              },
+              req.admin!.idToken
+            ).catch(() => undefined);
+          }
+        }
+      }
+
+      // Strictly keep fields allowed by firestore.rules isValidBid
+      const bidPatch: Record<string, unknown> = {
+        status,
+        ...(status === 'accepted' ? { acceptedAt: now, assignmentId } : {}),
+        ...(status === 'rejected' ? { rejectionReason: noteText } : {}),
+        ...(status === 'clarification_requested' ? { clarificationNote: noteText } : {}),
+        updatedAt: now,
+      };
+      const updated = await firestorePatchFields('bids', bidId, bidPatch, req.admin!.idToken);
+
+      const proposalPatch: Record<string, unknown> = {
+        status,
+        reviewedByUid: req.admin!.uid,
+        reviewedByEmail: req.admin!.email,
+        reviewedAt: now,
+        adminComment: noteText,
+        ...(status === 'accepted'
+          ? {
+              acceptedAt: now,
+              assignmentId,
+              approvedAmountKes: agreedAmount,
+              ...(officialDeadline ? { approvedDeadline: officialDeadline } : {}),
+            }
+          : {}),
+        ...(status === 'rejected' ? { rejectionReason: noteText } : {}),
+        ...(status === 'clarification_requested' ? { clarificationNote: noteText } : {}),
+        updatedAt: now,
+      };
+      await firestorePatchFields('task_proposals', bidId, proposalPatch, req.admin!.idToken).catch(() => undefined);
+
+      await Promise.all([
+        appendAuditLog(req, 'admin', `BID_${status.toUpperCase()}`, `bids/${bidId}`, 'success', {
+          taskId: String(existing.taskId || ''),
+          bidderUid: String(existing.workerUid || ''),
+          approvedAmountKes: status === 'accepted' ? agreedAmount : undefined,
+          approvedDeadline: status === 'accepted' ? officialDeadline || undefined : undefined,
+          assignmentId: assignmentId || undefined,
+          comment: noteText,
+        }),
+        logTaskActivity({
+          taskId: String(existing.taskId || ''),
+          assignmentId: assignmentId || undefined,
+          actorUid: req.admin!.uid,
+          actorEmail: req.admin!.email,
+          actorRole: req.admin!.role === 'super_admin' ? 'super_admin' : 'staff',
+          action: `BID_${status.toUpperCase()}`,
+          summary: `Admin ${req.admin!.email} marked bid ${bidId} as ${status.replace('_', ' ')}${noteText ? `: ${noteText}` : '.'}`,
+          metadata: {
+            bidId,
+            agreedAmountKes: status === 'accepted' ? agreedAmount : undefined,
+            officialDeadline: status === 'accepted' ? officialDeadline || undefined : undefined,
+          },
+          idToken: req.admin!.idToken,
+        }),
+      ]);
 
       if (existing.workerUid) {
-        const workerDoc = await firestoreGetDoc('users', String(existing.workerUid), req.admin!.idToken).catch(() => null);
-        if (workerDoc && typeof workerDoc.email === 'string') {
-          const workerName = String(workerDoc.fullName || existing.workerName || 'Worker');
-          const accepted = parsed.data.status === 'accepted';
+        const bidderUid = String(existing.workerUid);
+        const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        const label =
+          status === 'accepted'
+            ? 'Bid Approved — Ready to Start'
+            : status === 'rejected'
+            ? 'Bid Not Selected'
+            : 'Bid Corrections Requested';
+        const message =
+          status === 'accepted'
+            ? `Your bid of KES ${agreedAmount.toLocaleString()} for "${String(existing.taskTitle || existing.taskId)}" was approved.${officialDeadline ? ` Official deadline: ${officialDeadline.slice(0, 10)}.` : ''} Open Approved Tasks to click Start Task.`
+            : status === 'rejected'
+            ? `Your bid for "${String(existing.taskTitle || existing.taskId)}" was rejected. Reason: ${noteText}`
+            : `An administrator requested corrections on your bid for "${String(existing.taskTitle || existing.taskId)}": ${noteText}`;
+
+        await firestoreSetDoc(
+          'notifications',
+          notifId,
+          {
+            notificationId: notifId,
+            recipientUid: bidderUid,
+            type: 'bid_update',
+            title: label,
+            message,
+            read: false,
+            createdAt: now,
+          },
+          req.admin!.idToken
+        ).catch(() => undefined);
+
+        const bidderDoc = await firestoreGetDoc('users', bidderUid, req.admin!.idToken).catch(() => null);
+        if (bidderDoc && typeof bidderDoc.email === 'string') {
+          const bidderName = String(bidderDoc.fullName || existing.workerName || 'Bidder');
+          const accepted = status === 'accepted';
+          const isClientBidder = String(proposalDoc?.bidderRole || '') === 'client';
+          const ctaUrl = isClientBidder
+            ? accepted
+              ? `${OFFICIAL_PLATFORM_URL}/client/approved-tasks`
+              : `${OFFICIAL_PLATFORM_URL}/client/my-bids`
+            : accepted
+            ? `${OFFICIAL_PLATFORM_URL}/worker/assignments`
+            : `${OFFICIAL_PLATFORM_URL}/worker/tasks`;
           void triggerAutomaticWorkflowEmail({
-            toEmail: workerDoc.email,
-            recipientName: workerName,
-            recipientUid: String(existing.workerUid),
-            recipientType: 'worker',
+            toEmail: bidderDoc.email,
+            recipientName: bidderName,
+            recipientUid: bidderUid,
+            recipientType: isClientBidder ? 'client' : 'worker',
             department: 'bids_assignments',
-            eventType: accepted ? 'bid_accepted' : 'bid_rejected',
-            subject: `SWAS TASKS – Bid ${accepted ? 'Accepted' : 'Not Selected'}: ${String(existing.taskTitle || existing.taskId)}`,
-            title: `Bid ${accepted ? 'Accepted' : 'Not Selected'}`,
-            greeting: `Hello ${workerName},`,
-            bodyText: `Your bid of KES ${Number(existing.amountKes || 0).toLocaleString()} for "${String(existing.taskTitle || existing.taskId)}" has been ${parsed.data.status}.`,
-            ctaLabel: accepted ? 'Open Worker Assignments' : 'Browse Open Tasks',
-            ctaUrl: accepted ? `${OFFICIAL_PLATFORM_URL}/worker/assignments` : `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+            eventType: accepted ? 'bid_accepted' : status === 'rejected' ? 'bid_rejected' : 'correction_requested',
+            subject: `SWAS TASKS – ${label}: ${String(existing.taskTitle || existing.taskId)}`,
+            title: label,
+            greeting: `Hello ${bidderName},`,
+            bodyText: message,
+            ctaLabel: accepted ? 'Open Approved Tasks' : 'View My Bids',
+            ctaUrl,
             vars: {
-              DISPLAY_NAME: workerName,
-              WORKER_NAME: workerName,
+              DISPLAY_NAME: bidderName,
+              WORKER_NAME: bidderName,
               TASK_TITLE: String(existing.taskTitle || existing.taskId),
               TASK_ID: String(existing.taskId || ''),
-              AMOUNT: Number(existing.amountKes || 0).toLocaleString(),
+              AMOUNT: agreedAmount.toLocaleString(),
               CURRENCY: 'KES',
-              LINK: accepted ? `${OFFICIAL_PLATFORM_URL}/worker/assignments` : `${OFFICIAL_PLATFORM_URL}/worker/tasks`,
+              LINK: ctaUrl,
             },
             sourceRecord: `bids/${bidId}`,
-            idempotencyKey: `bid_mail_${bidId}_${parsed.data.status}`,
+            idempotencyKey: `bid_mail_${bidId}_${status}_${now.slice(0, 16)}`,
             triggeredByUid: req.admin!.uid,
             triggeredByEmail: req.admin!.email,
             idToken: req.admin!.idToken,
@@ -7925,7 +8119,7 @@ v1Router.post(
         }
       }
 
-      res.json({ bid: updated });
+      res.json({ bid: updated, assignment: createdAssignment });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Bid review failed' });
     }
@@ -8018,7 +8212,7 @@ v1Router.post(
           reviewedAt: now,
           ...(reviewNote ? { correctionNotes: reviewNote, adminResolutionNote: reviewNote } : {}),
           ...(parsed.data.status === 'approved'
-            ? { approvedByUid: req.admin!.uid, approvedAt: now }
+            ? { approvedByUid: req.admin!.uid, approvedAt: now, completedAt: now }
             : {}),
           updatedAt: now,
         };
@@ -8042,7 +8236,11 @@ v1Router.post(
         await firestorePatchFields(
           'tasks',
           String(existing.taskId),
-          { status: nextTaskSt, updatedAt: now },
+          {
+            status: nextTaskSt,
+            ...(parsed.data.status === 'approved' ? { completedAt: now } : {}),
+            updatedAt: now,
+          },
           req.admin!.idToken
         ).catch(() => undefined);
 
@@ -8058,15 +8256,50 @@ v1Router.post(
         }
       }
 
-      await appendAuditLog(req, 'admin', `SUBMISSION_${parsed.data.status.toUpperCase()}`, `work_submissions/${submissionId}`, 'success', {
-        reviewerNote: parsed.data.reviewerNote || '',
-      });
+      await Promise.all([
+        appendAuditLog(req, 'admin', `SUBMISSION_${parsed.data.status.toUpperCase()}`, `work_submissions/${submissionId}`, 'success', {
+          reviewerNote: parsed.data.reviewerNote || '',
+          taskId: String(existing.taskId || ''),
+          assignmentId: String(existing.assignmentId || ''),
+        }),
+        logTaskActivity({
+          taskId: String(existing.taskId || ''),
+          assignmentId: existing.assignmentId ? String(existing.assignmentId) : undefined,
+          actorUid: req.admin!.uid,
+          actorEmail: req.admin!.email,
+          actorRole: req.admin!.role === 'super_admin' ? 'super_admin' : 'staff',
+          action: `SUBMISSION_${parsed.data.status.toUpperCase()}`,
+          summary: `Submission ${submissionId} reviewed as ${parsed.data.status.replace('_', ' ')}${reviewNote ? `: ${reviewNote}` : '.'}`,
+          metadata: { submissionId, reviewerNote: reviewNote },
+          idToken: req.admin!.idToken,
+        }),
+      ]);
 
       if (existing.workerUid) {
+        const isApproved = parsed.data.status === 'approved';
+        const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          notifId,
+          {
+            notificationId: notifId,
+            recipientUid: String(existing.workerUid),
+            type: 'submission_update',
+            title: isApproved
+              ? 'Task Submission Approved — Completed'
+              : parsed.data.status === 'revision_requested'
+              ? 'Submission Corrections Requested'
+              : 'Submission Rejected',
+            message: `Your submission for "${String(existing.taskTitle || existing.taskId)}" was marked ${parsed.data.status.replace('_', ' ')}.${reviewNote ? ` Notes: ${reviewNote}` : ''}`,
+            read: false,
+            createdAt: now,
+          },
+          req.admin!.idToken
+        ).catch(() => undefined);
+
         const workerDoc = await firestoreGetDoc('users', String(existing.workerUid), req.admin!.idToken).catch(() => null);
         if (workerDoc && typeof workerDoc.email === 'string') {
           const workerName = String(workerDoc.fullName || existing.workerName || 'Worker');
-          const isApproved = parsed.data.status === 'approved';
           void triggerAutomaticWorkflowEmail({
             toEmail: workerDoc.email,
             recipientName: workerName,
@@ -8078,7 +8311,7 @@ v1Router.post(
             title: isApproved ? 'Work Submission Approved' : 'Corrections Requested',
             greeting: `Hello ${workerName},`,
             bodyText: `Your work submission for "${String(existing.taskTitle || existing.taskId)}" has been marked '${parsed.data.status.replace('_', ' ')}'.${parsed.data.reviewerNote ? ` Reviewer notes: ${parsed.data.reviewerNote}` : ''}`,
-            ctaLabel: 'Open Worker Assignments',
+            ctaLabel: 'Open Assignments',
             ctaUrl: `${OFFICIAL_PLATFORM_URL}/worker/assignments`,
             vars: {
               DISPLAY_NAME: workerName,
@@ -8099,6 +8332,177 @@ v1Router.post(
       res.json({ submission: updated });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Submission review failed' });
+    }
+  }
+);
+
+const extendDeadlineSchema = z.object({
+  newDeadline: z.string().trim().min(8).max(64),
+  reason: z.string().trim().min(3).max(600),
+});
+
+v1Router.post(
+  '/admin/assignments/:assignmentId/extend-deadline',
+  requireAdminAuth,
+  (req, res, next) => {
+    const admin = (req as AuthenticatedRequest).admin;
+    if (
+      admin &&
+      (admin.role === 'SUPER_ADMIN' ||
+        admin.actions.includes('job.supervise') ||
+        admin.actions.includes('job.edit') ||
+        ((admin.departments.includes('bids_assignments') || admin.departments.includes('task_monitoring')) &&
+          ['edit', 'update', 'approve', 'manage'].some((a) => admin.actions.includes(a))))
+    ) {
+      next();
+      return;
+    }
+    res.status(403).json({ error: 'Insufficient permissions to extend task deadlines.' });
+  },
+  async (req: AuthenticatedRequest, res: Response) => {
+    const assignmentId = String(req.params.assignmentId || '');
+    if (!validateSafeId(assignmentId)) {
+      res.status(400).json({ error: 'Invalid assignment ID.' });
+      return;
+    }
+    const parsed = extendDeadlineSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide a valid new deadline date and reason (min 3 chars).' });
+      return;
+    }
+    const newDeadlineMs = Date.parse(parsed.data.newDeadline);
+    if (!Number.isFinite(newDeadlineMs)) {
+      res.status(400).json({ error: 'Invalid deadline date format.' });
+      return;
+    }
+    try {
+      const existing = await firestoreGetDoc('assignments', assignmentId, req.admin!.idToken);
+      if (!existing) {
+        res.status(404).json({ error: 'Assignment not found.' });
+        return;
+      }
+      const now = new Date().toISOString();
+      const previousDeadline = String(existing.approvedDeadline || existing.deadline || '');
+      const prevCount = Number(existing.deadlineExtensionCount || 0);
+      const patch: Record<string, unknown> = {
+        deadline: parsed.data.newDeadline,
+        approvedDeadline: parsed.data.newDeadline,
+        deadlineExtendedAt: now,
+        deadlineExtendedByUid: req.admin!.uid,
+        deadlineExtensionReason: parsed.data.reason,
+        deadlineExtensionCount: prevCount + 1,
+        updatedAt: now,
+      };
+      const [updated] = await Promise.all([
+        firestorePatchFields('assignments', assignmentId, patch, req.admin!.idToken),
+        firestorePatchFields('task_assignments', assignmentId, patch, req.admin!.idToken).catch(() => undefined),
+        existing.taskId
+          ? firestorePatchFields(
+              'tasks',
+              String(existing.taskId),
+              { deadline: parsed.data.newDeadline, updatedAt: now },
+              req.admin!.idToken
+            ).catch(() => undefined)
+          : Promise.resolve(),
+      ]);
+
+      await Promise.all([
+        appendAuditLog(req, 'admin', 'DEADLINE_EXTENDED', `assignments/${assignmentId}`, 'success', {
+          taskId: String(existing.taskId || ''),
+          previousDeadline,
+          newDeadline: parsed.data.newDeadline,
+          reason: parsed.data.reason,
+        }),
+        logTaskActivity({
+          taskId: String(existing.taskId || ''),
+          assignmentId,
+          actorUid: req.admin!.uid,
+          actorEmail: req.admin!.email,
+          actorRole: req.admin!.role === 'super_admin' ? 'super_admin' : 'staff',
+          action: 'DEADLINE_EXTENDED',
+          summary: `Deadline extended from ${previousDeadline || 'unset'} to ${parsed.data.newDeadline}. Reason: ${parsed.data.reason}`,
+          metadata: { previousDeadline, newDeadline: parsed.data.newDeadline, reason: parsed.data.reason },
+          idToken: req.admin!.idToken,
+        }),
+      ]);
+
+      if (existing.workerUid) {
+        const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          notifId,
+          {
+            notificationId: notifId,
+            recipientUid: String(existing.workerUid),
+            type: 'assignment_update',
+            title: 'Task Deadline Extended',
+            message: `Deadline for "${String(existing.taskTitle || existing.taskId)}" has been extended to ${parsed.data.newDeadline.slice(0, 10)}. Reason: ${parsed.data.reason}`,
+            read: false,
+            createdAt: now,
+          },
+          req.admin!.idToken
+        ).catch(() => undefined);
+      }
+
+      res.json({ ok: true, assignment: updated, previousDeadline, newDeadline: parsed.data.newDeadline });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to extend deadline.' });
+    }
+  }
+);
+
+v1Router.post(
+  '/admin/assignments/:assignmentId/remind-deadline',
+  requireAdminAuth,
+  (req, res, next) => {
+    const admin = (req as AuthenticatedRequest).admin;
+    if (
+      admin &&
+      (admin.role === 'SUPER_ADMIN' ||
+        admin.actions.includes('job.supervise') ||
+        admin.departments.includes('bids_assignments') ||
+        admin.departments.includes('task_monitoring'))
+    ) {
+      next();
+      return;
+    }
+    res.status(403).json({ error: 'Insufficient permissions to send deadline reminders.' });
+  },
+  async (req: AuthenticatedRequest, res: Response) => {
+    const assignmentId = String(req.params.assignmentId || '');
+    if (!validateSafeId(assignmentId)) {
+      res.status(400).json({ error: 'Invalid assignment ID.' });
+      return;
+    }
+    try {
+      const existing = await firestoreGetDoc('assignments', assignmentId, req.admin!.idToken);
+      if (!existing || !existing.workerUid) {
+        res.status(404).json({ error: 'Assignment or assignee not found.' });
+        return;
+      }
+      const now = new Date().toISOString();
+      const deadlineStr = String(existing.approvedDeadline || existing.deadline || 'upcoming');
+      const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await firestoreSetDoc(
+        'notifications',
+        notifId,
+        {
+          notificationId: notifId,
+          recipientUid: String(existing.workerUid),
+          type: 'assignment_update',
+          title: 'Upcoming Task Deadline Reminder',
+          message: `Reminder: Please submit "${String(existing.taskTitle || existing.taskId)}" before ${deadlineStr.slice(0, 10)}.`,
+          read: false,
+          createdAt: now,
+        },
+        req.admin!.idToken
+      );
+      await appendAuditLog(req, 'admin', 'DEADLINE_REMINDER_SENT', `assignments/${assignmentId}`, 'success', {
+        deadline: deadlineStr,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to send reminder.' });
     }
   }
 );
@@ -12490,6 +12894,8 @@ const submitBidSchema = z.object({
   taskId: z.string().trim().min(1).max(128),
   amountKes: z.number().min(50).max(50000000),
   proposal: z.string().trim().min(10).max(3000),
+  estimatedDeliveryDuration: z.string().trim().max(120).optional().default(''),
+  proposedDeadline: z.string().trim().max(64).optional().default(''),
 });
 
 v1Router.post('/marketplace/bids', async (req, res: Response) => {
@@ -12499,8 +12905,8 @@ v1Router.post('/marketplace/bids', async (req, res: Response) => {
     return;
   }
   const { user } = authRes;
-  if (!user.isWorkerEligible) {
-    res.status(403).json({ error: 'Only registered Worker accounts can submit bids.' });
+  if (!user.isWorkerEligible && !user.isClientEligible) {
+    res.status(403).json({ error: 'Only registered Client or Worker accounts can submit bids.' });
     return;
   }
   const parsed = submitBidSchema.safeParse(req.body);
@@ -12523,8 +12929,10 @@ v1Router.post('/marketplace/bids', async (req, res: Response) => {
       res.status(400).json({ error: 'Applications for this job have been closed.' });
       return;
     }
-    if (isTaskDeadlineExpired(taskDoc.deadline)) {
-      res.status(400).json({ error: 'The submission deadline for this job has expired.' });
+    // Separate bid submission deadline from task completion deadline
+    const bidCutoff = taskDoc.bidDeadline || taskDoc.applicationDeadline || taskDoc.deadline;
+    if (isTaskDeadlineExpired(bidCutoff)) {
+      res.status(400).json({ error: 'The bid submission deadline for this task has passed.' });
       return;
     }
     if (!isTaskOpenForApplications(taskDoc)) {
@@ -12560,6 +12968,10 @@ v1Router.post('/marketplace/bids', async (req, res: Response) => {
 
     const bidId = `bid_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
     const now = new Date().toISOString();
+    const bidderRole = user.isClientEligible && !user.isWorkerEligible ? 'client' : 'worker';
+    const deliveryText = parsed.data.estimatedDeliveryDuration.trim() || 'As scheduled';
+    const proposedDeadlineVal = parsed.data.proposedDeadline.trim();
+
     const bid = await firestoreSetDoc(
       'bids',
       bidId,
@@ -12591,11 +13003,13 @@ v1Router.post('/marketplace/bids', async (req, res: Response) => {
         workerUid: user.uid,
         workerName: user.fullName,
         workerEmail: user.email,
+        bidderRole,
         amountKes: Math.round(parsed.data.amountKes),
         proposedApproach: parsed.data.proposal,
         relevantExperience: '',
         matchingSkills: [],
-        estimatedDeliveryTime: 'As scheduled',
+        estimatedDeliveryTime: deliveryText,
+        ...(proposedDeadlineVal ? { proposedDeadline: proposedDeadlineVal } : {}),
         comments: '',
         attachmentIds: [],
         status: 'submitted',
@@ -12606,39 +13020,72 @@ v1Router.post('/marketplace/bids', async (req, res: Response) => {
     ).catch(() => undefined);
 
     const notifId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    await firestoreSetDoc(
-      'notifications',
-      notifId,
-      {
-        notificationId: notifId,
-        recipientUid: String(taskDoc.clientId),
-        type: 'bid_update',
-        title: 'New Bid Received',
-        message: `${user.fullName} submitted a bid of KES ${Math.round(parsed.data.amountKes).toLocaleString()} on "${String(taskDoc.title)}".`,
-        read: false,
-        createdAt: now,
-      },
-      user.idToken
-    ).catch(() => undefined);
+    await Promise.all([
+      firestoreSetDoc(
+        'notifications',
+        notifId,
+        {
+          notificationId: notifId,
+          recipientUid: String(taskDoc.clientId),
+          type: 'bid_update',
+          title: 'New Bid Received',
+          message: `${user.fullName} submitted a bid of KES ${Math.round(parsed.data.amountKes).toLocaleString()} on "${String(taskDoc.title)}".`,
+          read: false,
+          createdAt: now,
+        },
+        user.idToken
+      ).catch(() => undefined),
+      firestoreSetDoc(
+        'notifications',
+        `ntf_adm_${bidId}`,
+        {
+          notificationId: `ntf_adm_${bidId}`,
+          department: 'bids_assignments',
+          type: 'bid_update',
+          title: 'New Marketplace Bid Awaiting Approval',
+          message: `${user.fullName} (${bidderRole}) bid KES ${Math.round(parsed.data.amountKes).toLocaleString()} on "${String(taskDoc.title)}".`,
+          read: false,
+          createdAt: now,
+        },
+        user.idToken
+      ).catch(() => undefined),
+    ]);
 
     const evtId = `evt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-    await firestoreSetDoc(
-      'activity_logs',
-      evtId,
-      {
-        eventId: evtId,
-        category: 'worker',
-        actorId: user.uid,
+    await Promise.all([
+      firestoreSetDoc(
+        'activity_logs',
+        evtId,
+        {
+          eventId: evtId,
+          category: bidderRole,
+          actorId: user.uid,
+          actorEmail: user.email,
+          actorRole: bidderRole,
+          action: 'MARKETPLACE_BID_SUBMITTED',
+          affectedRecord: `bids/${bidId}`,
+          result: 'success',
+          metadata: {
+            taskId: parsed.data.taskId,
+            amountKes: Math.round(parsed.data.amountKes),
+            estimatedDeliveryDuration: deliveryText,
+            proposedDeadline: proposedDeadlineVal || null,
+          },
+          createdAt: now,
+        },
+        user.idToken
+      ).catch(() => undefined),
+      logTaskActivity({
+        taskId: parsed.data.taskId,
+        actorUid: user.uid,
         actorEmail: user.email,
-        actorRole: 'worker',
-        action: 'PUBLIC_BID_SUBMITTED',
-        affectedRecord: `bids/${bidId}`,
-        result: 'success',
-        metadata: { taskId: parsed.data.taskId, amountKes: Math.round(parsed.data.amountKes) },
-        createdAt: now,
-      },
-      user.idToken
-    ).catch(() => undefined);
+        actorRole: bidderRole,
+        action: 'BID_PLACED',
+        summary: `${user.fullName} (${bidderRole}) placed a bid of KES ${Math.round(parsed.data.amountKes).toLocaleString()} awaiting admin approval.`,
+        metadata: { bidId, proposedDeadline: proposedDeadlineVal || null, estimatedDeliveryDuration: deliveryText },
+        idToken: user.idToken,
+      }),
+    ]);
 
     const adminLookupToken = getCachedAdminIdToken();
     const clientUid = String(taskDoc.clientId || '');
@@ -12850,8 +13297,8 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
     return;
   }
   const { user } = authRes;
-  if (!user.isWorkerEligible) {
-    res.status(403).json({ error: 'Only workers can submit deliverables.' });
+  if (!user.isWorkerEligible && !user.isClientEligible) {
+    res.status(403).json({ error: 'Only registered assigned accounts can submit deliverables.' });
     return;
   }
   const parsed = submitWorkSchema.safeParse(req.body);
@@ -12873,10 +13320,33 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
       res.status(403).json({ error: 'You are not assigned to this task.' });
       return;
     }
+    if (asg.allocationType === 'client_bid' && !asg.adminApprovedAt) {
+      res.status(403).json({ error: 'This task has not been approved by an administrator.' });
+      return;
+    }
     const curStatus = String(asg.status || '').toLowerCase();
-    if (curStatus !== 'active' && curStatus !== 'in_progress' && curStatus !== 'revision_requested') {
+    if (curStatus !== 'in_progress' && curStatus !== 'revision_requested' && !(curStatus === 'active' && asg.allocationType !== 'client_bid')) {
       res.status(409).json({
-        error: `Cannot submit deliverables while assignment status is '${curStatus}'.`,
+        error:
+          curStatus === 'active'
+            ? 'You must click Start Task on this approved task before submitting work.'
+            : `Cannot submit deliverables while assignment status is '${curStatus}'.`,
+      });
+      return;
+    }
+    if (asg.allocationType === 'client_bid' && !asg.startedAt && curStatus !== 'revision_requested') {
+      res.status(409).json({
+        error: 'You must start this approved task before submitting completed work.',
+      });
+      return;
+    }
+
+    // Strict server-clock deadline enforcement (unless an admin extended the deadline)
+    const effectiveDeadline = asg.approvedDeadline || asg.deadline;
+    if (effectiveDeadline && isTaskDeadlineExpired(effectiveDeadline)) {
+      res.status(403).json({
+        code: 'DEADLINE_EXPIRED',
+        error: 'The approved task deadline has passed. Request a deadline extension from an administrator before submitting.',
       });
       return;
     }
@@ -12890,6 +13360,7 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
       50
     ).catch(() => []);
 
+    // Trusted server timestamp only
     const now = new Date().toISOString();
     const reviewDeadlineAt = new Date(Date.now() + 90 * 60 * 1000).toISOString();
     const isResubmission = curStatus === 'revision_requested';
@@ -12913,6 +13384,7 @@ v1Router.post('/marketplace/submissions', async (req, res: Response) => {
       documentIds: parsed.data.documentIds,
       revisionCount: isResubmission ? Math.max(1, nextVersion - 1) : 0,
       reviewDeadlineAt,
+      submittedAt: now,
       status: 'submitted',
       createdAt: now,
       updatedAt: now,

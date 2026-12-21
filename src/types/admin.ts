@@ -835,7 +835,25 @@ export interface BidRecord {
   clientId: string;
   amountKes: number;
   proposal?: string;
-  status: 'pending' | 'accepted' | 'rejected' | 'withdrawn';
+  assignmentId?: string;
+  acceptedAt?: string;
+  rejectionReason?: string;
+  clarificationNote?: string;
+  clarificationResponse?: string;
+  estimatedDeliveryDuration?: string;
+  proposedDeadline?: string;
+  approvedDeadline?: string;
+  approvedAmountKes?: number;
+  bidderRole?: 'client' | 'worker';
+  status:
+    | 'pending'
+    | 'submitted'
+    | 'under_review'
+    | 'shortlisted'
+    | 'clarification_requested'
+    | 'accepted'
+    | 'rejected'
+    | 'withdrawn';
   createdAt: string;
   updatedAt: string;
 }
@@ -868,9 +886,18 @@ export interface AssignmentRecord {
     | 'disputed'
     | 'cancelled';
   deadline?: string;
+  approvedDeadline?: string;
+  adminApprovedAt?: string;
+  adminApprovedByUid?: string;
+  adminApprovedByEmail?: string;
+  deadlineExtendedAt?: string;
+  deadlineExtendedByUid?: string;
+  deadlineExtensionReason?: string;
+  deadlineExtensionCount?: number;
   startedBy?: string;
   startedAt?: string;
   confirmedAt?: string;
+  completedAt?: string;
   progressPercent?: number;
   progressNote?: string;
   latestSubmissionId?: string;
@@ -1709,6 +1736,10 @@ export interface TaskProposal {
   reviewedByUid?: string;
   reviewedByEmail?: string;
   reviewedAt?: string;
+  bidderRole?: string;
+  proposedDeadline?: string;
+  approvedDeadline?: string;
+  approvedAmountKes?: number;
   canonicalUrl?: string;
   shortUrl?: string;
   createdAt: string;

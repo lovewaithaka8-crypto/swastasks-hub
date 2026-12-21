@@ -653,11 +653,42 @@ export async function updateAssignmentStatus(
 
 export async function reviewBidDecision(
   bidId: string,
-  status: 'accepted' | 'rejected'
-): Promise<void> {
-  await apiFetch(`/api/v1/admin/bids/${bidId}/review`, {
+  status: 'accepted' | 'rejected' | 'clarification_requested',
+  options?: {
+    comment?: string;
+    rejectionReason?: string;
+    approvedAmountKes?: number;
+    approvedDeadline?: string;
+  }
+): Promise<{ bid?: BidRecord; assignment?: AssignmentRecord | null }> {
+  return apiFetch(`/api/v1/admin/bids/${bidId}/review`, {
     method: 'POST',
-    body: JSON.stringify({ status }),
+    body: JSON.stringify({
+      status,
+      ...(options?.comment ? { comment: options.comment } : {}),
+      ...(options?.rejectionReason ? { rejectionReason: options.rejectionReason } : {}),
+      ...(options?.approvedAmountKes ? { approvedAmountKes: options.approvedAmountKes } : {}),
+      ...(options?.approvedDeadline ? { approvedDeadline: options.approvedDeadline } : {}),
+    }),
+  });
+}
+
+export async function extendAssignmentDeadline(
+  assignmentId: string,
+  payload: { newDeadline: string; reason: string }
+): Promise<{ ok: boolean; assignment?: AssignmentRecord; previousDeadline?: string; newDeadline?: string }> {
+  return apiFetch(`/api/v1/admin/assignments/${encodeURIComponent(assignmentId)}/extend-deadline`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function sendAssignmentDeadlineReminder(
+  assignmentId: string
+): Promise<{ ok: boolean }> {
+  return apiFetch(`/api/v1/admin/assignments/${encodeURIComponent(assignmentId)}/remind-deadline`, {
+    method: 'POST',
+    body: JSON.stringify({}),
   });
 }
 
@@ -1879,6 +1910,8 @@ export async function submitWorkerBid(payload: {
   taskId: string;
   amountKes: number;
   proposal: string;
+  estimatedDeliveryDuration?: string;
+  proposedDeadline?: string;
 }): Promise<{ bid: BidRecord }> {
   return apiFetch('/api/v1/marketplace/bids', {
     method: 'POST',

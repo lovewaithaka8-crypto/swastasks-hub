@@ -111,11 +111,16 @@ import { ClientPayoutHub } from '../finance/ClientPayoutHub';
 import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
 import { DocumentManagerPanel } from './DocumentManagerPanel';
 import { TaskWorkspaceView } from './TaskWorkspaceView';
+import { ClientMarketplaceWorkflow } from './ClientMarketplaceWorkflow';
 
 export type ClientTab =
   | 'overview'
   | 'activate'
   | 'jobs'
+  | 'my_bids'
+  | 'approved_tasks'
+  | 'active_tasks'
+  | 'my_submissions'
   | 'post_task'
   | 'my_tasks'
   | 'bids'
@@ -189,14 +194,18 @@ const CLIENT_SIDEBAR_GROUPS: Array<{
   {
     heading: 'MARKETPLACE & JOBS',
     items: [
-      { id: 'jobs', label: 'Marketplace', path: '/client/marketplace', icon: Briefcase },
+      { id: 'jobs', label: 'Client Marketplace', path: '/client/marketplace', icon: Briefcase },
+      { id: 'my_bids', label: 'My Bids', path: '/client/my-bids', icon: Gavel },
+      { id: 'approved_tasks', label: 'Approved Tasks', path: '/client/approved-tasks', icon: CheckCircle2 },
+      { id: 'active_tasks', label: 'Active Tasks', path: '/client/active-tasks', icon: PlayCircle },
+      { id: 'my_submissions', label: 'Task Submissions', path: '/client/submissions', icon: Send },
       { id: 'post_task', label: 'Post a Job', path: '/client/post-job', icon: FilePlus2 },
       { id: 'my_tasks', label: 'My Posted Jobs', path: '/client/posted-jobs', icon: FolderKanban },
       { id: 'bids', label: 'Received Proposals', path: '/client/received-proposals', icon: UserCheck },
       { id: 'assignments', label: 'Assigned Workers', path: '/client/assigned-workers', icon: ClipboardCheck },
       { id: 'deliverables', label: 'Work Under Review', path: '/client/work-under-review', icon: FileText },
       { id: 'revision_requests', label: 'Revision Requests', path: '/client/revision-requests', icon: RotateCcw },
-      { id: 'completed', label: 'Completed Jobs', path: '/client/completed-jobs', icon: FileCheck2 },
+      { id: 'completed', label: 'Completed Tasks', path: '/client/completed-jobs', icon: FileCheck2 },
       { id: 'task_center', label: 'Task Center', path: '/client/task-center', icon: Award },
     ],
   },
@@ -233,7 +242,11 @@ const CLIENT_SIDEBAR_GROUPS: Array<{
 const TAB_META: Record<ClientTab, { section: string; title: string }> = {
   overview: { section: 'Dashboard', title: 'Client Dashboard' },
   activate: { section: 'Dashboard', title: 'Activate Account' },
-  jobs: { section: 'Marketplace', title: 'Marketplace' },
+  jobs: { section: 'Marketplace', title: 'Client Marketplace' },
+  my_bids: { section: 'Marketplace', title: 'My Bids' },
+  approved_tasks: { section: 'Marketplace', title: 'Approved Tasks' },
+  active_tasks: { section: 'Marketplace', title: 'Active Tasks' },
+  my_submissions: { section: 'Marketplace', title: 'Task Submissions' },
   post_task: { section: 'Jobs', title: 'Post a Job' },
   my_tasks: { section: 'Jobs', title: 'My Posted Jobs' },
   task_center: { section: 'Jobs', title: 'Task Center' },
@@ -241,7 +254,7 @@ const TAB_META: Record<ClientTab, { section: string; title: string }> = {
   assignments: { section: 'Assignments', title: 'Assigned Workers' },
   deliverables: { section: 'Review', title: 'Work Under Review' },
   revision_requests: { section: 'Review', title: 'Revision Requests' },
-  completed: { section: 'Completed', title: 'Completed Jobs' },
+  completed: { section: 'Completed', title: 'Completed Tasks' },
   finance_overview: { section: 'Finance & Payments', title: 'Payments' },
   wallet: { section: 'Finance & Payments', title: 'My Wallet' },
   payout_methods: { section: 'Finance & Payments', title: 'Payout Methods' },
@@ -370,8 +383,12 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
   const [publicMarketplaceTasks, setPublicMarketplaceTasks] = useState<TaskRecord[]>([]);
   const [categories, setCategories] = useState<TaskCategory[]>([]);
   const [bids, setBids] = useState<BidRecord[]>([]);
+  const [myPlacedBids, setMyPlacedBids] = useState<BidRecord[]>([]);
+  const [myPlacedProposals, setMyPlacedProposals] = useState<TaskProposal[]>([]);
   const [assignments, setAssignments] = useState<AssignmentRecord[]>([]);
+  const [myAwardedAssignments, setMyAwardedAssignments] = useState<AssignmentRecord[]>([]);
   const [submissions, setSubmissions] = useState<WorkSubmission[]>([]);
+  const [myTaskSubmissions, setMyTaskSubmissions] = useState<WorkSubmission[]>([]);
   const [wallets, setWallets] = useState<WalletRecord[]>([]);
   const [transactions, setTransactions] = useState<TransactionRecord[]>([]);
   const [disputesOpened, setDisputesOpened] = useState<DisputeRecord[]>([]);
@@ -552,6 +569,7 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
       subscribeFilteredCollection<TaskRecord>('tasks', [{ field: 'status', op: 'in', value: ['published', 'open_for_proposals'] }], setPublishedOpenTasks, warn('tasks_published')),
       subscribeFilteredCollection<TaskCategory>('task_categories', [{ field: 'active', op: '==', value: true }], setCategories, warn('task_categories')),
       subscribeFilteredCollection<BidRecord>('bids', [{ field: 'clientId', op: '==', value: uid }], setBids, warn('bids')),
+      subscribeFilteredCollection<BidRecord>('bids', [{ field: 'workerUid', op: '==', value: uid }], setMyPlacedBids, warn('my_bids')),
       subscribeFilteredCollection<TaskProposal>(
         'task_proposals',
         [{ field: 'clientId', op: '==', value: uid }],
@@ -560,8 +578,18 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
         },
         warn('task_proposals')
       ),
+      subscribeFilteredCollection<TaskProposal>(
+        'task_proposals',
+        [{ field: 'workerUid', op: '==', value: uid }],
+        (rows) => {
+          setMyPlacedProposals([...rows].sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))));
+        },
+        warn('my_task_proposals')
+      ),
       subscribeFilteredCollection<AssignmentRecord>('assignments', [{ field: 'clientId', op: '==', value: uid }], setAssignments, warn('assignments')),
+      subscribeFilteredCollection<AssignmentRecord>('assignments', [{ field: 'workerUid', op: '==', value: uid }], setMyAwardedAssignments, warn('my_assignments')),
       subscribeFilteredCollection<WorkSubmission>('work_submissions', [{ field: 'clientId', op: '==', value: uid }], setSubmissions, warn('work_submissions')),
+      subscribeFilteredCollection<WorkSubmission>('work_submissions', [{ field: 'workerUid', op: '==', value: uid }], setMyTaskSubmissions, warn('my_submissions')),
       subscribeFilteredCollection<WalletRecord>('wallets', [{ field: 'ownerUid', op: '==', value: uid }], setWallets, warn('wallets')),
       subscribeFilteredCollection<TransactionRecord>('transactions', [{ field: 'userId', op: '==', value: uid }], setTransactions, warn('transactions')),
       subscribeFilteredCollection<DisputeRecord>('disputes', [{ field: 'openedByUid', op: '==', value: uid }], setDisputesOpened, warn('disputes_opened')),
@@ -2595,34 +2623,17 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
               </div>
 
               {jobsSubTab === 'find_jobs' ? (
-                <div className="grid md:grid-cols-2 gap-4">
-                  {marketplaceFeedTasks.slice(0, 24).map((t) => (
-                    <div key={t.taskId} className="swas-card rounded-[13px] p-5 flex flex-col justify-between">
-                      <div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[12px] font-semibold text-[#1265c8]">{t.category}</span>
-                          <span className="font-mono text-[14px] font-bold text-[#102b50]">{formatKes(t.budgetKes)}</span>
-                        </div>
-                        <h3 className="swas-heading-card mt-1.5">{t.title}</h3>
-                        <p className="swas-desc mt-2 line-clamp-2">{t.description}</p>
-                        {t.expectedCompletionPeriod ? (
-                          <p className="mt-2 text-[12px] text-[#42556f]">
-                            <strong className="text-[#172b46]">Expected Period:</strong> {t.expectedCompletionPeriod}
-                          </p>
-                        ) : null}
-                      </div>
-                      <p className="mt-4 pt-3 border-t border-[#e1e8f2] swas-meta">
-                        Poster: {t.clientName || 'Verified Client'} &middot; Published {formatDate(t.publishedAt || t.createdAt)}
-                        {t.deadline ? ` · Due ${formatDate(t.deadline)}` : ''}
-                      </p>
-                    </div>
-                  ))}
-                  {marketplaceFeedTasks.length === 0 ? (
-                    <div className="md:col-span-2 swas-card rounded-[13px] p-10 text-center swas-desc">
-                      No open marketplace jobs currently listed.
-                    </div>
-                  ) : null}
-                </div>
+                <ClientMarketplaceWorkflow
+                  mode="marketplace"
+                  uid={uid || ''}
+                  marketplaceTasks={marketplaceFeedTasks}
+                  myBids={myPlacedBids}
+                  myProposals={myPlacedProposals}
+                  myAssignments={myAwardedAssignments}
+                  mySubmissions={myTaskSubmissions}
+                  onSwitchTab={(tab) => switchTab(tab as ClientTab)}
+                  onFeedback={setFeedback}
+                />
               ) : jobsSubTab === 'applications' ? (
                 <div className="space-y-3">
                   {sortedBids.map((b) => (
@@ -2690,6 +2701,24 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                 </div>
               )}
             </div>
+          ) : null}
+
+          {/* 5B. CLIENT BIDDING & EXECUTION WORKFLOW SECTIONS */}
+          {activeTab === 'my_bids' ||
+          activeTab === 'approved_tasks' ||
+          activeTab === 'active_tasks' ||
+          activeTab === 'my_submissions' ? (
+            <ClientMarketplaceWorkflow
+              mode={activeTab}
+              uid={uid || ''}
+              marketplaceTasks={marketplaceFeedTasks}
+              myBids={myPlacedBids}
+              myProposals={myPlacedProposals}
+              myAssignments={myAwardedAssignments}
+              mySubmissions={myTaskSubmissions}
+              onSwitchTab={(tab) => switchTab(tab as ClientTab)}
+              onFeedback={setFeedback}
+            />
           ) : null}
 
           {/* 6. TASK CENTER */}
@@ -3263,6 +3292,21 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                   );
                 })
               )}
+              {activeTab === 'completed' ? (
+                <div className="pt-2">
+                  <ClientMarketplaceWorkflow
+                    mode="completed"
+                    uid={uid || ''}
+                    marketplaceTasks={marketplaceFeedTasks}
+                    myBids={myPlacedBids}
+                    myProposals={myPlacedProposals}
+                    myAssignments={myAwardedAssignments}
+                    mySubmissions={myTaskSubmissions}
+                    onSwitchTab={(tab) => switchTab(tab as ClientTab)}
+                    onFeedback={setFeedback}
+                  />
+                </div>
+              ) : null}
             </div>
           ) : null}
 
