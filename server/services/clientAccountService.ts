@@ -62,7 +62,9 @@ function classifyFirebaseAdminAuthError(err: unknown): {
   if (
     code === 'auth/internal-error' ||
     code === 'auth/insufficient-permission' ||
-    /identitytoolkit|PERMISSION_DENIED|403|insufficient authentication scopes/i.test(rawMessage)
+    code === 'app/invalid-credential' ||
+    code === 'app/no-app' ||
+    /identitytoolkit|PERMISSION_DENIED|403|insufficient authentication scopes|Could not load the default credentials|Unable to detect a Project Id|Error fetching access token|credential implementation|UNAUTHENTICATED/i.test(rawMessage)
   ) {
     return {
       code,
@@ -76,7 +78,7 @@ function classifyFirebaseAdminAuthError(err: unknown): {
     code,
     message: rawMessage,
     iamRequired: false,
-    httpStatus: 502,
+    httpStatus: 503,
   };
 }
 
@@ -517,7 +519,7 @@ export async function resendClientFirebaseVerificationEmail(params: {
   if (!delivery.sent) {
     return {
       ok: false,
-      httpStatus: 502,
+      httpStatus: 503,
       sent: false,
       alreadyVerified: false,
       emailVerified: false,
@@ -527,7 +529,7 @@ export async function resendClientFirebaseVerificationEmail(params: {
       message:
         delivery.error ||
         delivery.detail ||
-        'Verification link was generated, but the email provider could not send the message. Check RESEND_API_KEY and EMAIL_FROM.',
+        'Verification link was generated, but the email provider is not configured or could not send the message.',
     };
   }
 
@@ -673,7 +675,7 @@ export async function sendClientPasswordResetEmail(params: {
 
   return {
     ok: delivery.sent,
-    httpStatus: delivery.sent ? 200 : 502,
+    httpStatus: delivery.sent ? 200 : 503,
     sent: delivery.sent,
     status: normalizedStatus,
     provider: delivery.provider || 'unconfigured',

@@ -41,7 +41,7 @@ service cloud.firestore {
 
     function isBootstrappedSuperAdmin() {
       return isEmailVerified()
-        && request.auth.token.email in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com'];
+        && request.auth.token.get('email', '').lower() in ['lovewaithaka8@gmail.com', 'brianwaithakamuiru@gmail.com'];
     }
 
     function adminDocPath() {
@@ -85,11 +85,12 @@ service cloud.firestore {
 
     // --- Pure-Data Admin RBAC Helpers (Zero get()/exists() calls inside) ---
     function isActiveAdminData(d) {
-      return d.status == 'active';
+      return d.get('status', '') == 'active'
+        && d.get('accessStatus', 'active') == 'active';
     }
 
     function isSuperRole(d) {
-      return d.role == 'SUPER_ADMIN';
+      return d.get('role', '') == 'SUPER_ADMIN';
     }
 
     function isSuperAdminData(d) {
@@ -97,19 +98,19 @@ service cloud.firestore {
     }
 
     function hasDeptRaw(d, dept) {
-      return dept in d.departments;
+      return dept in d.get('departments', []);
     }
 
     function hasAnyDeptRaw(d, depts) {
-      return d.departments.hasAny(depts);
+      return d.get('departments', []).hasAny(depts);
     }
 
     function hasActRaw(d, act) {
-      return act in d.actions;
+      return act in d.get('actions', []);
     }
 
     function hasAnyActRaw(d, acts) {
-      return d.actions.hasAny(acts);
+      return d.get('actions', []).hasAny(acts);
     }
 
     function hasDeptData(d, dept) {
@@ -170,6 +171,7 @@ service cloud.firestore {
     function canAdminReadTasksData(d) {
       return isActiveAdminData(d) && (
         isSuperRole(d)
+        || d.get('primaryDepartment', '') in ['all', 'task_monitoring', 'bids_assignments', 'client_management', 'finance_control']
         || hasAnyDeptRaw(d, ['task_monitoring', 'bids_assignments', 'client_management', 'finance_control'])
         || hasAnyActRaw(d, ['job.create', 'job.edit', 'job.fund', 'job.allocate', 'job.supervise', 'job.approve', 'job.pay'])
       );
@@ -1845,8 +1847,12 @@ service cloud.firestore {
 
     // --- Department 3: Task Monitoring ---
     match /tasks/{taskId} {
-      allow read: if existing().status in ['published', 'open_for_proposals']
-        || (isSignedIn() && (existing().clientId == request.auth.uid || ('assignedWorkerUid' in existing() && existing().assignedWorkerUid == request.auth.uid)))
+      allow read: if existing().get('status', '') in ['published', 'open_for_proposals']
+        || (isSignedIn() && (
+          existing().get('clientId', '') == request.auth.uid
+          || existing().get('assignedWorkerUid', '') == request.auth.uid
+          || ('teamMemberUids' in existing() && existing().teamMemberUids is list && request.auth.uid in existing().teamMemberUids)
+        ))
         || canAdminReadTasks();
       allow create, update: if isValidId(taskId) && isValidTask(incoming()) && (
         (

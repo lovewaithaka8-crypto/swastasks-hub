@@ -47,6 +47,7 @@ import {
   requireSuperAdmin,
   resolveScopedDepartment,
   type AuthenticatedRequest,
+  type JobPermissionKey,
 } from '../middleware/auth.ts';
 import { authAttemptRateLimiter } from '../middleware/security.ts';
 import { openApiSpec } from '../openapi.ts';
@@ -3550,7 +3551,11 @@ v1Router.get(
       const items = await firestoreListCollection('clients', req.admin!.idToken);
       res.json({ clients: items });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list clients' });
+      const status = err instanceof FirestoreRestError ? err.status : 500;
+      res.status(status).json({
+        error: err instanceof Error ? err.message : 'Failed to list clients',
+        ...(status === 403 ? { code: 'FIRESTORE_PERMISSION_DENIED' } : {}),
+      });
     }
   }
 );
@@ -3787,12 +3792,25 @@ v1Router.post(
       res.status(400).json({ error: 'Invalid client ID.' });
       return;
     }
-    const result = await syncClientAuthStatus({ clientId, admin: req.admin! });
-    if (!result.ok) {
-      res.status(result.httpStatus).json({ error: result.error, iamRequired: Boolean(result.iamRequired) });
-      return;
+    try {
+      const result = await syncClientAuthStatus({ clientId, admin: req.admin! });
+      if (!result.ok) {
+        res.status(result.httpStatus).json({
+          error: result.error,
+          message: result.error,
+          iamRequired: Boolean(result.iamRequired),
+          code: result.iamRequired ? 'FIREBASE_ADMIN_IAM_REQUIRED' : 'FIREBASE_AUTH_UNAVAILABLE',
+        });
+        return;
+      }
+      res.json(result);
+    } catch (err) {
+      const status = err instanceof FirestoreRestError ? err.status : 500;
+      res.status(status).json({
+        error: err instanceof Error ? err.message : 'Failed to sync Firebase Auth status.',
+        ...(status === 403 ? { code: 'FIRESTORE_PERMISSION_DENIED' } : {}),
+      });
     }
-    res.json(result);
   }
 );
 
@@ -3806,13 +3824,29 @@ v1Router.post(
       res.status(400).json({ error: 'Invalid client ID.' });
       return;
     }
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : undefined;
-    const result = await resendClientFirebaseVerificationEmail({
-      clientId,
-      admin: req.admin!,
-      reason,
-    });
-    res.status(result.httpStatus).json(result);
+    try {
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : undefined;
+      const result = await resendClientFirebaseVerificationEmail({
+        clientId,
+        admin: req.admin!,
+        reason,
+      });
+      res.status(result.httpStatus).json({
+        ...result,
+        ...(result.ok
+          ? {}
+          : {
+              error: result.message,
+              code: result.iamRequired ? 'FIREBASE_ADMIN_IAM_REQUIRED' : 'EMAIL_SERVICE_UNAVAILABLE',
+            }),
+      });
+    } catch (err) {
+      const status = err instanceof FirestoreRestError ? err.status : 500;
+      res.status(status).json({
+        error: err instanceof Error ? err.message : 'Failed to resend verification email.',
+        ...(status === 403 ? { code: 'FIRESTORE_PERMISSION_DENIED' } : {}),
+      });
+    }
   }
 );
 
@@ -3826,13 +3860,29 @@ v1Router.post(
       res.status(400).json({ error: 'Invalid client ID.' });
       return;
     }
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : undefined;
-    const result = await sendClientPasswordResetEmail({
-      clientId,
-      admin: req.admin!,
-      reason,
-    });
-    res.status(result.httpStatus).json(result);
+    try {
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 300) : undefined;
+      const result = await sendClientPasswordResetEmail({
+        clientId,
+        admin: req.admin!,
+        reason,
+      });
+      res.status(result.httpStatus).json({
+        ...result,
+        ...(result.ok
+          ? {}
+          : {
+              error: result.message,
+              code: result.iamRequired ? 'FIREBASE_ADMIN_IAM_REQUIRED' : 'EMAIL_SERVICE_UNAVAILABLE',
+            }),
+      });
+    } catch (err) {
+      const status = err instanceof FirestoreRestError ? err.status : 500;
+      res.status(status).json({
+        error: err instanceof Error ? err.message : 'Failed to send password reset email.',
+        ...(status === 403 ? { code: 'FIRESTORE_PERMISSION_DENIED' } : {}),
+      });
+    }
   }
 );
 
@@ -3916,21 +3966,52 @@ v1Router.get(
       res.status(400).json({ error: 'Invalid client ID.' });
       return;
     }
-    const history = await getClientVerificationAndActivityHistory(clientId, req.admin!.idToken);
-    res.json(history);
+    try {
+      const history = await getClientVerificationAndActivityHistory(clientId, req.admin!.idToken);
+      res.json(history);
+    } catch (err) {
+      const status = err instanceof FirestoreRestError ? err.status : 500;
+      res.status(status).json({
+        error: err instanceof Error ? err.message : 'Failed to load client history.',
+        ...(status === 403 ? { code: 'FIRESTORE_PERMISSION_DENIED' } : {}),
+      });
+    }
   }
 );
 
 v1Router.get(
   '/admin/tasks',
   requireAdminAuth,
-  requirePermission('task_monitoring', 'view'),
+  (req, res, next) => {
+    const admin = (req as AuthenticatedRequest).admin;
+    if (
+      admin &&
+      (admin.role === 'SUPER_ADMIN' ||
+        admin.primaryDepartment === 'all' ||
+        admin.departments.some((d) =>
+          ['task_monitoring', 'bids_assignments', 'client_management', 'finance_control'].includes(d)
+        ) ||
+        ['job.create', 'job.edit', 'job.fund', 'job.allocate', 'job.supervise', 'job.approve', 'job.pay'].some(
+          (p) => hasJobPermission(admin, p as JobPermissionKey)
+        ))
+    ) {
+      next();
+      return;
+    }
+    res.status(403).json({
+      error: "Insufficient permissions: requires task monitoring, bids/assignments, client management, finance, or job permission.",
+    });
+  },
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const items = await firestoreListCollection('tasks', req.admin!.idToken);
       res.json({ tasks: items });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list tasks' });
+      const status = err instanceof FirestoreRestError ? err.status : 500;
+      res.status(status).json({
+        error: err instanceof Error ? err.message : 'Failed to list tasks',
+        ...(status === 403 ? { code: 'FIRESTORE_PERMISSION_DENIED' } : {}),
+      });
     }
   }
 );
@@ -5735,7 +5816,11 @@ v1Router.get(
 
       res.json({ count: rows.length, summary, bids: rows });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list client bids.' });
+      const status = err instanceof FirestoreRestError ? err.status : 500;
+      res.status(status).json({
+        error: err instanceof Error ? err.message : 'Failed to list client bids.',
+        ...(status === 403 ? { code: 'FIRESTORE_PERMISSION_DENIED' } : {}),
+      });
     }
   }
 );
@@ -6374,7 +6459,11 @@ v1Router.get(
         allocations: items,
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load client allocations.' });
+      const status = err instanceof FirestoreRestError ? err.status : 500;
+      res.status(status).json({
+        error: err instanceof Error ? err.message : 'Failed to load client allocations.',
+        ...(status === 403 ? { code: 'FIRESTORE_PERMISSION_DENIED' } : {}),
+      });
     }
   }
 );

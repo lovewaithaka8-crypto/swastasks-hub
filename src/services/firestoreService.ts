@@ -379,7 +379,11 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   if (!response.ok) {
     const obj = typeof json === 'object' && json !== null ? (json as Record<string, unknown>) : {};
     let baseMessage =
-      'error' in obj && obj.error ? String(obj.error).trim() : `Request failed (${response.status})`;
+      'error' in obj && obj.error
+        ? String(obj.error).trim()
+        : 'message' in obj && obj.message
+        ? String(obj.message).trim()
+        : `Request failed (${response.status})`;
     if (
       baseMessage.startsWith('<!DOCTYPE') ||
       baseMessage.startsWith('<html') ||
@@ -390,12 +394,21 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
           ? `SWAS TASKS server is temporarily unavailable (HTTP ${response.status}). Your internet is connected — please retry shortly.`
           : `Request failed (${response.status}). The server could not process this request.`;
     }
-    const classified = reportNetworkFailure(
-      new Error(baseMessage),
-      'api',
-      response.status
-    );
-    if (!('error' in obj && obj.error)) {
+    const errCode = typeof obj.code === 'string' ? obj.code : '';
+    const isScopedServiceNotice =
+      obj.iamRequired === true ||
+      errCode === 'EMAIL_SERVICE_UNAVAILABLE' ||
+      errCode === 'FIREBASE_ADMIN_IAM_REQUIRED' ||
+      errCode === 'FIRESTORE_PERMISSION_DENIED';
+    const classified = isScopedServiceNotice
+      ? {
+          kind: 'server_error' as const,
+          message: baseMessage,
+          retryable: false,
+          httpStatus: response.status,
+        }
+      : reportNetworkFailure(new Error(baseMessage), 'api', response.status);
+    if (!('error' in obj && obj.error) && !('message' in obj && obj.message)) {
       baseMessage = classified.message;
     }
     const details =

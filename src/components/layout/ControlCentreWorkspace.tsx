@@ -450,6 +450,8 @@ export function ControlCentreWorkspace({ pathname }: { pathname: string }) {
         hasJobPermission('job.edit') ||
         hasJobPermission('job.fund') ||
         hasJobPermission('job.allocate') ||
+        hasJobPermission('job.supervise') ||
+        hasJobPermission('job.approve') ||
         hasJobPermission('job.pay'),
       'tasks',
       setTasks
