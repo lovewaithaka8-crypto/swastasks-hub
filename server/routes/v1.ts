@@ -148,6 +148,14 @@ import {
   type AllocationRole,
   type EligibleAccountSummary,
 } from '../services/accountEligibility.ts';
+import {
+  getAllocationEligibilityError,
+  isTaskApprovedForAllocation,
+  resolveUnifiedBidStatus,
+  validateBidDecisionTransition,
+  type AdminBidDecisionAction,
+  type UnifiedBidStatus,
+} from '../../src/lib/bidWorkflow.ts';
 import { normalizeInternationalPhone } from '../../src/lib/phone.ts';
 
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|apikey|api_key|credential|privatekey|private_key|refresh_token)/i;
@@ -4821,8 +4829,9 @@ v1Router.post(
     }
 
     try {
-      const [taskDoc, leadWorkerDoc, selectedClientUserDoc, selectedClientDoc] = await Promise.all([
+      const [taskDoc, existingAssignments, leadWorkerDoc, selectedClientUserDoc, selectedClientDoc] = await Promise.all([
         firestoreGetDoc('tasks', taskId, req.admin!.idToken),
+        firestoreQueryByField('assignments', 'taskId', 'EQUAL', taskId, req.admin!.idToken).catch(() => []),
         firestoreGetDoc('users', d.workerUid, req.admin!.idToken),
         d.clientUid
           ? firestoreGetDoc('users', d.clientUid, req.admin!.idToken)
@@ -4833,6 +4842,20 @@ v1Router.post(
       ]);
       if (!taskDoc) {
         res.status(404).json({ error: 'Job not found.' });
+        return;
+      }
+
+      const activeAssignment =
+        existingAssignments.find((a) => String(a.status || '').toLowerCase() !== 'cancelled') || null;
+      const taskAllocError = getAllocationEligibilityError(taskDoc, activeAssignment);
+      if (taskAllocError) {
+        const isAlreadyAllocated =
+          Boolean(activeAssignment) ||
+          ['Allocated', 'In Progress'].includes(resolveUnifiedBidStatus(taskDoc, activeAssignment));
+        res.status(409).json({
+          error: taskAllocError,
+          code: isAlreadyAllocated ? 'ALREADY_ALLOCATED' : 'TASK_NOT_APPROVED',
+        });
         return;
       }
 
@@ -4999,6 +5022,7 @@ v1Router.post(
           fundingStatus,
           fundedAmountKes,
           supervisionStatus: 'pending_start',
+          ...(d.note ? { allocationNote: d.note } : {}),
           allocatedByUid: req.admin!.uid,
           allocatedByEmail: req.admin!.email,
           allocatedAt: now,
@@ -5013,8 +5037,11 @@ v1Router.post(
         'tasks',
         taskId,
         {
-          status: 'active',
+          status: 'assigned',
           allocationMode: d.allocationType,
+          assignedWorkerUid: d.workerUid,
+          assignedWorkerName: String(verifiedLeadWorkerDoc.fullName || verifiedLeadWorkerDoc.email),
+          assignedAt: now,
           ...(d.allocationType === 'team' && d.teamName ? { assignedTeamName: d.teamName } : {}),
           updatedAt: now,
         },
@@ -5045,6 +5072,24 @@ v1Router.post(
             type: 'assignment_update',
             title: 'New Job Allocated to You',
             message: `You were assigned "${String(taskDoc.title)}" (KES ${agreedAmountKes.toLocaleString()} · ${paymentArrangement.replace(/_/g, ' ')}).`,
+            read: false,
+            createdAt: now,
+          },
+          req.admin!.idToken
+        ).catch(() => undefined);
+      }
+
+      if (resolvedClientId && resolvedClientId !== 'platform_swas') {
+        const clientNtfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          clientNtfId,
+          {
+            notificationId: clientNtfId,
+            recipientUid: resolvedClientId,
+            type: 'assignment_update',
+            title: 'Your Approved Job Has Been Allocated',
+            message: `"${String(taskDoc.title)}" was allocated to ${String(verifiedLeadWorkerDoc.fullName || 'a verified worker')} (KES ${agreedAmountKes.toLocaleString()}). Monitor progress in Assigned Workers.`,
             read: false,
             createdAt: now,
           },
@@ -5297,6 +5342,532 @@ v1Router.post(
       res.json({ assignment: updated });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to reassign assignment.' });
+    }
+  }
+);
+
+const cancelAssignmentSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+});
+
+v1Router.post(
+  '/admin/assignments/:assignmentId/cancel',
+  requireAdminAuth,
+  requireJobPermission('job.allocate'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const assignmentId = String(req.params.assignmentId || '');
+    if (!validateSafeId(assignmentId)) {
+      res.status(400).json({ error: 'Invalid assignment ID.' });
+      return;
+    }
+    const parsed = cancelAssignmentSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide a cancellation reason (at least 3 characters).' });
+      return;
+    }
+    try {
+      const existing = await firestoreGetDoc('assignments', assignmentId, req.admin!.idToken);
+      if (!existing) {
+        res.status(404).json({ error: 'Assignment not found.' });
+        return;
+      }
+      if (existing.status === 'completed' || existing.finalTxId) {
+        res.status(409).json({ error: 'Settled/completed assignments cannot be cancelled.' });
+        return;
+      }
+      if (existing.status === 'cancelled') {
+        res.status(409).json({ error: 'Assignment is already cancelled.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const updatedAsg = await firestorePatchFields(
+        'assignments',
+        assignmentId,
+        {
+          status: 'cancelled',
+          cancelledByUid: req.admin!.uid,
+          cancelledByEmail: req.admin!.email,
+          cancelledAt: now,
+          cancellationReason: parsed.data.reason,
+          updatedAt: now,
+        },
+        req.admin!.idToken
+      );
+
+      let updatedTask: Record<string, unknown> | null = null;
+      const taskId = String(existing.taskId || '');
+      if (taskId) {
+        const taskDoc = await firestoreGetDoc('tasks', taskId, req.admin!.idToken).catch(() => null);
+        if (taskDoc && !['completed', 'rejected', 'removed', 'cancelled'].includes(String(taskDoc.status || ''))) {
+          updatedTask = await firestorePatchFields(
+            'tasks',
+            taskId,
+            {
+              status: 'approved',
+              assignedWorkerUid: '',
+              assignedWorkerName: '',
+              updatedAt: now,
+            },
+            req.admin!.idToken
+          ).catch(() => null);
+        }
+      }
+
+      await appendAuditLog(req, 'admin', 'ASSIGNMENT_CANCELLED', `assignments/${assignmentId}`, 'success', {
+        taskId,
+        previousWorkerUid: String(existing.workerUid || ''),
+        reason: parsed.data.reason,
+      });
+
+      const workerUid = String(existing.workerUid || '');
+      if (workerUid) {
+        const wNtfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          wNtfId,
+          {
+            notificationId: wNtfId,
+            recipientUid: workerUid,
+            type: 'assignment_update',
+            title: 'Assignment Cancelled',
+            message: `Assignment "${String(existing.taskTitle || assignmentId)}" was cancelled by administration. Reason: ${parsed.data.reason}`,
+            read: false,
+            createdAt: now,
+          },
+          req.admin!.idToken
+        ).catch(() => undefined);
+      }
+      const clientId = String(existing.clientId || '');
+      if (clientId && clientId !== 'platform_swas') {
+        const cNtfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          cNtfId,
+          {
+            notificationId: cNtfId,
+            recipientUid: clientId,
+            type: 'assignment_update',
+            title: 'Task Allocation Cancelled — Returned to Approved Queue',
+            message: `Allocation for "${String(existing.taskTitle || assignmentId)}" was cancelled (${parsed.data.reason}). Your approved task awaits re-allocation.`,
+            read: false,
+            createdAt: now,
+          },
+          req.admin!.idToken
+        ).catch(() => undefined);
+      }
+
+      res.json({ assignment: updatedAsg, task: updatedTask });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to cancel assignment.' });
+    }
+  }
+);
+
+v1Router.get(
+  '/admin/client-bids',
+  requireAdminAuth,
+  (req, res, next) => {
+    const admin = (req as AuthenticatedRequest).admin;
+    if (
+      admin &&
+      (admin.role === 'SUPER_ADMIN' ||
+        admin.departments.includes('bids_assignments') ||
+        admin.departments.includes('task_monitoring') ||
+        ['job.allocate', 'job.supervise', 'job.approve', 'job.edit'].some((p) =>
+          admin.actions.includes(p)
+        ))
+    ) {
+      next();
+      return;
+    }
+    res.status(403).json({ error: 'Insufficient permissions to view client bids.' });
+  },
+  async (req: AuthenticatedRequest, res: Response) => {
+    const q = String(req.query.q || '').trim().toLowerCase();
+    const statusFilter = String(req.query.status || '').trim().toLowerCase();
+    try {
+      const [tasks, users, clients, assignments] = await Promise.all([
+        firestoreListCollection('tasks', req.admin!.idToken, 500),
+        firestoreListCollection('users', req.admin!.idToken, 500).catch(() => []),
+        firestoreListCollection('clients', req.admin!.idToken, 500).catch(() => []),
+        firestoreListCollection('assignments', req.admin!.idToken, 500).catch(() => []),
+      ]);
+
+      const userByUid = new Map<string, Record<string, unknown>>();
+      for (const u of users) {
+        const uid = String(u.uid || u.id || '').trim();
+        if (uid) userByUid.set(uid, u);
+      }
+      const clientByUid = new Map<string, Record<string, unknown>>();
+      for (const c of clients) {
+        const uid = String(c.ownerUid || c.clientId || c.id || '').trim();
+        if (uid) clientByUid.set(uid, c);
+      }
+      const activeAsgByTask = new Map<string, Record<string, unknown>>();
+      for (const a of assignments) {
+        const tid = String(a.taskId || '').trim();
+        if (!tid || String(a.status || '').toLowerCase() === 'cancelled') continue;
+        if (!activeAsgByTask.has(tid)) {
+          activeAsgByTask.set(tid, a);
+        }
+      }
+
+      const summary = {
+        total: 0,
+        pendingOrUnderReview: 0,
+        moreInfoRequired: 0,
+        approved: 0,
+        rejected: 0,
+        awaitingAllocation: 0,
+        allocated: 0,
+        inProgress: 0,
+        completed: 0,
+      };
+
+      const rows = tasks
+        .filter((t) => String(t.status || '').toLowerCase() !== 'removed')
+        .map((t) => {
+          const taskId = String(t.taskId || t.id || '');
+          const clientUid = String(t.clientId || '');
+          const userDoc = userByUid.get(clientUid);
+          const clientDoc = clientByUid.get(clientUid);
+          const email = String(userDoc?.email || clientDoc?.email || '').trim().toLowerCase();
+          const fullName = String(
+            userDoc?.fullName || clientDoc?.name || t.clientName || email || clientUid
+          ).trim();
+          const explicitUsername = String(userDoc?.username || clientDoc?.username || '').trim();
+          const username = explicitUsername
+            ? explicitUsername.replace(/^@+/, '').toLowerCase()
+            : email.includes('@')
+            ? email.split('@')[0]
+            : clientUid;
+          const activeAsg = activeAsgByTask.get(taskId) || null;
+          const unifiedStatus: UnifiedBidStatus = resolveUnifiedBidStatus(t, activeAsg);
+          const eligibleForAllocation = isTaskApprovedForAllocation(t, activeAsg);
+
+          summary.total += 1;
+          if (unifiedStatus === 'Submitted' || unifiedStatus === 'Under Review') {
+            summary.pendingOrUnderReview += 1;
+          } else if (unifiedStatus === 'More Information Required') {
+            summary.moreInfoRequired += 1;
+          } else if (unifiedStatus === 'Approved') {
+            summary.approved += 1;
+            if (eligibleForAllocation) summary.awaitingAllocation += 1;
+          } else if (unifiedStatus === 'Rejected') {
+            summary.rejected += 1;
+          } else if (unifiedStatus === 'Allocated') {
+            summary.allocated += 1;
+          } else if (unifiedStatus === 'In Progress') {
+            summary.inProgress += 1;
+          } else if (unifiedStatus === 'Completed') {
+            summary.completed += 1;
+          }
+
+          return {
+            task: t,
+            client: {
+              uid: clientUid,
+              fullName,
+              email,
+              username,
+              verificationStatus: String(
+                userDoc?.verificationStatus || clientDoc?.verificationStatus || 'unverified'
+              ).toLowerCase(),
+              accountStatus: resolveCanonicalAccountStatus(userDoc || clientDoc || null),
+            },
+            unifiedStatus,
+            referenceCode:
+              typeof t.universalLinkCode === 'string' && t.universalLinkCode
+                ? t.universalLinkCode
+                : taskId.slice(-8).toUpperCase(),
+            eligibleForAllocation,
+            activeAssignment: activeAsg
+              ? {
+                  assignmentId: String(activeAsg.assignmentId || ''),
+                  workerUid: String(activeAsg.workerUid || ''),
+                  workerName: String(activeAsg.workerName || activeAsg.workerUid || ''),
+                  status: String(activeAsg.status || ''),
+                  supervisionStatus:
+                    typeof activeAsg.supervisionStatus === 'string'
+                      ? activeAsg.supervisionStatus
+                      : undefined,
+                  agreedAmountKes: Number(activeAsg.agreedAmountKes || 0),
+                  allocatedByEmail:
+                    typeof activeAsg.allocatedByEmail === 'string'
+                      ? activeAsg.allocatedByEmail
+                      : undefined,
+                  allocatedAt:
+                    typeof activeAsg.allocatedAt === 'string' ? activeAsg.allocatedAt : undefined,
+                }
+              : null,
+          };
+        })
+        .filter((row) => {
+          if (statusFilter && statusFilter !== 'all') {
+            if (statusFilter === 'awaiting_allocation') {
+              if (!row.eligibleForAllocation) return false;
+            } else if (row.unifiedStatus.toLowerCase() !== statusFilter) {
+              return false;
+            }
+          }
+          if (!q) return true;
+          const qNoAt = q.startsWith('@') ? q.slice(1) : q;
+          return (
+            row.client.fullName.toLowerCase().includes(q) ||
+            row.client.email.toLowerCase().includes(q) ||
+            row.client.username.toLowerCase().includes(qNoAt) ||
+            String(row.task.title || '').toLowerCase().includes(q) ||
+            row.referenceCode.toLowerCase().includes(q) ||
+            String(row.task.createdAt || '').toLowerCase().includes(q)
+          );
+        })
+        .sort((a, b) =>
+          String(b.task.updatedAt || b.task.createdAt || '').localeCompare(
+            String(a.task.updatedAt || a.task.createdAt || '')
+          )
+        );
+
+      res.json({ count: rows.length, summary, bids: rows });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list client bids.' });
+    }
+  }
+);
+
+const clientBidDecisionSchema = z.object({
+  decision: z.enum(['start_review', 'request_info', 'approve', 'reject']),
+  reason: z.string().trim().max(1000).optional().default(''),
+  note: z.string().trim().max(1000).optional().default(''),
+  approvedBudgetKes: z.number().min(50).max(50000000).optional(),
+  deadline: z.string().trim().max(64).optional(),
+});
+
+v1Router.post(
+  '/admin/client-bids/:taskId/decision',
+  requireAdminAuth,
+  (req, res, next) => {
+    const admin = (req as AuthenticatedRequest).admin;
+    if (
+      admin &&
+      (admin.role === 'SUPER_ADMIN' ||
+        admin.actions.includes('job.edit') ||
+        admin.actions.includes('job.approve') ||
+        admin.actions.includes('job.supervise') ||
+        (admin.departments.includes('task_monitoring') &&
+          ['edit', 'update', 'approve', 'reject', 'manage'].some((a) =>
+            admin.actions.includes(a)
+          )) ||
+        (admin.departments.includes('bids_assignments') &&
+          ['edit', 'update', 'approve', 'reject', 'manage'].some((a) =>
+            admin.actions.includes(a)
+          )))
+    ) {
+      next();
+      return;
+    }
+    res.status(403).json({
+      error: 'Insufficient permissions to review client bids.',
+    });
+  },
+  async (req: AuthenticatedRequest, res: Response) => {
+    const taskId = String(req.params.taskId || '');
+    if (!validateSafeId(taskId)) {
+      res.status(400).json({ error: 'Invalid task/bid ID.' });
+      return;
+    }
+    const parsed = clientBidDecisionSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid bid review payload.', details: parsed.error.flatten() });
+      return;
+    }
+    const { decision, reason, note, approvedBudgetKes, deadline } = parsed.data;
+    const detailText = (reason || note).trim();
+    if ((decision === 'reject' || decision === 'request_info') && detailText.length < 3) {
+      res.status(400).json({
+        error:
+          decision === 'reject'
+            ? 'Provide a rejection reason (at least 3 characters).'
+            : 'Provide details describing the additional information required.',
+      });
+      return;
+    }
+
+    try {
+      const [taskDoc, existingAssignments] = await Promise.all([
+        firestoreGetDoc('tasks', taskId, req.admin!.idToken),
+        firestoreQueryByField('assignments', 'taskId', 'EQUAL', taskId, req.admin!.idToken).catch(() => []),
+      ]);
+      if (!taskDoc) {
+        res.status(404).json({ error: 'Client bid/task not found.' });
+        return;
+      }
+
+      const activeAsg =
+        existingAssignments.find((a) => String(a.status || '').toLowerCase() !== 'cancelled') || null;
+      const currentUnified = resolveUnifiedBidStatus(taskDoc, activeAsg);
+      const transitionErr = validateBidDecisionTransition(
+        currentUnified,
+        decision as AdminBidDecisionAction
+      );
+      if (transitionErr) {
+        res.status(409).json({
+          error: transitionErr,
+          code: 'INVALID_BID_TRANSITION',
+          currentStatus: currentUnified,
+        });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const admin = req.admin!;
+      const canFullTaskEdit =
+        admin.role === 'SUPER_ADMIN' ||
+        admin.actions.includes('job.edit') ||
+        admin.actions.includes('job.create') ||
+        (admin.departments.includes('task_monitoring') &&
+          ['create', 'update', 'edit', 'approve', 'reject', 'manage'].some((a) =>
+            admin.actions.includes(a)
+          ));
+
+      // On request_info we set status='paused' (with clientBidStage='more_info_required')
+      // so the client owner can legally edit & resubmit under existing firestore.rules!
+      const nextTaskStatus =
+        decision === 'approve'
+          ? 'approved'
+          : decision === 'reject'
+          ? 'rejected'
+          : decision === 'request_info'
+          ? 'paused'
+          : 'under_review';
+      const nextStage =
+        decision === 'approve'
+          ? 'approved'
+          : decision === 'reject'
+          ? 'rejected'
+          : decision === 'request_info'
+          ? 'more_info_required'
+          : 'under_review';
+
+      const basePatch: Record<string, unknown> = {
+        status: nextTaskStatus,
+        ...(decision === 'approve' ? { approvedAt: now } : {}),
+        updatedAt: now,
+      };
+      const extendedPatch: Record<string, unknown> = canFullTaskEdit
+        ? {
+            ...basePatch,
+            clientBidStage: nextStage,
+            ...(decision === 'approve'
+              ? {
+                  approvedByUid: admin.uid,
+                  approvedByEmail: admin.email,
+                  ...(approvedBudgetKes !== undefined
+                    ? {
+                        approvedBudgetKes: Math.round(approvedBudgetKes),
+                        budgetKes: Math.round(approvedBudgetKes),
+                        remainingBalanceKes: Math.max(
+                          0,
+                          Math.round(approvedBudgetKes) - Number(taskDoc.fundedAmountKes || 0)
+                        ),
+                      }
+                    : {}),
+                  ...(deadline ? { deadline } : {}),
+                }
+              : {}),
+            ...(decision === 'reject' ? { rejectionReason: detailText } : {}),
+            ...(decision === 'request_info' ? { infoRequestMessage: detailText } : {}),
+          }
+        : basePatch;
+
+      const updatedTask = await firestorePatchFields(
+        'tasks',
+        taskId,
+        extendedPatch,
+        admin.idToken
+      );
+
+      await appendAuditLog(
+        req,
+        'admin',
+        `CLIENT_BID_${decision.toUpperCase()}`,
+        `tasks/${taskId}`,
+        'success',
+        {
+          previousStatus: currentUnified,
+          nextStatus: nextTaskStatus,
+          reason: detailText,
+          ...(approvedBudgetKes !== undefined ? { approvedBudgetKes: Math.round(approvedBudgetKes) } : {}),
+          ...(deadline ? { deadline } : {}),
+        }
+      );
+
+      await logTaskActivity({
+        taskId,
+        actorUid: admin.uid,
+        actorEmail: admin.email,
+        actorRole: admin.role === 'SUPER_ADMIN' ? 'super_admin' : 'staff',
+        action: `CLIENT_BID_${decision.toUpperCase()}`,
+        summary:
+          decision === 'approve'
+            ? `Admin approved bid "${String(taskDoc.title)}" (eligible for allocation).`
+            : decision === 'reject'
+            ? `Admin rejected bid "${String(taskDoc.title)}". Reason: ${detailText}`
+            : decision === 'request_info'
+            ? `Admin requested more information for "${String(taskDoc.title)}": ${detailText}`
+            : `Admin started reviewing "${String(taskDoc.title)}".`,
+        metadata: {
+          previousStatus: currentUnified,
+          nextTaskStatus,
+          reason: detailText,
+          ...(approvedBudgetKes !== undefined ? { approvedBudgetKes: Math.round(approvedBudgetKes) } : {}),
+          ...(deadline ? { deadline } : {}),
+        },
+        idToken: admin.idToken,
+      }).catch(() => undefined);
+
+      const clientUid = String(taskDoc.clientId || '');
+      if (clientUid && clientUid !== 'platform_swas') {
+        const ntfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        const ntfTitle =
+          decision === 'approve'
+            ? 'Your Bid Was Approved — Awaiting Allocation'
+            : decision === 'reject'
+            ? 'Your Bid Was Rejected'
+            : decision === 'request_info'
+            ? 'More Information Required on Your Bid'
+            : 'Your Bid Is Under Review';
+        const ntfMsg =
+          decision === 'approve'
+            ? `"${String(taskDoc.title)}" has been approved and queued for verified worker allocation.`
+            : decision === 'reject'
+            ? `"${String(taskDoc.title)}" was rejected. Reason: ${detailText}`
+            : decision === 'request_info'
+            ? `Admin requested more details for "${String(taskDoc.title)}": ${detailText}`
+            : `An administrator is reviewing "${String(taskDoc.title)}".`;
+        await firestoreSetDoc(
+          'notifications',
+          ntfId,
+          {
+            notificationId: ntfId,
+            recipientUid: clientUid,
+            type: 'bid_update',
+            title: ntfTitle,
+            message: ntfMsg,
+            read: false,
+            createdAt: now,
+          },
+          admin.idToken
+        ).catch(() => undefined);
+      }
+
+      res.json({
+        task: updatedTask,
+        unifiedStatus: resolveUnifiedBidStatus(updatedTask, activeAsg),
+        decision,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to process bid decision.' });
     }
   }
 );

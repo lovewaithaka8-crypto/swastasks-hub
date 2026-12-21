@@ -217,6 +217,7 @@ export const EIGHT_DEPARTMENTS: DepartmentNavConfig[] = [
     iconName: 'Briefcase',
     subdepartments: [
       { id: 'dashboard', label: 'Dashboard' },
+      { id: 'client_bids', label: 'Client Bids Workplace' },
       { id: 'allocate_reassign', label: 'Allocate & Reassign' },
       { id: 'workload_monitoring', label: 'Workload Monitor' },
       { id: 'all_bids', label: 'All Bids' },

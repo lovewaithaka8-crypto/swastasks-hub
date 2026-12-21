@@ -28,6 +28,7 @@ import { EIGHT_DEPARTMENTS } from '../../config/navigation';
 import { useAuth } from '../../context/AuthContext';
 import {
   allocateAdminJob,
+  cancelAdminAssignment,
   decideAdminProposal,
   exportRecordsToCsv,
   fetchMarketplaceDocuments,
@@ -47,6 +48,10 @@ import {
   type EligibleAllocationAccount,
   type WorkerWorkloadRow,
 } from '../../services/firestoreService';
+import {
+  getAllocationEligibilityError,
+  isTaskApprovedForAllocation,
+} from '../../lib/bidWorkflow';
 import type {
   AssignmentRecord,
   BidRecord,
@@ -71,6 +76,7 @@ import { TablePagination, usePaginatedList } from '../common/TablePagination';
 import { DocumentManagerPanel } from '../marketplace/DocumentManagerPanel';
 import { TaskWorkspaceView } from '../marketplace/TaskWorkspaceView';
 import { DepartmentEmailModal, type DepartmentEmailTarget } from './DepartmentEmailModal';
+import { ClientBidsWorkplace } from './ClientBidsWorkplace';
 
 interface BidsAssignmentsViewProps {
   subId: string;
@@ -422,6 +428,7 @@ export function BidsAssignmentsView({
   const [allocDeadline, setAllocDeadline] = useState('');
   const [allocNote, setAllocNote] = useState('');
   const [allocBusy, setAllocBusy] = useState(false);
+  const [pendingAllocConfirm, setPendingAllocConfirm] = useState(false);
 
   // Reassign Modal State
   const [reassignTarget, setReassignTarget] = useState<AssignmentRecord | null>(null);
@@ -684,12 +691,27 @@ export function BidsAssignmentsView({
     }
   };
 
+  const activeAssignmentByTaskId = useMemo(() => {
+    const map = new Map<string, AssignmentRecord>();
+    for (const a of assignments) {
+      if (a.status === 'cancelled') continue;
+      if (!a.taskId) continue;
+      map.set(a.taskId, a);
+    }
+    return map;
+  }, [assignments]);
+
   const allocatableTasks = useMemo(
     () =>
-      tasks.filter(
-        (t) => t.status !== 'removed' && t.status !== 'rejected' && t.status !== 'completed'
+      tasks.filter((t) =>
+        isTaskApprovedForAllocation(t, activeAssignmentByTaskId.get(t.taskId) || null)
       ),
-    [tasks]
+    [tasks, activeAssignmentByTaskId]
+  );
+
+  const selectedAllocTask = useMemo(
+    () => tasks.find((t) => t.taskId === allocTaskId) || null,
+    [tasks, allocTaskId]
   );
 
   const handleSelectAllocTask = (taskId: string) => {
@@ -732,8 +754,27 @@ export function BidsAssignmentsView({
     ]);
   };
 
-  const handleAllocateSubmit = async (e: React.FormEvent) => {
+  const handleAllocateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!allocTaskId || !allocWorkerUid) return;
+    const task = tasks.find((t) => t.taskId === allocTaskId) || null;
+    if (!task) {
+      setFeedback({ type: 'err', text: 'Selected task could not be found.' });
+      return;
+    }
+    const eligibilityErr = getAllocationEligibilityError(
+      task,
+      activeAssignmentByTaskId.get(task.taskId) || null
+    );
+    if (eligibilityErr) {
+      setFeedback({ type: 'err', text: eligibilityErr });
+      return;
+    }
+    setFeedback(null);
+    setPendingAllocConfirm(true);
+  };
+
+  const executeConfirmedAllocation = async () => {
     if (!allocTaskId || !allocWorkerUid) return;
     setFeedback(null);
     setAllocBusy(true);
@@ -774,6 +815,7 @@ export function BidsAssignmentsView({
         type: 'ok',
         text: `Job allocated to ${res.assignment.workerName} (${res.assignment.assignmentId}).`,
       });
+      setPendingAllocConfirm(false);
       setAllocTaskId('');
       setAllocClientUid('');
       setAllocClientAccount(null);
@@ -1357,7 +1399,16 @@ export function BidsAssignmentsView({
         </div>
       </div>
 
-      {subId === 'allocate_reassign' ? (
+      {subId === 'client_bids' ? (
+        <ClientBidsWorkplace
+          canReview={canSupervise || canApprove || hasAction('edit') || hasAction('approve')}
+          canAllocate={canAllocate}
+          onForwardToAllocation={(taskId) => {
+            onSelectSub('allocate_reassign');
+            handleSelectAllocTask(taskId);
+          }}
+        />
+      ) : subId === 'allocate_reassign' ? (
         <div className="space-y-6">
           {canAllocate ? (
             <form
@@ -1375,20 +1426,37 @@ export function BidsAssignmentsView({
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
-                  <label className="block typo-label text-[#172B46] mb-1">Select Job</label>
+                  <label className="block typo-label text-[#172B46] mb-1">
+                    Select Approved Job (Unallocated Only)
+                  </label>
                   <select
                     required
                     value={allocTaskId}
                     onChange={(e) => handleSelectAllocTask(e.target.value)}
                     className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
                   >
-                    <option value="">Choose a job...</option>
+                    <option value="">
+                      {allocatableTasks.length === 0
+                        ? 'No approved unallocated jobs available'
+                        : 'Choose an approved job...'}
+                    </option>
                     {allocatableTasks.map((t) => (
                       <option key={t.taskId} value={t.taskId}>
-                        {t.title} — KES {Number(t.budgetKes).toLocaleString()} ({t.fundingStatus || 'unfunded'})
+                        {t.title} — KES {Number(t.approvedBudgetKes ?? t.budgetKes).toLocaleString()} ({t.fundingStatus || 'unfunded'})
                       </option>
                     ))}
                   </select>
+                  <p className="mt-1 text-[11px] text-[#75869D]">
+                    Only bids explicitly approved in{' '}
+                    <button
+                      type="button"
+                      onClick={() => onSelectSub('client_bids')}
+                      className="text-[#1265C8] font-medium hover:underline"
+                    >
+                      Client Bids Workplace
+                    </button>{' '}
+                    can be allocated here.
+                  </p>
                 </div>
 
                 <div>
@@ -1591,6 +1659,18 @@ export function BidsAssignmentsView({
                     className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
                   />
                 </div>
+                <div className="md:col-span-2">
+                  <label className="block typo-label text-[#172B46] mb-1">
+                    Allocation Note (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={allocNote}
+                    onChange={(e) => setAllocNote(e.target.value)}
+                    placeholder="Internal or kickoff context recorded on the assignment..."
+                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md"
+                  />
+                </div>
               </div>
 
               <div className="flex justify-end pt-2 border-t border-slate-200">
@@ -1600,7 +1680,7 @@ export function BidsAssignmentsView({
                   className="inline-flex items-center gap-2 px-5 py-2.5 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60"
                 >
                   <Plus className="w-4 h-4" />
-                  {allocBusy ? 'Allocating...' : 'Confirm Job Allocation'}
+                  {allocBusy ? 'Allocating...' : 'Review & Confirm Allocation'}
                 </button>
               </div>
             </form>
@@ -1715,20 +1795,45 @@ export function BidsAssignmentsView({
                                 <ClipboardList className="w-3 h-3" />
                                 Open Workspace
                               </button>
-                              {canAllocate && !isSettled ? (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setReassignTarget(a);
-                                    setReassignType(a.allocationType === 'team' ? 'team' : 'individual');
-                                    setReassignWorkerUid('');
-                                    setReassignWorkerAccount(null);
-                                    setReassignTeamName(a.teamName || '');
-                                  }}
-                                  className="text-xs font-medium text-[#1265C8] hover:underline"
-                                >
-                                  Reassign
-                                </button>
+                              {canAllocate && !isSettled && a.status !== 'cancelled' ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReassignTarget(a);
+                                      setReassignType(a.allocationType === 'team' ? 'team' : 'individual');
+                                      setReassignWorkerUid('');
+                                      setReassignWorkerAccount(null);
+                                      setReassignTeamName(a.teamName || '');
+                                    }}
+                                    className="text-xs font-medium text-[#1265C8] hover:underline"
+                                  >
+                                    Reassign
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setConfirmState({
+                                        open: true,
+                                        title: 'Cancel Job Allocation',
+                                        description: `Cancel allocation ${a.assignmentId} (${a.taskTitle || a.taskId})? The approved task will return to the allocation queue, and both the client and worker will be notified.`,
+                                        danger: true,
+                                        requireReason: true,
+                                        onConfirm: async (reason) => {
+                                          await cancelAdminAssignment(a.assignmentId, reason);
+                                          setFeedback({
+                                            type: 'ok',
+                                            text: `Allocation ${a.assignmentId} cancelled and task returned to Approved queue.`,
+                                          });
+                                          void loadWorkload();
+                                        },
+                                      })
+                                    }
+                                    className="text-xs font-medium text-[#D34552] hover:underline"
+                                  >
+                                    Cancel Allocation
+                                  </button>
+                                </>
                               ) : null}
                               {(canSupervise || canApprove) && a.status !== 'cancelled' ? (
                                 <button
@@ -3355,6 +3460,101 @@ export function BidsAssignmentsView({
               </button>
             </div>
           </form>
+        </div>
+      ) : null}
+
+      {pendingAllocConfirm && selectedAllocTask ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white border border-slate-200 rounded-xl w-full max-w-lg p-6 space-y-4 shadow-xl">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="typo-card-heading text-[#172B46]">Confirm Task Allocation</h3>
+                <p className="typo-meta text-[#75869D] mt-0.5">
+                  Verify the approved job, linked accounts, and terms before creating the active assignment.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingAllocConfirm(false)}
+                className="p-1 text-[#75869D] hover:text-[#172B46]"
+                aria-label="Close confirmation"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="rounded-lg bg-[#F7F9FC] border border-slate-200 p-4 space-y-2 typo-meta">
+              <div className="flex justify-between gap-3">
+                <span className="text-[#75869D]">Approved Task</span>
+                <span className="font-semibold text-[#172B46] text-right">{selectedAllocTask.title}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-[#75869D]">Client Account</span>
+                <span className="text-[#172B46] text-right font-mono text-[11px]">
+                  {allocClientAccount
+                    ? `${allocClientAccount.fullName} (${allocClientAccount.email})`
+                    : selectedAllocTask.clientName || selectedAllocTask.clientId}
+                </span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-[#75869D]">
+                  {allocType === 'team' ? 'Team Lead Worker' : 'Assigned Worker'}
+                </span>
+                <span className="text-[#172B46] text-right font-mono text-[11px]">
+                  {allocWorkerAccount
+                    ? `${allocWorkerAccount.fullName} (${allocWorkerAccount.email})`
+                    : allocWorkerUid}
+                </span>
+              </div>
+              {allocType === 'team' ? (
+                <div className="flex justify-between gap-3">
+                  <span className="text-[#75869D]">Team Members</span>
+                  <span className="text-[#172B46] text-right">
+                    {allocTeamName || 'Unnamed Team'} ({Math.max(1, allocTeamMembers.length)} member(s))
+                  </span>
+                </div>
+              ) : null}
+              <div className="flex justify-between gap-3">
+                <span className="text-[#75869D]">Agreed Budget</span>
+                <span className="font-semibold tabular-nums text-[#15966B]">
+                  KES {Math.round(Number(allocAgreedKes || selectedAllocTask.budgetKes || 0)).toLocaleString()}
+                </span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-[#75869D]">Payment Arrangement</span>
+                <span className="text-[#172B46]">{formatArrangementLabel(allocArrangement)}</span>
+              </div>
+              {allocDeadline ? (
+                <div className="flex justify-between gap-3">
+                  <span className="text-[#75869D]">Target Deadline</span>
+                  <span className="text-[#172B46]">{allocDeadline}</span>
+                </div>
+              ) : null}
+              {allocNote.trim() ? (
+                <div className="pt-2 border-t border-slate-200 text-[#42556f]">
+                  <span className="font-semibold text-[#172B46]">Note:</span> {allocNote.trim()}
+                </div>
+              ) : null}
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <button
+                type="button"
+                disabled={allocBusy}
+                onClick={() => setPendingAllocConfirm(false)}
+                className="px-4 py-2 typo-button text-[#172B46] bg-slate-100 hover:bg-slate-200 rounded-md"
+              >
+                Go Back
+              </button>
+              <button
+                type="button"
+                disabled={allocBusy}
+                onClick={() => void executeConfirmedAllocation()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {allocBusy ? 'Allocating...' : 'Confirm & Allocate Task'}
+              </button>
+            </div>
+          </div>
         </div>
       ) : null}
 

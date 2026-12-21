@@ -2126,6 +2126,105 @@ export async function reassignAdminAssignment(
   });
 }
 
+export interface AdminClientBidRow {
+  task: TaskRecord;
+  client: {
+    uid: string;
+    fullName: string;
+    email: string;
+    username: string;
+    verificationStatus: string;
+    accountStatus: string;
+  };
+  unifiedStatus: string;
+  referenceCode: string;
+  eligibleForAllocation: boolean;
+  activeAssignment: {
+    assignmentId: string;
+    workerUid: string;
+    workerName: string;
+    status: string;
+    supervisionStatus?: string;
+    agreedAmountKes: number;
+    allocatedByEmail?: string;
+    allocatedAt?: string;
+  } | null;
+}
+
+export async function fetchAdminClientBids(params?: {
+  q?: string;
+  status?: string;
+}): Promise<{
+  count: number;
+  summary: {
+    total: number;
+    pendingOrUnderReview: number;
+    moreInfoRequired: number;
+    approved: number;
+    rejected: number;
+    awaitingAllocation: number;
+    allocated: number;
+    inProgress: number;
+    completed: number;
+  };
+  bids: AdminClientBidRow[];
+}> {
+  const qs = new URLSearchParams();
+  if (params?.q?.trim()) qs.set('q', params.q.trim());
+  if (params?.status?.trim() && params.status !== 'all') qs.set('status', params.status.trim());
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return apiFetch(`/api/v1/admin/client-bids${suffix}`);
+}
+
+export async function decideAdminClientBid(
+  taskId: string,
+  payload: {
+    decision: 'start_review' | 'request_info' | 'approve' | 'reject';
+    reason?: string;
+    note?: string;
+    approvedBudgetKes?: number;
+    deadline?: string;
+  }
+): Promise<{
+  task: TaskRecord;
+  unifiedStatus: string;
+  decision: string;
+}> {
+  return apiFetch(`/api/v1/admin/client-bids/${taskId}/decision`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function cancelAdminAssignment(
+  assignmentId: string,
+  reason: string
+): Promise<{ assignment: AssignmentRecord; task: TaskRecord | null }> {
+  return apiFetch(`/api/v1/admin/assignments/${assignmentId}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function resubmitClientTaskBid(
+  taskId: string,
+  payload: {
+    title?: string;
+    description?: string;
+    category?: string;
+    budgetKes?: number;
+    deadline?: string;
+    additionalInstructions?: string;
+    responseMessage: string;
+    referenceAttachments?: TaskAttachmentMeta[];
+  }
+): Promise<{ task: TaskRecord; unifiedStatus: string }> {
+  return apiFetch(`/api/v1/marketplace/tasks/${taskId}/resubmit`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 export async function superviseAdminAssignment(
   assignmentId: string,
   payload: {

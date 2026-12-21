@@ -77,6 +77,7 @@ import {
   openMarketplaceDispute,
   respondToBid,
   respondToProposal,
+  resubmitClientTaskBid,
   sendMarketplaceMessage,
   submitMarketplaceTicket,
   submitWorkspaceReview,
@@ -84,6 +85,7 @@ import {
   updateClientTask,
   updatePublicProfile,
 } from '../../services/firestoreService';
+import { getBidStatusBadgeClass, resolveUnifiedBidStatus } from '../../lib/bidWorkflow';
 import type {
   AdminNotification,
   Announcement,
@@ -424,6 +426,13 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
   } | null>(null);
   const [proposalDecisionReason, setProposalDecisionReason] = useState('');
   const [activeWorkspaceAssignmentId, setActiveWorkspaceAssignmentId] = useState<string | null>(null);
+  const [resubmitTarget, setResubmitTarget] = useState<TaskRecord | null>(null);
+  const [resubmitTitle, setResubmitTitle] = useState('');
+  const [resubmitDesc, setResubmitDesc] = useState('');
+  const [resubmitBudget, setResubmitBudget] = useState('');
+  const [resubmitDeadline, setResubmitDeadline] = useState('');
+  const [resubmitMessage, setResubmitMessage] = useState('');
+  const [resubmitBusy, setResubmitBusy] = useState(false);
 
   // Filters
   const [taskStatusFilter, setTaskStatusFilter] = useState<
@@ -2331,6 +2340,10 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                     const qualsText = Array.isArray(t.requiredQualifications)
                       ? t.requiredQualifications.join(', ')
                       : t.requiredQualifications;
+                    const taskAsg =
+                      assignments.find((a) => a.taskId === t.taskId && a.status !== 'cancelled') || null;
+                    const unifiedStatus = resolveUnifiedBidStatus(t, taskAsg);
+                    const needsMoreInfo = unifiedStatus === 'More Information Required';
 
                     return (
                       <div key={t.taskId} className="swas-card rounded-[13px] p-5">
@@ -2339,11 +2352,11 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="text-[12px] font-semibold text-[#1265c8]">{t.category}</span>
                               <span
-                                className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
-                                  t.status
+                                className={`px-2 py-0.5 rounded border text-[11px] font-semibold ${getBidStatusBadgeClass(
+                                  unifiedStatus
                                 )}`}
                               >
-                                {t.status.replace(/_/g, ' ')}
+                                {unifiedStatus}
                               </span>
                               <span
                                 className={`px-2 py-0.5 rounded border text-[11px] font-semibold capitalize ${statusPillClass(
@@ -2356,10 +2369,41 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                             <h3 className="swas-heading-section mt-1">{t.title}</h3>
                           </div>
                           <div className="text-right">
-                            <p className="font-mono text-[16px] font-bold text-[#102b50]">{formatKes(t.budgetKes)}</p>
+                            <p className="font-mono text-[16px] font-bold text-[#102b50]">{formatKes(t.approvedBudgetKes ?? t.budgetKes)}</p>
                             <p className="swas-meta">{taskBidCount} proposals received</p>
                           </div>
                         </div>
+                        {t.infoRequestMessage && needsMoreInfo ? (
+                          <div className="mt-3 rounded-[9px] bg-amber-50 border border-amber-200 px-3.5 py-2.5 text-[12px] text-[#8a5a00]">
+                            <p className="font-semibold">Admin requested more information</p>
+                            <p className="mt-0.5">{t.infoRequestMessage}</p>
+                          </div>
+                        ) : null}
+                        {unifiedStatus === 'Rejected' && t.rejectionReason ? (
+                          <div className="mt-3 rounded-[9px] bg-red-50 border border-red-200 px-3.5 py-2.5 text-[12px] text-[#b42318]">
+                            <p className="font-semibold">Bid rejected</p>
+                            <p className="mt-0.5">{t.rejectionReason}</p>
+                          </div>
+                        ) : null}
+                        {taskAsg ? (
+                          <div className="mt-3 rounded-[9px] bg-[#eff6ff] border border-[#bfdbfe] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#1e3a8a]">
+                            <span>
+                              Assigned specialist:{' '}
+                              <strong>
+                                {taskAsg.allocationType === 'team'
+                                  ? `${taskAsg.teamName || 'Team'} (Lead: ${taskAsg.workerName})`
+                                  : taskAsg.workerName || taskAsg.workerUid}
+                              </strong>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setActiveWorkspaceAssignmentId(taskAsg.assignmentId)}
+                              className="font-semibold text-[#1265c8] hover:underline cursor-pointer"
+                            >
+                              Open Delivery Workspace &rarr;
+                            </button>
+                          </div>
+                        ) : null}
                         <p className="mt-2.5 swas-body line-clamp-2">{t.description}</p>
                         {(t.expectedCompletionPeriod || qualsText || t.expectedDeliveryFormat) ? (
                           <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[#42556f]">
@@ -2431,6 +2475,23 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                               <Copy className="w-3 h-3" />
                               <span>{copiedTaskId === t.taskId ? 'Link Copied' : 'Universal Link'}</span>
                             </button>
+                            {needsMoreInfo ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setResubmitTarget(t);
+                                  setResubmitTitle(t.title || '');
+                                  setResubmitDesc(t.description || '');
+                                  setResubmitBudget(String(t.budgetKes || ''));
+                                  setResubmitDeadline(t.deadline ? t.deadline.slice(0, 10) : '');
+                                  setResubmitMessage('');
+                                }}
+                                className="px-2.5 py-1 rounded-[7px] bg-[#1265c8] text-white font-semibold hover:bg-[#102b50] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                                <span>Update &amp; Resubmit</span>
+                              </button>
+                            ) : null}
                             {isEditable ? (
                               <button
                                 type="button"
@@ -4151,6 +4212,123 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
               </button>
             </div>
           </div>
+        </div>
+      ) : null}
+
+      {resubmitTarget ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!resubmitMessage.trim()) return;
+              setResubmitBusy(true);
+              setFeedback(null);
+              try {
+                await resubmitClientTaskBid(resubmitTarget.taskId, {
+                  title: resubmitTitle.trim() || undefined,
+                  description: resubmitDesc.trim() || undefined,
+                  budgetKes: resubmitBudget ? Math.round(Number(resubmitBudget)) : undefined,
+                  deadline: resubmitDeadline || undefined,
+                  responseMessage: resubmitMessage.trim(),
+                });
+                setFeedback({
+                  type: 'ok',
+                  text: `Bid "${resubmitTitle.trim() || resubmitTarget.title}" updated and resubmitted for admin review.`,
+                });
+                setResubmitTarget(null);
+              } catch (err) {
+                setFeedback({
+                  type: 'err',
+                  text: err instanceof Error ? err.message : 'Failed to resubmit bid.',
+                });
+              } finally {
+                setResubmitBusy(false);
+              }
+            }}
+            className="bg-white border border-[#dce5f0] rounded-[13px] w-full max-w-lg p-6 space-y-4 shadow-xl"
+          >
+            <div>
+              <h3 className="swas-heading-section text-[#172b46]">Update &amp; Resubmit Bid</h3>
+              {resubmitTarget.infoRequestMessage ? (
+                <p className="mt-2 rounded-[9px] bg-amber-50 border border-amber-200 px-3 py-2 text-[12px] text-[#8a5a00]">
+                  <strong>Admin note:</strong> {resubmitTarget.infoRequestMessage}
+                </p>
+              ) : null}
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#172b46] mb-1">Bid / Task Title</label>
+              <input
+                type="text"
+                required
+                value={resubmitTitle}
+                onChange={(e) => setResubmitTitle(e.target.value)}
+                className="w-full px-3 py-2 text-[13px] border border-[#dce5f0] rounded-[9px]"
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#172b46] mb-1">Updated Description</label>
+              <textarea
+                rows={4}
+                required
+                value={resubmitDesc}
+                onChange={(e) => setResubmitDesc(e.target.value)}
+                className="w-full px-3 py-2 text-[13px] border border-[#dce5f0] rounded-[9px]"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[12px] font-semibold text-[#172b46] mb-1">Budget (KES)</label>
+                <input
+                  type="number"
+                  min={50}
+                  required
+                  value={resubmitBudget}
+                  onChange={(e) => setResubmitBudget(e.target.value)}
+                  className="w-full px-3 py-2 text-[13px] border border-[#dce5f0] rounded-[9px] font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[12px] font-semibold text-[#172b46] mb-1">Deadline</label>
+                <input
+                  type="date"
+                  value={resubmitDeadline}
+                  onChange={(e) => setResubmitDeadline(e.target.value)}
+                  className="w-full px-3 py-2 text-[13px] border border-[#dce5f0] rounded-[9px]"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[12px] font-semibold text-[#172b46] mb-1">
+                Response to Admin (Required)
+              </label>
+              <textarea
+                rows={3}
+                required
+                minLength={3}
+                value={resubmitMessage}
+                onChange={(e) => setResubmitMessage(e.target.value)}
+                placeholder="Summarize the clarifications or updates you made..."
+                className="w-full px-3 py-2 text-[13px] border border-[#dce5f0] rounded-[9px]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#e1e8f2]">
+              <button
+                type="button"
+                disabled={resubmitBusy}
+                onClick={() => setResubmitTarget(null)}
+                className="px-4 py-2 text-[12px] font-semibold text-[#172b46] bg-[#f3f6fa] rounded-[9px] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={resubmitBusy || !resubmitMessage.trim()}
+                className="px-4 py-2 text-[12px] font-semibold text-white bg-[#1265c8] hover:bg-[#102b50] rounded-[9px] disabled:opacity-60 cursor-pointer"
+              >
+                {resubmitBusy ? 'Resubmitting...' : 'Resubmit for Review'}
+              </button>
+            </div>
+          </form>
         </div>
       ) : null}
 

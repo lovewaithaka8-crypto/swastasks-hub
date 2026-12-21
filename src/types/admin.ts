@@ -779,6 +779,15 @@ export interface TaskRecord {
   fundingReference?: string;
   publishedByUid?: string;
   publishedAt?: string;
+  clientBidStage?: string;
+  approvedBudgetKes?: number;
+  approvedByUid?: string;
+  approvedByEmail?: string;
+  approvedAt?: string;
+  rejectionReason?: string;
+  infoRequestMessage?: string;
+  infoResponseMessage?: string;
+  allocationNote?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -875,6 +884,10 @@ export interface AssignmentRecord {
   lastReassignedByEmail?: string;
   lastReassignedAt?: string;
   lastReassignmentReason?: string;
+  cancelledByUid?: string;
+  cancelledByEmail?: string;
+  cancelledAt?: string;
+  cancellationReason?: string;
   reviewedByUid?: string;
   reviewedAt?: string;
   reviewDeadlineAt?: string;

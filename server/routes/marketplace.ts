@@ -12,6 +12,7 @@ import {
   isApprovedAccountDoc,
   resolveCanonicalAccountStatus,
 } from '../services/workflowEngine.ts';
+import { resolveUnifiedBidStatus } from '../../src/lib/bidWorkflow.ts';
 import { verifyFirebaseIdToken } from '../firebaseAuth.ts';
 import {
   firestoreDeleteDoc,
@@ -627,6 +628,114 @@ marketplaceRouter.patch('/marketplace/tasks/:taskId', async (req, res: Response)
     res.status(500).json({
       error: err instanceof Error ? err.message : 'Failed to update task.',
     });
+  }
+});
+
+const resubmitClientBidSchema = z.object({
+  title: z.string().trim().min(2).max(200).optional(),
+  description: z.string().trim().min(5).max(5000).optional(),
+  category: z.string().trim().min(1).max(80).optional(),
+  budgetKes: z.number().min(50).max(50000000).optional(),
+  deadline: z.string().trim().max(64).optional(),
+  additionalInstructions: z.string().trim().max(3000).optional(),
+  responseMessage: z.string().trim().min(3).max(2000),
+  referenceAttachments: z.array(z.record(z.string(), z.unknown())).max(20).optional(),
+});
+
+marketplaceRouter.post('/marketplace/tasks/:taskId/resubmit', async (req, res: Response) => {
+  const authRes = await authenticateCaller(req, true);
+  if (!authRes.ok || !authRes.caller) {
+    res.status(authRes.ok ? 401 : authRes.status).json({ error: authRes.ok ? 'Unauthorized' : authRes.error });
+    return;
+  }
+  const caller = authRes.caller;
+  const taskId = String(req.params.taskId || '').trim();
+  if (!validateSafeId(taskId)) {
+    res.status(400).json({ error: 'Invalid task/bid ID.' });
+    return;
+  }
+  const parsed = resubmitClientBidSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid resubmission details.', details: parsed.error.flatten() });
+    return;
+  }
+
+  try {
+    const existing = await firestoreGetDoc('tasks', taskId, caller.idToken);
+    if (!existing) {
+      res.status(404).json({ error: 'Bid/task not found.' });
+      return;
+    }
+    if (String(existing.clientId || '') !== caller.uid) {
+      res.status(403).json({ error: 'You can only update and resubmit your own bids.' });
+      return;
+    }
+
+    const unified = resolveUnifiedBidStatus(existing);
+    if (unified !== 'More Information Required' && unified !== 'Draft') {
+      res.status(409).json({
+        error: `Cannot resubmit a bid in status "${unified}".`,
+        code: 'INVALID_BID_TRANSITION',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const d = parsed.data;
+    const patch: Record<string, unknown> = {
+      status: 'pending',
+      updatedAt: now,
+    };
+    if (d.title !== undefined) patch.title = d.title;
+    if (d.description !== undefined) patch.description = d.description;
+    if (d.category !== undefined) patch.category = d.category;
+    if (d.budgetKes !== undefined) {
+      const nextBudget = Math.round(d.budgetKes);
+      patch.budgetKes = nextBudget;
+      patch.remainingBalanceKes = Math.max(0, nextBudget - Number(existing.fundedAmountKes || 0));
+    }
+    if (d.deadline !== undefined) patch.deadline = d.deadline;
+    if (d.additionalInstructions !== undefined) patch.additionalInstructions = d.additionalInstructions;
+    if (d.referenceAttachments !== undefined) {
+      const safe = sanitizeReferenceAttachmentMeta(d.referenceAttachments);
+      if (safe.length > 0) patch.referenceAttachments = safe;
+    }
+
+    const updated = await firestorePatchFields('tasks', taskId, patch, caller.idToken);
+
+    await logTaskActivity({
+      taskId,
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorRole: 'client',
+      action: 'CLIENT_BID_RESUBMITTED',
+      summary: `${caller.fullName} resubmitted "${String(updated.title || existing.title)}": ${d.responseMessage}`,
+      metadata: {
+        previousStatus: unified,
+        responseMessage: d.responseMessage,
+      },
+      idToken: caller.idToken,
+    }).catch(() => undefined);
+
+    const ntfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+    await firestoreSetDoc(
+      'notifications',
+      ntfId,
+      {
+        notificationId: ntfId,
+        department: 'bids_assignments',
+        type: 'bid_update',
+        title: 'Client Bid Resubmitted',
+        message: `${caller.fullName} updated and resubmitted "${String(updated.title || existing.title)}".`,
+        read: false,
+        createdAt: now,
+      },
+      caller.idToken
+    ).catch(() => undefined);
+
+    res.json({ task: updated, unifiedStatus: resolveUnifiedBidStatus(updated) });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to resubmit bid.' });
   }
 });
 
