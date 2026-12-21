@@ -67,6 +67,22 @@ service firebase.storage {
       return isBootstrappedSuperAdmin() || hasActiveAdmin();
     }
 
+    function metaMatchesUid(key) {
+      return isSignedIn()
+        && resource != null
+        && resource.metadata != null
+        && key in resource.metadata
+        && resource.metadata[key] == request.auth.uid;
+    }
+
+    function reqMetaMatchesUid(key) {
+      return isSignedIn()
+        && request.resource != null
+        && request.resource.metadata != null
+        && key in request.resource.metadata
+        && request.resource.metadata[key] == request.auth.uid;
+    }
+
     function isActiveApprovedUser() {
       return isEmailVerified()
         && (
@@ -177,10 +193,10 @@ service firebase.storage {
       allow delete: if isOwner(uid) || isActiveAdminOrStaff();
     }
 
-    // 7. Marketplace Task Reference Documents — Authenticated approved users/admins read, owner/admin write (<= 25 MB)
+    // 7. Marketplace Task Reference Documents — Verified users/admins read briefs, owner/admin write (<= 25 MB)
     match /tasks/{taskId}/reference/{docId}/{fileName} {
-      allow read: if isActiveApprovedUser() || isActiveAdminOrStaff();
-      allow create: if (isActiveApprovedUser() || isActiveAdminOrStaff())
+      allow read: if isEmailVerified() || isActiveApprovedUser() || isActiveAdminOrStaff();
+      allow create: if (isActiveAdminOrStaff() || (isEmailVerified() && reqMetaMatchesUid('uploadedBy')))
         && isSafeDocumentContentType()
         && request.resource.size > 0
         && request.resource.size <= 25 * 1024 * 1024
@@ -189,10 +205,13 @@ service firebase.storage {
       allow delete: if isSuperAdmin();
     }
 
-    // 8. Proposal Supporting Documents — Approved users & active admins (<= 25 MB)
+    // 8. Proposal Supporting Documents — Strict uploader/participant/admin read, email-verified owner upload (<= 25 MB)
     match /proposals/{proposalId}/{docId}/{fileName} {
-      allow read: if isActiveApprovedUser() || isActiveAdminOrStaff();
-      allow create: if (isActiveApprovedUser() || isActiveAdminOrStaff())
+      allow read: if isActiveAdminOrStaff()
+        || metaMatchesUid('uploadedBy')
+        || metaMatchesUid('clientId')
+        || metaMatchesUid('workerUid');
+      allow create: if (isActiveAdminOrStaff() || (isEmailVerified() && reqMetaMatchesUid('uploadedBy')))
         && isSafeDocumentContentType()
         && request.resource.size > 0
         && request.resource.size <= 25 * 1024 * 1024
@@ -201,10 +220,13 @@ service firebase.storage {
       allow delete: if isSuperAdmin();
     }
 
-    // 9. Assignment Deliverables, Corrections & Dispute Evidence (<= 25 MB)
+    // 9. Assignment Deliverables, Corrections & Dispute Evidence — Strict uploader/participant/admin read, email-verified owner upload (<= 25 MB)
     match /assignments/{assignmentId}/{folder}/{docId}/{fileName} {
-      allow read: if isActiveApprovedUser() || isActiveAdminOrStaff();
-      allow create: if (isActiveApprovedUser() || isActiveAdminOrStaff())
+      allow read: if isActiveAdminOrStaff()
+        || metaMatchesUid('uploadedBy')
+        || metaMatchesUid('clientId')
+        || metaMatchesUid('workerUid');
+      allow create: if (isActiveAdminOrStaff() || (isEmailVerified() && reqMetaMatchesUid('uploadedBy')))
         && folder in ['submissions', 'evidence', 'revisions', 'messages']
         && isSafeDocumentContentType()
         && request.resource.size > 0
@@ -231,7 +253,7 @@ service firebase.storage {
     match /withdrawals/{uid}/{fileName} {
       allow read: if isOwner(uid) || isActiveAdminOrStaff();
       allow create: if isOwner(uid)
-        && isActiveApprovedUser()
+        && isEmailVerified()
         && isSafeDocumentContentType()
         && request.resource.size > 0
         && request.resource.size <= 15 * 1024 * 1024
@@ -240,11 +262,13 @@ service firebase.storage {
       allow delete: if isSuperAdmin();
     }
 
-    // 12. SWAS CONNECT Message Attachments (approved users + admins, <= 15 MB)
+    // 12. SWAS CONNECT Message Attachments — Strict owner/recipient/admin read, owner write (<= 15 MB)
     match /connect_attachments/{conversationId}/{uid}/{fileName} {
-      allow read: if isActiveApprovedUser() || isActiveAdminOrStaff();
+      allow read: if isOwner(uid)
+        || isActiveAdminOrStaff()
+        || metaMatchesUid('recipientUid');
       allow create: if isOwner(uid)
-        && (isActiveApprovedUser() || isActiveAdminOrStaff())
+        && (isEmailVerified() || isActiveAdminOrStaff())
         && isSafeDocumentContentType()
         && request.resource.size > 0
         && request.resource.size <= 15 * 1024 * 1024

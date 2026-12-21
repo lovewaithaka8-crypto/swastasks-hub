@@ -2967,6 +2967,13 @@ export async function uploadMarketplaceDocumentFile(params: {
     category: uploadCategory,
     storagePath,
     maxSizeBytes: params.maxSizeBytes || 25 * 1024 * 1024,
+    customMetadata: {
+      category,
+      taskId,
+      ...(assignmentId ? { assignmentId } : {}),
+      ...(proposalId ? { proposalId } : {}),
+      ...(submissionId ? { submissionId } : {}),
+    },
     onProgress: onProgress ? (snap) => onProgress(snap.percent) : undefined,
     onTaskCreated,
   });

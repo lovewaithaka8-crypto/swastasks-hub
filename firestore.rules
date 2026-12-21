@@ -178,11 +178,7 @@ service cloud.firestore {
     }
 
     function canAdminReadAssignmentsData(d) {
-      return isActiveAdminData(d) && (
-        isSuperRole(d)
-        || hasAnyDeptRaw(d, ['bids_assignments', 'finance_control', 'task_monitoring'])
-        || hasAnyActRaw(d, ['job.allocate', 'job.supervise', 'job.approve', 'job.fund', 'job.pay'])
-      );
+      return canAdminReadTasksData(d);
     }
 
     // --- Single-Lookup Entrypoint Helpers (<= 2 DB reads per evaluation) ---
@@ -254,7 +250,7 @@ service cloud.firestore {
     }
 
     function isAssignWorkerUser(asg) {
-      return asg.workerUid == request.auth.uid
+      return asg.get('workerUid', '') == request.auth.uid
         || ('teamMemberUids' in asg && asg.teamMemberUids is list && request.auth.uid in asg.teamMemberUids);
     }
 
@@ -1986,7 +1982,7 @@ service cloud.firestore {
     }
 
     match /assignments/{assignmentId} {
-      allow read: if (isSignedIn() && (existing().clientId == request.auth.uid || isAssignWorkerUser(existing())))
+      allow read: if (isSignedIn() && (existing().get('clientId', '') == request.auth.uid || isAssignWorkerUser(existing())))
         || canAdminReadAssignments();
       allow create, update: if isValidId(assignmentId) && isValidAssignment(incoming()) && (
         (resource == null && (canPublicCreateAssignment(incoming(), assignmentId) || canAllocateJob()))
@@ -2889,7 +2885,7 @@ service cloud.firestore {
     }
 
     match /task_assignments/{assignmentId} {
-      allow read: if (isSignedIn() && (existing().clientId == request.auth.uid || isAssignWorkerUser(existing())))
+      allow read: if (isSignedIn() && (existing().get('clientId', '') == request.auth.uid || isAssignWorkerUser(existing())))
         || canAdminReadAssignments();
       allow create, update: if isValidId(assignmentId) && isValidAssignment(incoming()) && (
         (resource == null && (canPublicCreateAssignment(incoming(), assignmentId) || canAllocateJob()))

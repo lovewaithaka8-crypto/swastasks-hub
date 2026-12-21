@@ -163,6 +163,7 @@ export function ClientMarketplaceWorkflow({
   const [subUrl, setSubUrl] = useState('');
   const [subFiles, setSubFiles] = useState<Array<{ docId: string; fileName: string }>>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [subBusy, setSubBusy] = useState(false);
 
   const proposalByBidId = useMemo(() => {
@@ -290,6 +291,7 @@ export function ClientMarketplaceWorkflow({
     const targetAsg = submittableAssignments.find((a) => a.assignmentId === selectedAsgId);
     if (!file || !targetAsg) return;
     setUploadingFile(true);
+    setUploadError(null);
     try {
       const res = await uploadMarketplaceDocumentFile({
         file,
@@ -303,7 +305,9 @@ export function ClientMarketplaceWorkflow({
       }
       onFeedback({ type: 'ok', text: `Attached "${file.name}".` });
     } catch (err) {
-      onFeedback({ type: 'err', text: err instanceof Error ? err.message : 'File upload failed.' });
+      const msg = err instanceof Error ? err.message : 'File upload failed.';
+      setUploadError(msg);
+      onFeedback({ type: 'err', text: msg });
     } finally {
       setUploadingFile(false);
       e.target.value = '';
@@ -866,6 +870,12 @@ export function ClientMarketplaceWorkflow({
                   />
                 </label>
               </div>
+              {uploadError ? (
+                <div className="flex items-start gap-2 rounded-lg border border-[#fecdd3] bg-[#fff1f2] px-3 py-2 text-[12px] text-[#b42318]">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{uploadError}</span>
+                </div>
+              ) : null}
               {subFiles.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
                   {subFiles.map((f) => (

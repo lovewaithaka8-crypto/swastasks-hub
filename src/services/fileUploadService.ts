@@ -246,6 +246,7 @@ export interface CentralizedUploadOptions {
   storagePath: string;
   fileId?: string;
   maxSizeBytes?: number;
+  customMetadata?: Record<string, string>;
   onProgress?: (snapshot: UploadProgressSnapshot) => void;
   onTaskCreated?: (cancel: () => void) => void;
   maxRetries?: number;
@@ -370,7 +371,7 @@ export function decodeFirebaseStorageError(
   let retryable = false;
 
   if (code === 'storage/bucket-not-found' || httpStatus === 404 || /"code"\s*:\s*404|Not Found/i.test(serverResponse)) {
-    userMessage = `Storage configuration error: Firebase Storage bucket "${bucket}" was not found (HTTP 404). Enable Storage in Firebase Console for project ${firebaseRuntimeConfig.projectId} and deploy storage.rules.`;
+    userMessage = `Storage configuration error: Firebase Storage bucket "${bucket}" was not found (HTTP 404). Enable Storage at https://console.firebase.google.com/project/${firebaseRuntimeConfig.projectId}/storage and deploy storage.rules.`;
   } else if (code === 'storage/unauthorized' || httpStatus === 403) {
     userMessage = 'Permission denied: Your account does not have permission to upload to this location. Verify your account is approved and signed in with the right role.';
   } else if (code === 'storage/unauthenticated' || httpStatus === 401) {
@@ -468,14 +469,24 @@ function runSingleResumableUpload(
   storagePath: string,
   file: File,
   mimeType: string,
+  extraMetadata?: Record<string, string>,
   onProgress?: (snapshot: UploadProgressSnapshot) => void,
   onTaskCreated?: (cancel: () => void) => void
 ): Promise<{ downloadUrl: string; fullPath: string }> {
   const storageRef = ref(storage, storagePath);
   return new Promise((resolve, reject) => {
+    const safeExtra: Record<string, string> = {};
+    if (extraMetadata) {
+      for (const [k, v] of Object.entries(extraMetadata)) {
+        if (k !== 'uploadedBy' && k !== 'originalName' && typeof v === 'string' && v.trim()) {
+          safeExtra[k] = v.trim().slice(0, 160);
+        }
+      }
+    }
     const task: UploadTask = uploadBytesResumable(storageRef, file, {
       contentType: mimeType,
       customMetadata: {
+        ...safeExtra,
         originalName: file.name.slice(0, 120),
         uploadedBy: auth.currentUser?.uid || 'unknown',
       },
@@ -584,6 +595,7 @@ export async function uploadPlatformFile(
         safePath,
         file,
         validated.mimeType,
+        options.customMetadata,
         onProgress,
         onTaskCreated
       );
