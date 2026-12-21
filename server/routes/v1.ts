@@ -7,7 +7,7 @@ import {
   getPaymentGatewayStatus,
   serverConfig,
 } from '../config.ts';
-import { verifyFirebaseIdToken } from '../firebaseAuth.ts';
+import { getAdminAuthStatus, verifyFirebaseIdToken } from '../firebaseAuth.ts';
 import {
   addClientInternalNote,
   getClientVerificationAndActivityHistory,
@@ -696,6 +696,7 @@ v1Router.get('/platform/status', async (_req, res: Response) => {
     storageMessage = 'Storage bucket is not configured.';
   }
 
+  const adminAuthStatus = getAdminAuthStatus();
   res.json({
     service: 'SWAS TASKS – Central Control Centre API',
     status: firestoreReachable && storageReachable ? 'operational' : 'degraded',
@@ -712,6 +713,8 @@ v1Router.get('/platform/status', async (_req, res: Response) => {
       storageReachable,
       storageHttpStatus,
       storageMessage,
+      adminAuthConfigured: adminAuthStatus.configured,
+      adminAuthMode: adminAuthStatus.mode,
     },
   });
 });

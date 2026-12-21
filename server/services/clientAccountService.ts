@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import { getAuth, type UserRecord } from 'firebase-admin/auth';
-import { getAdminApp } from '../firebaseAuth.ts';
+import { getAuth, type Auth, type UserRecord } from 'firebase-admin/auth';
+import { getAdminApp, getAdminAuthStatus, hasAdminIamCredentials } from '../firebaseAuth.ts';
 import {
   firestoreGetDoc,
   firestorePatchFields,
@@ -39,6 +39,30 @@ export interface VerificationEmailDispatchRecord {
   initiatedByRole: string;
   firebaseEmailVerifiedAtAttempt: boolean;
   createdAt: string;
+}
+
+function getAdminAuthClientOrError():
+  | { ok: true; auth: Auth }
+  | { ok: false; code: string; message: string; iamRequired: boolean; httpStatus: number } {
+  const status = getAdminAuthStatus();
+  if (!hasAdminIamCredentials()) {
+    const detail =
+      status.mode === 'invalid_credential' && status.error
+        ? `Firebase Admin credentials could not be loaded: ${status.error} Fix FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY (or FIREBASE_SERVICE_ACCOUNT_JSON) in Vercel Environment Variables and redeploy.`
+        : 'Firebase Admin Auth credentials are not configured on this server runtime. Set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY (or FIREBASE_SERVICE_ACCOUNT_JSON) in Vercel Environment Variables and grant roles/firebaseauth.admin to that service account.';
+    return {
+      ok: false,
+      code: status.mode === 'invalid_credential' ? 'app/invalid-credential' : 'auth/missing-credentials',
+      message: detail,
+      iamRequired: true,
+      httpStatus: 503,
+    };
+  }
+  try {
+    return { ok: true, auth: getAuth(getAdminApp()) };
+  } catch (err) {
+    return { ok: false, ...classifyFirebaseAdminAuthError(err) };
+  }
 }
 
 function classifyFirebaseAdminAuthError(err: unknown): {
@@ -103,9 +127,12 @@ export async function getLiveFirebaseAuthUser(
   | { ok: true; user: LiveFirebaseAuthSnapshot }
   | { ok: false; code: string; message: string; iamRequired: boolean; httpStatus: number }
 > {
+  const client = getAdminAuthClientOrError();
+  if (!client.ok) {
+    return client;
+  }
   try {
-    const auth = getAuth(getAdminApp());
-    const record = await auth.getUser(uid);
+    const record = await client.auth.getUser(uid);
     return { ok: true, user: mapUserRecord(record) };
   } catch (err) {
     return { ok: false, ...classifyFirebaseAdminAuthError(err) };
@@ -407,8 +434,37 @@ export async function resendClientFirebaseVerificationEmail(params: {
 
   // 3. Generate fresh Firebase email verification action link using Admin SDK (kept strictly server-side!)
   let actionLink: string;
+  const authClient = getAdminAuthClientOrError();
+  if (!authClient.ok) {
+    await appendClientAuditEvent({
+      idToken: params.admin.idToken,
+      admin: params.admin,
+      action: 'RESEND_FIREBASE_VERIFICATION_EMAIL',
+      clientId: params.clientId,
+      result: 'failed',
+      reason: params.reason || 'Firebase Admin Auth unavailable',
+      metadata: {
+        targetUid,
+        recipientEmail: authUser.email,
+        status: 'failed',
+        errorCode: authClient.code,
+        detail: authClient.message,
+      },
+    });
+    return {
+      ok: false,
+      httpStatus: authClient.httpStatus,
+      sent: false,
+      alreadyVerified: false,
+      emailVerified: false,
+      status: 'failed',
+      provider: 'firebase_admin_auth',
+      message: authClient.message,
+      iamRequired: authClient.iamRequired,
+    };
+  }
   try {
-    actionLink = await getAuth(getAdminApp()).generateEmailVerificationLink(authUser.email, {
+    actionLink = await authClient.auth.generateEmailVerificationLink(authUser.email, {
       url: `${OFFICIAL_PLATFORM_URL}/verify-email`,
       handleCodeInApp: false,
     });
@@ -600,8 +656,20 @@ export async function sendClientPasswordResetEmail(params: {
   }
 
   let resetLink: string;
+  const resetAuthClient = getAdminAuthClientOrError();
+  if (!resetAuthClient.ok) {
+    return {
+      ok: false,
+      httpStatus: resetAuthClient.httpStatus,
+      sent: false,
+      status: 'failed',
+      provider: 'firebase_admin_auth',
+      message: resetAuthClient.message,
+      iamRequired: resetAuthClient.iamRequired,
+    };
+  }
   try {
-    resetLink = await getAuth(getAdminApp()).generatePasswordResetLink(authRes.user.email, {
+    resetLink = await resetAuthClient.auth.generatePasswordResetLink(authRes.user.email, {
       url: `${OFFICIAL_PLATFORM_URL}/login`,
       handleCodeInApp: false,
     });

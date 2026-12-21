@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getFirestore } from 'firebase-admin/firestore';
-import { getAdminApp } from '../firebaseAuth.ts';
+import { getAdminApp, hasAdminIamCredentials } from '../firebaseAuth.ts';
 import {
   firebaseConfig,
   getGatewayEnvCapabilities,
@@ -97,6 +97,9 @@ function getDatabaseId(): string {
 }
 
 function tryGetAdminFirestore() {
+  if (!hasAdminIamCredentials()) {
+    return null;
+  }
   try {
     const app = getAdminApp();
     return getFirestore(app, getDatabaseId());
