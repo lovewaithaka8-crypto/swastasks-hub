@@ -2057,11 +2057,42 @@ export async function fundAdminJob(
   });
 }
 
+export interface EligibleAllocationAccount {
+  uid: string;
+  email: string;
+  fullName: string;
+  username: string;
+  accountType: 'client' | 'worker' | 'hybrid';
+  status: string;
+  accountStatus: string;
+  verificationStatus: string;
+  emailVerified: boolean;
+  source: 'users' | 'clients';
+}
+
+export async function searchEligibleAllocationAccounts(
+  role: 'worker' | 'client',
+  q = '',
+  limit = 25
+): Promise<{
+  role: 'worker' | 'client';
+  query: string;
+  count: number;
+  accounts: EligibleAllocationAccount[];
+}> {
+  const params = new URLSearchParams();
+  params.set('role', role);
+  if (q.trim()) params.set('q', q.trim());
+  params.set('limit', String(limit));
+  return apiFetch(`/api/v1/admin/accounts/eligible?${params.toString()}`);
+}
+
 export async function allocateAdminJob(
   taskId: string,
   payload: {
     allocationType: 'individual' | 'team';
     workerUid: string;
+    clientUid?: string;
     teamName?: string;
     teamMembers?: TeamMemberAllocation[];
     agreedAmountKes?: number;

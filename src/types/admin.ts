@@ -872,6 +872,8 @@ export interface AssignmentRecord {
   allocatedAt?: string;
   reassignmentCount?: number;
   lastReassignedByUid?: string;
+  lastReassignedByEmail?: string;
+  lastReassignedAt?: string;
   lastReassignmentReason?: string;
   reviewedByUid?: string;
   reviewedAt?: string;

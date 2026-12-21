@@ -38,11 +38,13 @@ import {
   resolveDisputeRecord,
   reviewBidDecision,
   reviewWorkSubmission,
+  searchEligibleAllocationAccounts,
   subscribeCollection,
   submitWorkspaceReview,
   superviseAdminAssignment,
   triggerDeadlineRemindersApi,
   updateAssignmentStatus,
+  type EligibleAllocationAccount,
   type WorkerWorkloadRow,
 } from '../../services/firestoreService';
 import type {
@@ -92,6 +94,289 @@ function formatArrangementLabel(arr?: PaymentArrangement): string {
   return 'After Completion & Approval';
 }
 
+function isLocalAccountEligible(
+  doc: Record<string, unknown> | null | undefined,
+  role: 'client' | 'worker',
+  source: 'users' | 'clients' = 'users'
+): boolean {
+  if (!doc) return false;
+  if (doc.authDisabled === true) return false;
+  const rawStatus = String(doc.status || '').trim().toLowerCase();
+  if (rawStatus !== 'active') return false;
+  const rawAcctStatus = String(doc.accountStatus || '').trim().toUpperCase();
+  if (rawAcctStatus && rawAcctStatus !== 'ACTIVE' && rawAcctStatus !== 'APPROVED') return false;
+  const rawVerif = String(doc.verificationStatus || '').trim().toLowerCase();
+  if (rawVerif === 'rejected') return false;
+  if (!(doc.emailVerified === true || rawVerif === 'verified')) return false;
+  const rawType = String(doc.accountType || doc.role || '').trim().toLowerCase();
+  const effectiveType =
+    rawType === 'hybrid'
+      ? 'hybrid'
+      : rawType === 'client' || rawType === 'worker'
+      ? rawType
+      : source === 'clients'
+      ? 'client'
+      : '';
+  return role === 'client'
+    ? effectiveType === 'client' || effectiveType === 'hybrid'
+    : effectiveType === 'worker' || effectiveType === 'hybrid';
+}
+
+function toLocalEligibleAccount(
+  doc: Record<string, unknown>,
+  role: 'client' | 'worker',
+  source: 'users' | 'clients' = 'users'
+): EligibleAllocationAccount {
+  const uid = String(doc.uid || doc.ownerUid || doc.clientId || '').trim();
+  const email = String(doc.email || '').trim().toLowerCase();
+  const fullName = String(
+    doc.fullName || doc.name || doc.companyName || doc.businessName || email || uid
+  ).trim();
+  const explicitUsername = typeof doc.username === 'string' ? doc.username.trim() : '';
+  const username = explicitUsername
+    ? explicitUsername.replace(/^@+/, '').toLowerCase()
+    : email.includes('@')
+    ? email.split('@')[0].trim().toLowerCase()
+    : uid;
+  const rawType = String(doc.accountType || doc.role || '').trim().toLowerCase();
+  const accountType: 'client' | 'worker' | 'hybrid' =
+    rawType === 'hybrid'
+      ? 'hybrid'
+      : rawType === 'client' || rawType === 'worker'
+      ? rawType
+      : role;
+  const rawVerif = String(doc.verificationStatus || '').trim().toLowerCase();
+  const emailVerified = doc.emailVerified === true || rawVerif === 'verified';
+  return {
+    uid,
+    email,
+    fullName,
+    username,
+    accountType,
+    status: String(doc.status || '').trim().toLowerCase(),
+    accountStatus: String(doc.accountStatus || 'APPROVED').trim().toUpperCase(),
+    verificationStatus: rawVerif || (emailVerified ? 'verified' : 'unverified'),
+    emailVerified,
+    source,
+  };
+}
+
+function matchesLocalAccountSearch(acct: EligibleAllocationAccount, rawQuery: string): boolean {
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return true;
+  const qNoAt = q.startsWith('@') ? q.slice(1) : q;
+  return (
+    acct.fullName.toLowerCase().includes(q) ||
+    acct.email.toLowerCase().includes(q) ||
+    acct.username.toLowerCase().includes(qNoAt) ||
+    acct.uid.toLowerCase().includes(q)
+  );
+}
+
+interface VerifiedAccountSelectorProps {
+  label: string;
+  role: 'worker' | 'client';
+  localAccounts: EligibleAllocationAccount[];
+  selectedAccount: EligibleAllocationAccount | null;
+  onSelect: (account: EligibleAllocationAccount | null) => void;
+  placeholder: string;
+  required?: boolean;
+  excludeUids?: string[];
+  workloadRows?: WorkerWorkloadRow[];
+  helperText?: string;
+  keepOpenOnSelectClear?: boolean;
+}
+
+function VerifiedAccountSelector({
+  label,
+  role,
+  localAccounts,
+  selectedAccount,
+  onSelect,
+  placeholder,
+  required = false,
+  excludeUids = [],
+  workloadRows = [],
+  helperText,
+  keepOpenOnSelectClear = false,
+}: VerifiedAccountSelectorProps) {
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [remoteAccounts, setRemoteAccounts] = useState<EligibleAllocationAccount[]>([]);
+  const [remoteFallbackNote, setRemoteFallbackNote] = useState('');
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleOutside = (evt: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(evt.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setRemoteFallbackNote('');
+      try {
+        const res = await searchEligibleAllocationAccounts(role, query, 25);
+        if (!cancelled) {
+          setRemoteAccounts(res.accounts || []);
+        }
+      } catch {
+        if (!cancelled) {
+          setRemoteAccounts([]);
+          setRemoteFallbackNote('Showing locally synced verified accounts.');
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, query, role]);
+
+  const mergedOptions = useMemo(() => {
+    const excluded = new Set(excludeUids);
+    const byUid = new Map<string, EligibleAllocationAccount>();
+    // Local eligible accounts provide immediate feedback; remote backend results take precedence.
+    for (const acct of localAccounts) {
+      if (excluded.has(acct.uid)) continue;
+      if (!matchesLocalAccountSearch(acct, query)) continue;
+      byUid.set(acct.uid, acct);
+    }
+    for (const acct of remoteAccounts) {
+      if (excluded.has(acct.uid)) continue;
+      if (!matchesLocalAccountSearch(acct, query)) continue;
+      byUid.set(acct.uid, acct);
+    }
+    return Array.from(byUid.values())
+      .sort((a, b) => a.fullName.localeCompare(b.fullName))
+      .slice(0, 30);
+  }, [localAccounts, remoteAccounts, excludeUids, query]);
+
+  return (
+    <div ref={containerRef} className="relative">
+      <label className="block typo-label text-[#172B46] mb-1">
+        {label}
+        {required ? <span className="text-[#D34552] ml-0.5">*</span> : null}
+      </label>
+
+      {selectedAccount && !keepOpenOnSelectClear ? (
+        <div className="p-2.5 rounded-md border border-emerald-200 bg-emerald-50/60 flex items-start justify-between gap-2">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#172B46]">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#15966B] shrink-0" />
+              <span className="truncate">{selectedAccount.fullName}</span>
+              <span className="font-normal text-[#75869D]">@{selectedAccount.username}</span>
+            </div>
+            <p className="text-[11px] text-[#42556f] truncate">{selectedAccount.email}</p>
+            <p className="text-[10px] text-[#75869D] font-mono truncate">
+              UID: {selectedAccount.uid} · {selectedAccount.accountType} · {selectedAccount.verificationStatus}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              onSelect(null);
+              setQuery('');
+              setOpen(true);
+            }}
+            className="text-[11px] font-medium text-[#1265C8] hover:underline shrink-0"
+          >
+            Change
+          </button>
+        </div>
+      ) : (
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 text-[#75869D] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={query}
+            onFocus={() => setOpen(true)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setOpen(true);
+            }}
+            placeholder={placeholder}
+            className="w-full pl-8 pr-8 py-2 typo-input border border-slate-300 rounded-md bg-white"
+            aria-label={label}
+          />
+          {loading ? (
+            <RefreshCw className="w-3.5 h-3.5 text-[#1265C8] animate-spin absolute right-2.5 top-1/2 -translate-y-1/2" />
+          ) : query ? (
+            <button
+              type="button"
+              onClick={() => setQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#75869D] hover:text-[#172B46]"
+              aria-label="Clear search"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          ) : null}
+
+          {open ? (
+            <div className="absolute z-30 mt-1 w-full bg-white border border-slate-200 rounded-md shadow-lg max-h-60 overflow-y-auto">
+              {remoteFallbackNote ? (
+                <div className="px-3 py-1.5 text-[11px] text-[#B7791F] bg-amber-50 border-b border-amber-100">
+                  {remoteFallbackNote}
+                </div>
+              ) : null}
+              {mergedOptions.length === 0 ? (
+                <div className="px-3 py-3 text-xs text-[#75869D]">
+                  {loading
+                    ? 'Searching verified accounts...'
+                    : 'No verified eligible accounts match this search.'}
+                </div>
+              ) : (
+                mergedOptions.map((acct) => {
+                  const row =
+                    role === 'worker' ? workloadRows.find((r) => r.uid === acct.uid) : undefined;
+                  return (
+                    <button
+                      key={acct.uid}
+                      type="button"
+                      onClick={() => {
+                        onSelect(acct);
+                        if (keepOpenOnSelectClear) {
+                          setQuery('');
+                        }
+                        setOpen(false);
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-[#E9F2FF] border-b border-slate-100 last:border-b-0 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[#172B46] truncate">
+                          {acct.fullName} · <span className="font-normal text-[#75869D]">@{acct.username}</span>
+                        </span>
+                        <span className="text-[10px] font-medium text-[#15966B] shrink-0">
+                          {acct.verificationStatus}
+                          {row ? ` · ${row.activeCount} active` : ''}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-[#75869D] truncate">
+                        {acct.email} · {acct.accountType}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          ) : null}
+        </div>
+      )}
+      {helperText ? <p className="mt-1 text-[11px] text-[#75869D]">{helperText}</p> : null}
+    </div>
+  );
+}
+
 export function BidsAssignmentsView({
   subId,
   onSelectSub,
@@ -123,7 +408,10 @@ export function BidsAssignmentsView({
   // Allocate Job State
   const [allocTaskId, setAllocTaskId] = useState('');
   const [allocType, setAllocType] = useState<'individual' | 'team'>('individual');
+  const [allocClientUid, setAllocClientUid] = useState('');
+  const [allocClientAccount, setAllocClientAccount] = useState<EligibleAllocationAccount | null>(null);
   const [allocWorkerUid, setAllocWorkerUid] = useState('');
+  const [allocWorkerAccount, setAllocWorkerAccount] = useState<EligibleAllocationAccount | null>(null);
   const [allocTeamName, setAllocTeamName] = useState('');
   const [allocTeamMembers, setAllocTeamMembers] = useState<TeamMemberAllocation[]>([]);
   const [allocAgreedKes, setAllocAgreedKes] = useState('');
@@ -139,6 +427,7 @@ export function BidsAssignmentsView({
   const [reassignTarget, setReassignTarget] = useState<AssignmentRecord | null>(null);
   const [reassignType, setReassignType] = useState<'individual' | 'team'>('individual');
   const [reassignWorkerUid, setReassignWorkerUid] = useState('');
+  const [reassignWorkerAccount, setReassignWorkerAccount] = useState<EligibleAllocationAccount | null>(null);
   const [reassignTeamName, setReassignTeamName] = useState('');
   const [reassignReason, setReassignReason] = useState('');
   const [reassignBusy, setReassignBusy] = useState(false);
@@ -187,11 +476,39 @@ export function BidsAssignmentsView({
 
   const activeWorkers = useMemo(
     () =>
-      users.filter(
-        (u) => u.status === 'active' && (u.accountType === 'worker' || u.accountType === 'hybrid')
+      users.filter((u) =>
+        isLocalAccountEligible(u as unknown as Record<string, unknown>, 'worker', 'users')
       ),
     [users]
   );
+
+  const eligibleWorkerAccounts = useMemo<EligibleAllocationAccount[]>(
+    () =>
+      activeWorkers.map((u) =>
+        toLocalEligibleAccount(u as unknown as Record<string, unknown>, 'worker', 'users')
+      ),
+    [activeWorkers]
+  );
+
+  const eligibleClientAccounts = useMemo<EligibleAllocationAccount[]>(() => {
+    const byUid = new Map<string, EligibleAllocationAccount>();
+    const seenUserUids = new Set<string>();
+    for (const u of users) {
+      if (!u.uid) continue;
+      seenUserUids.add(u.uid);
+      const doc = u as unknown as Record<string, unknown>;
+      if (!isLocalAccountEligible(doc, 'client', 'users')) continue;
+      byUid.set(u.uid, toLocalEligibleAccount(doc, 'client', 'users'));
+    }
+    for (const c of clients) {
+      const uid = c.ownerUid || c.clientId;
+      if (!uid || seenUserUids.has(uid) || byUid.has(uid)) continue;
+      const doc = c as unknown as Record<string, unknown>;
+      if (!isLocalAccountEligible(doc, 'client', 'clients')) continue;
+      byUid.set(uid, toLocalEligibleAccount(doc, 'client', 'clients'));
+    }
+    return Array.from(byUid.values()).sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }, [users, clients]);
 
   const fallbackWorkload = useMemo<WorkerWorkloadRow[]>(() => {
     const walletMap = new Map<string, WalletRecord>();
@@ -377,6 +694,8 @@ export function BidsAssignmentsView({
 
   const handleSelectAllocTask = (taskId: string) => {
     setAllocTaskId(taskId);
+    setAllocClientUid('');
+    setAllocClientAccount(null);
     const t = tasks.find((item) => item.taskId === taskId);
     if (!t) return;
     setAllocAgreedKes(String(t.budgetKes || 0));
@@ -390,17 +709,23 @@ export function BidsAssignmentsView({
       setAllocType('team');
       setAllocTeamName(t.assignedTeamName || '');
     }
+    if (t.clientId) {
+      const matchedClient = eligibleClientAccounts.find((c) => c.uid === t.clientId);
+      if (matchedClient) {
+        setAllocClientUid(matchedClient.uid);
+        setAllocClientAccount(matchedClient);
+      }
+    }
   };
 
-  const handleAddTeamMember = (uid: string) => {
-    const worker = activeWorkers.find((w) => w.uid === uid);
-    if (!worker) return;
-    if (allocTeamMembers.some((m) => m.uid === uid)) return;
+  const handleAddTeamMember = (account: EligibleAllocationAccount) => {
+    if (!account.uid) return;
+    if (allocTeamMembers.some((m) => m.uid === account.uid)) return;
     setAllocTeamMembers((prev) => [
       ...prev,
       {
-        uid: worker.uid,
-        name: worker.fullName,
+        uid: account.uid,
+        name: account.fullName,
         role: prev.length === 0 ? 'Team Lead' : 'Contributor',
         sharePercent: prev.length === 0 ? 100 : 25,
       },
@@ -413,7 +738,8 @@ export function BidsAssignmentsView({
     setFeedback(null);
     setAllocBusy(true);
     try {
-      const lead = activeWorkers.find((w) => w.uid === allocWorkerUid);
+      const lead =
+        allocWorkerAccount || eligibleWorkerAccounts.find((w) => w.uid === allocWorkerUid) || null;
       let finalMembers: TeamMemberAllocation[] = [];
       if (allocType === 'team') {
         const list = [...allocTeamMembers];
@@ -431,6 +757,7 @@ export function BidsAssignmentsView({
       const res = await allocateAdminJob(allocTaskId, {
         allocationType: allocType,
         workerUid: allocWorkerUid,
+        clientUid: allocClientUid || undefined,
         teamName: allocType === 'team' ? allocTeamName.trim() || undefined : undefined,
         teamMembers: allocType === 'team' ? finalMembers : undefined,
         agreedAmountKes: allocAgreedKes ? Math.round(Number(allocAgreedKes)) : undefined,
@@ -448,6 +775,10 @@ export function BidsAssignmentsView({
         text: `Job allocated to ${res.assignment.workerName} (${res.assignment.assignmentId}).`,
       });
       setAllocTaskId('');
+      setAllocClientUid('');
+      setAllocClientAccount(null);
+      setAllocWorkerUid('');
+      setAllocWorkerAccount(null);
       setAllocTeamName('');
       setAllocTeamMembers([]);
       setAllocNote('');
@@ -465,7 +796,10 @@ export function BidsAssignmentsView({
     setFeedback(null);
     setReassignBusy(true);
     try {
-      const targetWorker = activeWorkers.find((w) => w.uid === reassignWorkerUid);
+      const targetWorker =
+        reassignWorkerAccount ||
+        eligibleWorkerAccounts.find((w) => w.uid === reassignWorkerUid) ||
+        null;
       const res = await reassignAdminAssignment(reassignTarget.assignmentId, {
         workerUid: reassignWorkerUid,
         allocationType: reassignType,
@@ -483,6 +817,8 @@ export function BidsAssignmentsView({
         }.`,
       });
       setReassignTarget(null);
+      setReassignWorkerUid('');
+      setReassignWorkerAccount(null);
       setReassignReason('');
       void loadWorkload();
     } catch (err) {
@@ -1067,27 +1403,33 @@ export function BidsAssignmentsView({
                   </select>
                 </div>
 
-                <div>
-                  <label className="block typo-label text-[#172B46] mb-1">
-                    {allocType === 'team' ? 'Team Lead Worker' : 'Assigned Worker'}
-                  </label>
-                  <select
-                    required
-                    value={allocWorkerUid}
-                    onChange={(e) => setAllocWorkerUid(e.target.value)}
-                    className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
-                  >
-                    <option value="">Select active worker...</option>
-                    {activeWorkers.map((w) => {
-                      const row = workloadRows.find((r) => r.uid === w.uid);
-                      return (
-                        <option key={w.uid} value={w.uid}>
-                          {w.fullName} — {row ? `${row.activeCount} active` : '0 active'} ({w.email})
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
+                <VerifiedAccountSelector
+                  label="Client Account (Optional Override)"
+                  role="client"
+                  localAccounts={eligibleClientAccounts}
+                  selectedAccount={allocClientAccount}
+                  onSelect={(acct) => {
+                    setAllocClientAccount(acct);
+                    setAllocClientUid(acct?.uid || '');
+                  }}
+                  placeholder="Search verified client by name, @username, or email..."
+                  helperText="Only email-verified, approved, active client or hybrid accounts appear. Leave blank to keep the job's existing client."
+                />
+
+                <VerifiedAccountSelector
+                  label={allocType === 'team' ? 'Team Lead Worker' : 'Assigned Worker'}
+                  role="worker"
+                  required
+                  localAccounts={eligibleWorkerAccounts}
+                  selectedAccount={allocWorkerAccount}
+                  onSelect={(acct) => {
+                    setAllocWorkerAccount(acct);
+                    setAllocWorkerUid(acct?.uid || '');
+                  }}
+                  workloadRows={workloadRows}
+                  placeholder="Search verified worker by name, @username, or email..."
+                  helperText="Only email-verified, approved, active worker or hybrid accounts are eligible."
+                />
 
                 <div>
                   <label className="block typo-label text-[#172B46] mb-1">Agreed Amount (KES)</label>
@@ -1114,28 +1456,19 @@ export function BidsAssignmentsView({
                           className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
                         />
                       </div>
-                      <div>
-                        <label className="block typo-label text-[#172B46] mb-1">Add Team Member</label>
-                        <div className="flex gap-2">
-                          <select
-                            defaultValue=""
-                            onChange={(e) => {
-                              if (e.target.value) {
-                                handleAddTeamMember(e.target.value);
-                                e.target.value = '';
-                              }
-                            }}
-                            className="flex-1 px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
-                          >
-                            <option value="">+ Add worker to team...</option>
-                            {activeWorkers.map((w) => (
-                              <option key={w.uid} value={w.uid}>
-                                {w.fullName}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
+                      <VerifiedAccountSelector
+                        label="Add Verified Team Member"
+                        role="worker"
+                        localAccounts={eligibleWorkerAccounts}
+                        selectedAccount={null}
+                        keepOpenOnSelectClear
+                        excludeUids={allocTeamMembers.map((m) => m.uid)}
+                        workloadRows={workloadRows}
+                        onSelect={(acct) => {
+                          if (acct) handleAddTeamMember(acct);
+                        }}
+                        placeholder="Search verified worker to add..."
+                      />
                     </div>
 
                     {allocTeamMembers.length > 0 ? (
@@ -1343,6 +1676,13 @@ export function BidsAssignmentsView({
                                 )}
                                 {a.reassignmentCount ? ` · Reassigned ${a.reassignmentCount}x` : ''}
                               </p>
+                              {a.allocatedByEmail || a.lastReassignedByEmail ? (
+                                <p className="text-[11px] text-[#75869D]">
+                                  {a.lastReassignedByEmail
+                                    ? `Last reassigned by ${a.lastReassignedByEmail}`
+                                    : `Allocated by ${a.allocatedByEmail}`}
+                                </p>
+                              ) : null}
                             </td>
                             <td className="px-4 py-3 typo-meta">
                               <p className="font-medium text-[#172B46] tabular-nums">
@@ -1381,7 +1721,8 @@ export function BidsAssignmentsView({
                                   onClick={() => {
                                     setReassignTarget(a);
                                     setReassignType(a.allocationType === 'team' ? 'team' : 'individual');
-                                    setReassignWorkerUid(activeWorkers[0]?.uid || a.workerUid);
+                                    setReassignWorkerUid('');
+                                    setReassignWorkerAccount(null);
                                     setReassignTeamName(a.teamName || '');
                                   }}
                                   className="text-xs font-medium text-[#1265C8] hover:underline"
@@ -2502,7 +2843,8 @@ export function BidsAssignmentsView({
                               onClick={() => {
                                 setReassignTarget(a);
                                 setReassignType(a.allocationType === 'team' ? 'team' : 'individual');
-                                setReassignWorkerUid(activeWorkers[0]?.uid || a.workerUid);
+                                setReassignWorkerUid('');
+                                setReassignWorkerAccount(null);
                                 setReassignTeamName(a.teamName || '');
                               }}
                               className="text-xs font-medium text-[#1265C8] hover:underline"
@@ -2629,21 +2971,20 @@ export function BidsAssignmentsView({
                 />
               </div>
             ) : null}
-            <div>
-              <label className="block typo-label text-[#172B46] mb-1">New Assigned Worker / Lead</label>
-              <select
-                required
-                value={reassignWorkerUid}
-                onChange={(e) => setReassignWorkerUid(e.target.value)}
-                className="w-full px-3 py-2 typo-input border border-slate-300 rounded-md bg-white"
-              >
-                {activeWorkers.map((w) => (
-                  <option key={w.uid} value={w.uid}>
-                    {w.fullName} ({w.email})
-                  </option>
-                ))}
-              </select>
-            </div>
+            <VerifiedAccountSelector
+              label="New Assigned Worker / Lead"
+              role="worker"
+              required
+              localAccounts={eligibleWorkerAccounts}
+              selectedAccount={reassignWorkerAccount}
+              onSelect={(acct) => {
+                setReassignWorkerAccount(acct);
+                setReassignWorkerUid(acct?.uid || '');
+              }}
+              workloadRows={workloadRows}
+              placeholder="Search verified worker by name, @username, or email..."
+              helperText="Unverified, pending, suspended, restricted, rejected, or banned accounts cannot be selected."
+            />
             <div>
               <label className="block typo-label text-[#172B46] mb-1">
                 Mandatory Reassignment Reason
@@ -2661,14 +3002,18 @@ export function BidsAssignmentsView({
             <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
               <button
                 type="button"
-                onClick={() => setReassignTarget(null)}
+                onClick={() => {
+                  setReassignTarget(null);
+                  setReassignWorkerUid('');
+                  setReassignWorkerAccount(null);
+                }}
                 className="px-4 py-2 typo-button text-[#172B46] bg-slate-100 rounded-md"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={reassignBusy || reassignReason.trim().length < 3}
+                disabled={reassignBusy || !reassignWorkerUid || reassignReason.trim().length < 3}
                 className="px-4 py-2 typo-button text-white bg-[#1265C8] hover:bg-[#102B50] rounded-md disabled:opacity-60"
               >
                 {reassignBusy ? 'Reassigning...' : 'Confirm Reassignment'}

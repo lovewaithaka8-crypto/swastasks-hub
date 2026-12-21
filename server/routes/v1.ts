@@ -141,6 +141,13 @@ import {
   recordWorkflowAudit,
   resolveCanonicalAccountStatus,
 } from '../services/workflowEngine.ts';
+import {
+  getAllocationIneligibilityReason,
+  matchesAccountSearch,
+  toEligibleAccountSummary,
+  type AllocationRole,
+  type EligibleAccountSummary,
+} from '../services/accountEligibility.ts';
 import { normalizeInternationalPhone } from '../../src/lib/phone.ts';
 
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|apikey|api_key|credential|privatekey|private_key|refresh_token)/i;
@@ -4707,6 +4714,7 @@ const teamMemberSchema = z.object({
 const allocateJobSchema = z.object({
   allocationType: z.enum(['individual', 'team']).default('individual'),
   workerUid: z.string().trim().min(1).max(128),
+  clientUid: z.string().trim().min(1).max(128).optional(),
   teamName: z.string().trim().max(140).optional().default(''),
   teamMembers: z.array(teamMemberSchema).max(20).optional().default([]),
   agreedAmountKes: z.number().min(50).max(50000000).optional(),
@@ -4717,6 +4725,78 @@ const allocateJobSchema = z.object({
   deadline: z.string().trim().max(64).optional(),
   note: z.string().trim().max(500).optional(),
 });
+
+v1Router.get(
+  '/admin/accounts/eligible',
+  requireAdminAuth,
+  requireJobPermission('job.allocate'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const rawRole = String(req.query.role || '').trim().toLowerCase();
+    if (rawRole !== 'worker' && rawRole !== 'client') {
+      res.status(400).json({
+        error: 'Invalid role query parameter. Use role=worker or role=client.',
+        code: 'INVALID_ROLE',
+      });
+      return;
+    }
+    const role: AllocationRole = rawRole;
+    const query = String(req.query.q || '').trim().slice(0, 120);
+    const parsedLimit = Number.parseInt(String(req.query.limit || '25'), 10);
+    const limit = Number.isFinite(parsedLimit)
+      ? Math.max(1, Math.min(100, parsedLimit))
+      : 25;
+
+    try {
+      const [userDocs, clientDocs] = await Promise.all([
+        firestoreListCollection('users', req.admin!.idToken, 500),
+        role === 'client'
+          ? firestoreListCollection('clients', req.admin!.idToken, 500).catch(() => [])
+          : Promise.resolve([]),
+      ]);
+
+      const byUid = new Map<string, EligibleAccountSummary>();
+      // Track every UID present in `users` so an ineligible `users/{uid}` (e.g., suspended/pending)
+      // cannot be bypassed by a stale record in `clients/{uid}`.
+      const seenUserUids = new Set<string>();
+
+      for (const doc of userDocs) {
+        const uid = String(doc.uid || doc.id || '').trim();
+        if (!uid) continue;
+        seenUserUids.add(uid);
+        if (getAllocationIneligibilityReason(doc, role, 'users') !== null) continue;
+        const summary = toEligibleAccountSummary(doc, role, 'users');
+        if (!matchesAccountSearch(summary, query)) continue;
+        byUid.set(uid, summary);
+      }
+
+      if (role === 'client') {
+        for (const doc of clientDocs) {
+          const uid = String(doc.ownerUid || doc.clientId || doc.id || '').trim();
+          if (!uid || seenUserUids.has(uid) || byUid.has(uid)) continue;
+          if (getAllocationIneligibilityReason(doc, 'client', 'clients') !== null) continue;
+          const summary = toEligibleAccountSummary(doc, 'client', 'clients');
+          if (!matchesAccountSearch(summary, query)) continue;
+          byUid.set(uid, summary);
+        }
+      }
+
+      const accounts = Array.from(byUid.values())
+        .sort((a, b) => a.fullName.localeCompare(b.fullName))
+        .slice(0, limit);
+
+      res.json({
+        role,
+        query,
+        count: accounts.length,
+        accounts,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to load eligible accounts.',
+      });
+    }
+  }
+);
 
 v1Router.post(
   '/admin/jobs/:taskId/allocate',
@@ -4735,22 +4815,66 @@ v1Router.post(
     }
 
     const d = parsed.data;
+    if (d.clientUid && !validateSafeId(d.clientUid)) {
+      res.status(400).json({ error: 'Invalid client UID.', code: 'CLIENT_NOT_ELIGIBLE' });
+      return;
+    }
+
     try {
-      const [taskDoc, leadWorkerDoc] = await Promise.all([
+      const [taskDoc, leadWorkerDoc, selectedClientUserDoc, selectedClientDoc] = await Promise.all([
         firestoreGetDoc('tasks', taskId, req.admin!.idToken),
         firestoreGetDoc('users', d.workerUid, req.admin!.idToken),
+        d.clientUid
+          ? firestoreGetDoc('users', d.clientUid, req.admin!.idToken)
+          : Promise.resolve(null),
+        d.clientUid
+          ? firestoreGetDoc('clients', d.clientUid, req.admin!.idToken).catch(() => null)
+          : Promise.resolve(null),
       ]);
       if (!taskDoc) {
         res.status(404).json({ error: 'Job not found.' });
         return;
       }
-      if (!leadWorkerDoc || leadWorkerDoc.status !== 'active') {
-        res.status(400).json({ error: 'Selected lead worker account does not exist or is not active.' });
+
+      const leadIneligibility = getAllocationIneligibilityReason(leadWorkerDoc, 'worker', 'users');
+      if (leadIneligibility) {
+        res.status(400).json({
+          error: leadIneligibility,
+          code: 'WORKER_NOT_ELIGIBLE',
+          workerUid: d.workerUid,
+          reason: leadIneligibility,
+        });
         return;
       }
-      if (leadWorkerDoc.accountType === 'client') {
-        res.status(400).json({ error: 'Cannot allocate worker assignment to a client-only account.' });
-        return;
+      const verifiedLeadWorkerDoc = leadWorkerDoc!;
+
+      let resolvedClientId = String(taskDoc.clientId || 'platform_swas');
+      let resolvedClientName = String(taskDoc.clientName || 'SWAS TASKS');
+      if (d.clientUid) {
+        // Prefer users/{uid} when present so an ineligible users record cannot be bypassed by clients/{uid}.
+        const clientSourceDoc = selectedClientUserDoc || selectedClientDoc;
+        const clientSourceCol = selectedClientUserDoc ? 'users' : 'clients';
+        const clientIneligibility = getAllocationIneligibilityReason(
+          clientSourceDoc,
+          'client',
+          clientSourceCol
+        );
+        if (clientIneligibility) {
+          res.status(400).json({
+            error: clientIneligibility,
+            code: 'CLIENT_NOT_ELIGIBLE',
+            clientUid: d.clientUid,
+            reason: clientIneligibility,
+          });
+          return;
+        }
+        const verifiedClientSummary = toEligibleAccountSummary(
+          clientSourceDoc!,
+          'client',
+          clientSourceCol
+        );
+        resolvedClientId = d.clientUid;
+        resolvedClientName = verifiedClientSummary.fullName;
       }
 
       const validatedTeamMembers: { uid: string; name: string; role?: string; sharePercent?: number }[] = [];
@@ -4758,23 +4882,36 @@ v1Router.post(
       if (d.allocationType === 'team') {
         const rawMembers = d.teamMembers.length > 0
           ? d.teamMembers
-          : [{ uid: d.workerUid, name: String(leadWorkerDoc.fullName || leadWorkerDoc.email), role: 'Team Lead', sharePercent: 100 }];
+          : [{ uid: d.workerUid, name: String(verifiedLeadWorkerDoc.fullName || verifiedLeadWorkerDoc.email), role: 'Team Lead', sharePercent: 100 }];
 
         for (const m of rawMembers) {
-          if (!validateSafeId(m.uid)) continue;
+          if (!validateSafeId(m.uid)) {
+            res.status(400).json({
+              error: `Invalid team member UID (${m.uid}).`,
+              code: 'WORKER_NOT_ELIGIBLE',
+              memberUid: m.uid,
+            });
+            return;
+          }
           const memberDoc =
             m.uid === d.workerUid
-              ? leadWorkerDoc
+              ? verifiedLeadWorkerDoc
               : await firestoreGetDoc('users', m.uid, req.admin!.idToken).catch(() => null);
-          if (!memberDoc || memberDoc.status !== 'active') {
-            res.status(400).json({ error: `Team member ${m.name} (${m.uid}) is not an active worker.` });
+          const memberIneligibility = getAllocationIneligibilityReason(memberDoc, 'worker', 'users');
+          if (memberIneligibility) {
+            res.status(400).json({
+              error: `Team member ${m.name} (${m.uid}): ${memberIneligibility}`,
+              code: 'WORKER_NOT_ELIGIBLE',
+              memberUid: m.uid,
+              reason: memberIneligibility,
+            });
             return;
           }
           if (!teamMemberUids.includes(m.uid)) {
             teamMemberUids.push(m.uid);
             validatedTeamMembers.push({
               uid: m.uid,
-              name: String(memberDoc.fullName || m.name),
+              name: String(memberDoc!.fullName || memberDoc!.email || m.name),
               ...(m.role ? { role: m.role } : {}),
               ...(m.sharePercent !== undefined ? { sharePercent: m.sharePercent } : {}),
             });
@@ -4784,7 +4921,7 @@ v1Router.post(
           teamMemberUids.unshift(d.workerUid);
           validatedTeamMembers.unshift({
             uid: d.workerUid,
-            name: String(leadWorkerDoc.fullName || d.workerUid),
+            name: String(verifiedLeadWorkerDoc.fullName || verifiedLeadWorkerDoc.email || d.workerUid),
             role: 'Team Lead',
           });
         }
@@ -4843,9 +4980,9 @@ v1Router.post(
           taskId,
           taskTitle: String(taskDoc.title || 'Managed Job'),
           workerUid: d.workerUid,
-          workerName: String(leadWorkerDoc.fullName || leadWorkerDoc.email),
-          clientId: String(taskDoc.clientId || 'platform_swas'),
-          clientName: String(taskDoc.clientName || 'SWAS TASKS'),
+          workerName: String(verifiedLeadWorkerDoc.fullName || verifiedLeadWorkerDoc.email),
+          clientId: resolvedClientId,
+          clientName: resolvedClientName,
           agreedAmountKes,
           status: 'active',
           ...(deadline ? { deadline } : {}),
@@ -4887,6 +5024,7 @@ v1Router.post(
       await appendAuditLog(req, 'admin', 'JOB_ALLOCATED', `assignments/${assignmentId}`, 'success', {
         taskId,
         workerUid: d.workerUid,
+        ...(d.clientUid ? { clientUid: d.clientUid } : {}),
         allocationType: d.allocationType,
         teamMemberCount: teamMemberUids.length,
         agreedAmountKes,
@@ -4895,7 +5033,7 @@ v1Router.post(
         note: d.note || '',
       });
 
-      const notifyTargets = d.allocationType === 'team' ? validatedTeamMembers : [{ uid: d.workerUid, name: String(leadWorkerDoc.fullName || 'Worker') }];
+      const notifyTargets = d.allocationType === 'team' ? validatedTeamMembers : [{ uid: d.workerUid, name: String(verifiedLeadWorkerDoc.fullName || 'Worker') }];
       for (const target of notifyTargets) {
         const ntfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
         await firestoreSetDoc(
@@ -4914,10 +5052,10 @@ v1Router.post(
         ).catch(() => undefined);
       }
 
-      if (typeof leadWorkerDoc.email === 'string') {
-        const workerName = String(leadWorkerDoc.fullName || 'Worker');
+      if (typeof verifiedLeadWorkerDoc.email === 'string') {
+        const workerName = String(verifiedLeadWorkerDoc.fullName || 'Worker');
         void triggerAutomaticWorkflowEmail({
-          toEmail: leadWorkerDoc.email,
+          toEmail: verifiedLeadWorkerDoc.email,
           recipientName: workerName,
           recipientUid: d.workerUid,
           recipientType: 'worker',
@@ -4991,20 +5129,29 @@ v1Router.post(
         res.status(409).json({ error: 'Settled/completed assignments cannot be reassigned.' });
         return;
       }
-      if (!newWorkerDoc || newWorkerDoc.status !== 'active') {
-        res.status(400).json({ error: 'Target worker account does not exist or is not active.' });
+      const workerIneligibility = getAllocationIneligibilityReason(newWorkerDoc, 'worker', 'users');
+      if (workerIneligibility) {
+        res.status(400).json({
+          error: workerIneligibility,
+          code: 'WORKER_NOT_ELIGIBLE',
+          workerUid: parsed.data.workerUid,
+          reason: workerIneligibility,
+        });
         return;
       }
+      const verifiedNewWorkerDoc = newWorkerDoc!;
 
       const prevWorkerUid = String(existing.workerUid || '');
       const now = new Date().toISOString();
       const allocType = parsed.data.allocationType || (existing.allocationType as 'individual' | 'team' | 'client_bid') || 'individual';
       const updates: Record<string, unknown> = {
         workerUid: parsed.data.workerUid,
-        workerName: String(newWorkerDoc.fullName || newWorkerDoc.email),
+        workerName: String(verifiedNewWorkerDoc.fullName || verifiedNewWorkerDoc.email),
         allocationType: allocType === 'team' ? 'team' : 'individual',
         reassignmentCount: Number(existing.reassignmentCount || 0) + 1,
         lastReassignedByUid: req.admin!.uid,
+        lastReassignedByEmail: req.admin!.email,
+        lastReassignedAt: now,
         lastReassignmentReason: parsed.data.reason.trim(),
         allocatedByUid: req.admin!.uid,
         allocatedByEmail: req.admin!.email,
@@ -5015,13 +5162,56 @@ v1Router.post(
       };
 
       if (allocType === 'team') {
-        const members =
+        const rawMembers =
           parsed.data.teamMembers && parsed.data.teamMembers.length > 0
             ? parsed.data.teamMembers
-            : [{ uid: parsed.data.workerUid, name: String(newWorkerDoc.fullName || newWorkerDoc.email), role: 'Team Lead', sharePercent: 100 }];
+            : [{ uid: parsed.data.workerUid, name: String(verifiedNewWorkerDoc.fullName || verifiedNewWorkerDoc.email), role: 'Team Lead', sharePercent: 100 }];
+        const validatedMembers: { uid: string; name: string; role?: string; sharePercent?: number }[] = [];
+        const validatedUids: string[] = [];
+        for (const m of rawMembers) {
+          if (!validateSafeId(m.uid)) {
+            res.status(400).json({
+              error: `Invalid team member UID (${m.uid}).`,
+              code: 'WORKER_NOT_ELIGIBLE',
+              memberUid: m.uid,
+            });
+            return;
+          }
+          const memberDoc =
+            m.uid === parsed.data.workerUid
+              ? verifiedNewWorkerDoc
+              : await firestoreGetDoc('users', m.uid, req.admin!.idToken).catch(() => null);
+          const memberIneligibility = getAllocationIneligibilityReason(memberDoc, 'worker', 'users');
+          if (memberIneligibility) {
+            res.status(400).json({
+              error: `Team member ${m.name} (${m.uid}): ${memberIneligibility}`,
+              code: 'WORKER_NOT_ELIGIBLE',
+              memberUid: m.uid,
+              reason: memberIneligibility,
+            });
+            return;
+          }
+          if (!validatedUids.includes(m.uid)) {
+            validatedUids.push(m.uid);
+            validatedMembers.push({
+              uid: m.uid,
+              name: String(memberDoc!.fullName || memberDoc!.email || m.name),
+              ...(m.role ? { role: m.role } : {}),
+              ...(m.sharePercent !== undefined ? { sharePercent: m.sharePercent } : {}),
+            });
+          }
+        }
+        if (!validatedUids.includes(parsed.data.workerUid)) {
+          validatedUids.unshift(parsed.data.workerUid);
+          validatedMembers.unshift({
+            uid: parsed.data.workerUid,
+            name: String(verifiedNewWorkerDoc.fullName || verifiedNewWorkerDoc.email || parsed.data.workerUid),
+            role: 'Team Lead',
+          });
+        }
         updates.teamName = parsed.data.teamName || String(existing.teamName || 'Assigned Team');
-        updates.teamMemberUids = Array.from(new Set([parsed.data.workerUid, ...members.map((m) => m.uid)]));
-        updates.teamMembers = members;
+        updates.teamMemberUids = validatedUids;
+        updates.teamMembers = validatedMembers;
       } else {
         updates.teamMemberUids = [];
         updates.teamMembers = [];
@@ -5071,10 +5261,10 @@ v1Router.post(
         req.admin!.idToken
       ).catch(() => undefined);
 
-      if (typeof newWorkerDoc.email === 'string') {
-        const workerName = String(newWorkerDoc.fullName || 'Worker');
+      if (typeof verifiedNewWorkerDoc.email === 'string') {
+        const workerName = String(verifiedNewWorkerDoc.fullName || 'Worker');
         void triggerAutomaticWorkflowEmail({
-          toEmail: newWorkerDoc.email,
+          toEmail: verifiedNewWorkerDoc.email,
           recipientName: workerName,
           recipientUid: parsed.data.workerUid,
           recipientType: 'worker',
