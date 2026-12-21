@@ -1297,8 +1297,19 @@ export function BidsAssignmentsView({
       onConfirm: async (reason) => {
         setFeedback(null);
         try {
-          await reviewWorkSubmission(adminProfile, sub.submissionId, nextStatus, reason);
-          setFeedback({ type: 'ok', text: `Submission ${sub.submissionId} updated to ${nextStatus}.` });
+          const res = await reviewWorkSubmission(adminProfile, sub.submissionId, nextStatus, reason);
+          const wc = res && 'walletCredit' in res ? res.walletCredit : undefined;
+          let text = `Submission ${sub.submissionId} updated to ${nextStatus}.`;
+          if (nextStatus === 'approved' && wc) {
+            if (wc.status === 'credited') {
+              text = `Submission approved and KES ${Number(wc.amountKes || 0).toLocaleString()} credited automatically to wallet (Ref: ${wc.providerRef || wc.transactionId}).`;
+            } else if (wc.status === 'already_credited') {
+              text = `Submission approved. Wallet was already credited earlier (Ref: ${wc.providerRef || wc.transactionId}).`;
+            } else {
+              text = `Submission approved, but automatic wallet credit failed: ${wc.error || 'Retry from Finance Control.'}`;
+            }
+          }
+          setFeedback({ type: 'ok', text });
         } catch (err) {
           setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Submission review failed' });
         } finally {
@@ -1321,7 +1332,7 @@ export function BidsAssignmentsView({
       title: `${label} · ${taskTitle}`,
       description:
         decision === 'approve'
-          ? 'Confirm final Administrative QA approval. This marks the assignment & job Completed/Approved, triggers any referral bonus, and unlocks Finance Control payout release.'
+          ? 'Confirm final Administrative QA approval. This marks the assignment & job Completed/Approved, automatically credits the approved fee to the recipient SWAS wallet, and triggers any referral bonus.'
           : 'Provide clear quality notes for the worker and client before returning this submission.',
       danger: decision === 'reject',
       requireReason,
@@ -1334,13 +1345,20 @@ export function BidsAssignmentsView({
             decision,
             notes: reason.trim() || undefined,
           });
-          setFeedback({
-            type: 'ok',
-            text:
-              decision === 'approve'
-                ? `Final Admin QA approved (${res.assignmentStatus}). Job completed and payout unlocked in Finance Control.`
-                : `Admin review recorded (${res.assignmentStatus.replace(/_/g, ' ')}).`,
-          });
+          const wc = res.walletCredit;
+          let okText = `Admin review recorded (${res.assignmentStatus.replace(/_/g, ' ')}).`;
+          if (decision === 'approve') {
+            if (wc?.status === 'credited') {
+              okText = `Final Admin QA approved. KES ${Number(wc.amountKes || 0).toLocaleString()} credited automatically to wallet (Ref: ${wc.providerRef || wc.transactionId}).`;
+            } else if (wc?.status === 'already_credited') {
+              okText = `Final Admin QA approved. Wallet already credited (Ref: ${wc.providerRef || wc.transactionId}).`;
+            } else if (wc?.status === 'failed') {
+              okText = `Final Admin QA approved, but auto-credit needs retry in Finance Control: ${wc.error || 'Retry required.'}`;
+            } else {
+              okText = `Final Admin QA approved (${res.assignmentStatus}).`;
+            }
+          }
+          setFeedback({ type: 'ok', text: okText });
         } catch (err) {
           setFeedback({
             type: 'err',

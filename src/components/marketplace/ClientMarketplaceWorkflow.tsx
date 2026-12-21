@@ -9,6 +9,7 @@ import {
   Play,
   Send,
   Upload,
+  Wallet,
   X,
 } from 'lucide-react';
 import {
@@ -918,6 +919,33 @@ export function ClientMarketplaceWorkflow({
                   <strong>Admin Review:</strong> {s.reviewerNote}
                 </p>
               ) : null}
+              {s.status === 'approved' ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  {s.walletCreditStatus === 'credited' ? (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#15966b] bg-[#eaf8f2] border border-[#bce8d4] rounded px-2 py-0.5">
+                      <Wallet className="w-3.5 h-3.5" />
+                      Wallet Automatically Credited
+                      {s.walletCreditRef ? ` · Ref ${s.walletCreditRef}` : ''}
+                    </span>
+                  ) : s.walletCreditStatus === 'credit_failed' ? (
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#b7791f] bg-[#fef7e6] border border-[#f6dfa2] rounded px-2 py-0.5">
+                      <Clock className="w-3.5 h-3.5" />
+                      Credit Pending Admin Retry
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-[#5b6d85]">Awaiting wallet credit settlement</span>
+                  )}
+                  {s.walletCreditStatus === 'credited' ? (
+                    <button
+                      type="button"
+                      onClick={() => onSwitchTab('withdraw')}
+                      className="text-[12px] font-semibold text-[#1265c8] hover:underline cursor-pointer"
+                    >
+                      Withdraw Funds →
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           ))}
           {mySubmissions.length === 0 ? (
@@ -934,23 +962,55 @@ export function ClientMarketplaceWorkflow({
       <div className="swas-card rounded-[13px] p-4">
         <h3 className="text-[15px] font-bold text-[#172b46]">Completed Tasks (Approved Work)</h3>
         <p className="text-[12px] text-[#5b6d85]">
-          Tasks whose submissions were reviewed and approved by an administrator.
+          Tasks whose submissions were reviewed and approved by an administrator. Approved payments are credited automatically to your SWAS wallet.
         </p>
       </div>
       <div className="space-y-3">
-        {completedList.map((a) => (
-          <div key={a.assignmentId} className="swas-card rounded-[13px] p-5 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h4 className="text-[14px] font-bold text-[#172b46]">{a.taskTitle || a.taskId}</h4>
-              <p className="swas-meta">
-                Approved Price: {formatKes(a.agreedAmountKes)} · Completed {formatDateTime(a.completedAt || a.updatedAt)}
-              </p>
+        {completedList.map((a) => {
+          const isCredited = a.walletCreditStatus === 'credited' || Boolean(a.finalTxId);
+          const isCreditFailed = a.walletCreditStatus === 'credit_failed';
+          return (
+            <div key={a.assignmentId} className="swas-card rounded-[13px] p-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-1">
+                <h4 className="text-[14px] font-bold text-[#172b46]">{a.taskTitle || a.taskId}</h4>
+                <p className="swas-meta">
+                  Approved Fee: {formatKes(a.walletCreditAmountKes || a.agreedAmountKes)} · Completed{' '}
+                  {formatDateTime(a.completedAt || a.updatedAt)}
+                </p>
+                {isCredited ? (
+                  <p className="text-[12px] text-[#15966b] font-medium flex items-center gap-1.5">
+                    <Wallet className="w-3.5 h-3.5" />
+                    Credited to SWAS Wallet{a.walletCreditRef ? ` · Ref ${a.walletCreditRef}` : ''}
+                  </p>
+                ) : isCreditFailed ? (
+                  <p className="text-[12px] text-[#b7791f] font-medium flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    Approved — Wallet Credit Pending Finance Retry
+                  </p>
+                ) : (
+                  <p className="text-[12px] text-[#5b6d85] flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    Approved — Awaiting Wallet Credit Settlement
+                  </p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {isCredited ? (
+                  <button
+                    type="button"
+                    onClick={() => onSwitchTab('withdraw')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[8px] swas-btn-primary text-[12px] font-semibold cursor-pointer"
+                  >
+                    <Wallet className="w-3.5 h-3.5" /> Withdraw Funds
+                  </button>
+                ) : null}
+                <span className="px-2.5 py-1 rounded border text-[11px] font-semibold bg-[#eaf8f2] text-[#15966b] border-[#bce8d4] flex items-center gap-1">
+                  <FileCheck2 className="w-3.5 h-3.5" /> Completed
+                </span>
+              </div>
             </div>
-            <span className="px-2.5 py-1 rounded border text-[11px] font-semibold bg-[#eaf8f2] text-[#15966b] border-[#bce8d4] flex items-center gap-1">
-              <FileCheck2 className="w-3.5 h-3.5" /> Completed
-            </span>
-          </div>
-        ))}
+          );
+        })}
         {completedList.length === 0 ? (
           <div className="swas-card rounded-[13px] p-10 text-center swas-desc flex flex-col items-center gap-2">
             <CheckCircle2 className="w-6 h-6 text-[#94a3b8]" />

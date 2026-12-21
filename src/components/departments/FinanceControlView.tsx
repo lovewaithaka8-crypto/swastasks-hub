@@ -8,6 +8,7 @@ import {
   FileBarChart2,
   Mail,
   Printer,
+  RefreshCw,
   Search,
   ShieldCheck,
   Wallet,
@@ -21,6 +22,7 @@ import {
   fetchAdminPaymentTransactions,
   fundAdminJob,
   releaseAssignmentPayment,
+  retryAssignmentAutoCredit,
   reviewWithdrawalRequest,
   toggleTransactionReconciled,
 } from '../../services/firestoreService';
@@ -130,6 +132,7 @@ export function FinanceControlView({
   const [payoutRef, setPayoutRef] = useState('');
   const [payoutNote, setPayoutNote] = useState('');
   const [payoutBusy, setPayoutBusy] = useState(false);
+  const [retryingCreditId, setRetryingCreditId] = useState<string | null>(null);
 
   const [confirmState, setConfirmState] = useState<{
     open: boolean;
@@ -357,6 +360,65 @@ export function FinanceControlView({
       });
     } finally {
       setPayoutBusy(false);
+    }
+  };
+
+  const approvedAutoCreditAssignments = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return assignments
+      .filter((a) => {
+        const isApproved =
+          a.supervisionStatus === 'approved' ||
+          a.status === 'approved' ||
+          a.status === 'completed';
+        const needsAttention =
+          a.walletCreditStatus === 'credit_failed' ||
+          a.walletCreditStatus === 'pending_credit' ||
+          (isApproved && !a.finalTxId && Number(a.agreedAmountKes || 0) > Number(a.advancePaidKes || 0) + Number(a.finalPaidKes || 0));
+        const isCredited = a.walletCreditStatus === 'credited';
+        if (!needsAttention && !isCredited) return false;
+        if (!q) return true;
+        return [
+          a.assignmentId,
+          a.taskId,
+          a.taskTitle || '',
+          a.workerName || '',
+          a.workerUid || '',
+          a.walletCreditRef || '',
+          a.walletCreditTxId || '',
+        ]
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) => {
+        const aFailed = a.walletCreditStatus === 'credit_failed' ? 0 : a.walletCreditStatus === 'credited' ? 2 : 1;
+        const bFailed = b.walletCreditStatus === 'credit_failed' ? 0 : b.walletCreditStatus === 'credited' ? 2 : 1;
+        if (aFailed !== bFailed) return aFailed - bFailed;
+        return String(b.walletCreditedAt || b.approvedAt || b.updatedAt || '').localeCompare(
+          String(a.walletCreditedAt || a.approvedAt || a.updatedAt || '')
+        );
+      });
+  }, [assignments, search]);
+
+  const handleRetryAutoCredit = async (assignment: AssignmentRecord) => {
+    setFeedback(null);
+    setRetryingCreditId(assignment.assignmentId);
+    try {
+      const res = await retryAssignmentAutoCredit(assignment.assignmentId);
+      setFeedback({
+        type: 'ok',
+        text: `Wallet credited automatically (${formatKes(Number(res.walletCredit.amountKes || 0))}, Ref: ${
+          res.walletCredit.providerRef || res.walletCredit.transactionId || 'verified'
+        }).`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to retry automatic wallet credit.',
+      });
+    } finally {
+      setRetryingCreditId(null);
     }
   };
 
@@ -704,6 +766,104 @@ export function FinanceControlView({
               className="flex-1 typo-input text-[#172B46] focus:outline-none"
             />
           </div>
+
+          {approvedAutoCreditAssignments.length > 0 ? (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="typo-card-heading text-[#172B46]">
+                    Automatic Task Approval Wallet Credits ({approvedAutoCreditAssignments.length})
+                  </h2>
+                  <p className="typo-meta text-[#75869D]">
+                    Approved tasks auto-credit the recipient&apos;s SWAS wallet once without duplicates. Failed credits retain approval and can be retried safely.
+                  </p>
+                </div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full typo-table">
+                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Task / Recipient</th>
+                      <th className="px-4 py-3 font-medium">Reference / Tx</th>
+                      <th className="px-4 py-3 font-medium text-right">Amount</th>
+                      <th className="px-4 py-3 font-medium">Credit Status</th>
+                      <th className="px-4 py-3 font-medium text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {approvedAutoCreditAssignments.slice(0, 20).map((a) => {
+                      const parentTask = taskById.get(a.taskId);
+                      const creditAmt =
+                        a.walletCreditAmountKes ||
+                        Math.max(
+                          0,
+                          Number(a.agreedAmountKes || parentTask?.budgetKes || 0) -
+                            Number(a.advancePaidKes || 0) -
+                            Number(a.finalPaidKes || 0)
+                        );
+                      const isCredited = a.walletCreditStatus === 'credited';
+                      const isFailed = a.walletCreditStatus === 'credit_failed';
+                      return (
+                        <tr key={`ac_${a.assignmentId}`} className="hover:bg-slate-50">
+                          <td className="px-4 py-3">
+                            <p className="font-medium text-[#172B46]">{a.taskTitle || a.assignmentId}</p>
+                            <p className="typo-small text-[#75869D]">
+                              {a.workerName || a.workerUid}
+                              {a.allocationType === 'client_bid' ? ' · Client Bidder' : ''}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 font-mono typo-meta text-[#1265C8]">
+                            <p>{a.walletCreditRef || '—'}</p>
+                            {a.walletCreditTxId ? (
+                              <p className="typo-small text-[#75869D]">{a.walletCreditTxId}</p>
+                            ) : null}
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums font-medium text-[#172B46]">
+                            {formatKes(creditAmt)}
+                          </td>
+                          <td className="px-4 py-3">
+                            {isCredited ? (
+                              <span className="text-[11px] font-semibold text-[#15966B]">
+                                Credited {a.walletCreditedAt ? `· ${new Date(a.walletCreditedAt).toLocaleDateString()}` : ''}
+                              </span>
+                            ) : isFailed ? (
+                              <div>
+                                <span className="text-[11px] font-semibold text-[#C63D3D]">Credit Failed</span>
+                                {a.walletCreditError ? (
+                                  <p className="text-[11px] text-[#75869D] max-w-[260px] truncate" title={a.walletCreditError}>
+                                    {a.walletCreditError}
+                                  </p>
+                                ) : null}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] font-semibold text-[#B7791F]">Pending Auto-Credit</span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {!isCredited && canPayJob ? (
+                              <button
+                                type="button"
+                                disabled={retryingCreditId === a.assignmentId}
+                                onClick={() => void handleRetryAutoCredit(a)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[7px] bg-[#1265C8] text-white text-[12px] font-semibold hover:bg-[#0f54a8] cursor-pointer disabled:opacity-50"
+                              >
+                                <RefreshCw className={`w-3.5 h-3.5 ${retryingCreditId === a.assignmentId ? 'animate-spin' : ''}`} />
+                                {retryingCreditId === a.assignmentId ? 'Crediting...' : 'Retry Auto-Credit'}
+                              </button>
+                            ) : isCredited ? (
+                              <span className="text-[11px] text-[#75869D]">Verified</span>
+                            ) : (
+                              <span className="text-[11px] text-[#75869D]">Requires job.pay</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
 
           <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
@@ -1223,6 +1383,64 @@ export function FinanceControlView({
               className="flex-1 typo-input text-[#172B46] focus:outline-none"
             />
           </div>
+
+          {subId === 'transactions' && approvedAutoCreditAssignments.length > 0 ? (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2">
+                <h2 className="typo-card-heading text-[#172B46]">
+                  Automatic Task Approval Credits ({approvedAutoCreditAssignments.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => onSelectSub('advance_balance_payouts')}
+                  className="text-[12px] font-semibold text-[#1265C8] hover:underline cursor-pointer"
+                >
+                  Open Payout &amp; Retry Queue
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full typo-table">
+                  <thead className="bg-[#F3F6FA] text-[#75869D] text-left">
+                    <tr>
+                      <th className="px-4 py-2.5 font-medium">Task / Recipient</th>
+                      <th className="px-4 py-2.5 font-medium">Reference</th>
+                      <th className="px-4 py-2.5 font-medium text-right">Amount</th>
+                      <th className="px-4 py-2.5 font-medium">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {approvedAutoCreditAssignments.slice(0, 10).map((a) => {
+                      const isCredited = a.walletCreditStatus === 'credited';
+                      const isFailed = a.walletCreditStatus === 'credit_failed';
+                      return (
+                        <tr key={`tx_ac_${a.assignmentId}`} className="hover:bg-slate-50">
+                          <td className="px-4 py-2.5">
+                            <p className="font-medium text-[#172B46]">{a.taskTitle || a.assignmentId}</p>
+                            <p className="typo-small text-[#75869D]">{a.workerName || a.workerUid}</p>
+                          </td>
+                          <td className="px-4 py-2.5 font-mono typo-meta text-[#1265C8]">
+                            {a.walletCreditRef || '—'}
+                          </td>
+                          <td className="px-4 py-2.5 text-right tabular-nums font-medium text-[#15966B]">
+                            {formatKes(Number(a.walletCreditAmountKes || a.agreedAmountKes || 0))}
+                          </td>
+                          <td className="px-4 py-2.5">
+                            {isCredited ? (
+                              <span className="text-[11px] font-semibold text-[#15966B]">Wallet Credited</span>
+                            ) : isFailed ? (
+                              <span className="text-[11px] font-semibold text-[#C63D3D]">Retry Needed</span>
+                            ) : (
+                              <span className="text-[11px] font-semibold text-[#B7791F]">Pending Credit</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
 
           {subId === 'transactions' && filteredPaymentTransactions.length > 0 ? (
             <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">

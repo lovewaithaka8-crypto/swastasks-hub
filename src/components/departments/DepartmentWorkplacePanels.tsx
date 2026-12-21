@@ -4,15 +4,20 @@ import {
   Briefcase,
   Building2,
   CheckCircle2,
+  ClipboardCheck,
   ClipboardList,
+  FolderOpen,
+  HelpCircle,
   History,
   KeyRound,
   Lock,
   LogOut,
+  Mail,
   MessageSquare,
   Send,
   Settings,
   ShieldAlert,
+  UserCog,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -35,6 +40,7 @@ import type {
   WithdrawalRequest,
 } from '../../types/admin';
 import { EmptyState } from '../common/EmptyState';
+import { NamedIconNav, type NamedIconNavItem } from '../common/NamedIconNav';
 import { StatusText } from '../common/StatusText';
 import { SupportPortalView } from '../common/SupportPortalView';
 import { DepartmentInvitationsPanel } from './DepartmentInvitationsPanel';
@@ -325,25 +331,75 @@ export function DepartmentWorkplacePanels({
     ).length;
   }, [invitations, department]);
 
-  const tabs: { id: WorkplaceTab; label: string; count?: number }[] = [
-    { id: 'operations', label: 'Department Operations' },
-    ...(canViewEmail ? [{ id: 'email' as WorkplaceTab, label: 'Department Email' }] : []),
-    { id: 'drive', label: 'Google Drive' },
-    ...(canManageDeptInvitations
-      ? [
-          {
-            id: 'invitations' as WorkplaceTab,
-            label: 'Department Invitations',
-            count: deptActiveInvitesCount,
-          },
-        ]
-      : []),
-    { id: 'pending_queue', label: 'Assigned Tasks & Reviews', count: pendingItems.length },
-    { id: 'notifications', label: 'Department Notices', count: deptNotifications.filter((n) => !n.read).length },
-    { id: 'communication', label: 'Internal Communication', count: deptMessages.length },
-    { id: 'activity_history', label: 'Activity History' },
-    { id: 'account_security', label: 'My Profile & Settings' },
-    { id: 'help', label: 'Help & Support' },
+  const unreadNoticeCount = deptNotifications.filter((n) => !n.read).length;
+
+  const navItems: NamedIconNavItem<WorkplaceTab>[] = [
+    {
+      id: 'operations',
+      label: 'Operations',
+      fullLabel: 'Department Operations',
+      icon: Briefcase,
+    },
+    {
+      id: 'email',
+      label: 'Dept Email',
+      fullLabel: 'Department Email',
+      icon: Mail,
+      visible: canViewEmail,
+    },
+    {
+      id: 'drive',
+      label: 'Google Drive',
+      fullLabel: 'Google Drive Workspace',
+      icon: FolderOpen,
+    },
+    {
+      id: 'invitations',
+      label: 'Invitations',
+      fullLabel: 'Department Invitations',
+      icon: Send,
+      count: deptActiveInvitesCount,
+      visible: canManageDeptInvitations,
+    },
+    {
+      id: 'pending_queue',
+      label: 'Task Reviews',
+      fullLabel: 'Assigned Tasks & Reviews',
+      icon: ClipboardCheck,
+      count: pendingItems.length,
+    },
+    {
+      id: 'notifications',
+      label: 'Notices',
+      fullLabel: 'Department Notices',
+      icon: Bell,
+      count: unreadNoticeCount,
+    },
+    {
+      id: 'communication',
+      label: 'Communication',
+      fullLabel: 'Internal Communication',
+      icon: MessageSquare,
+      count: deptMessages.length,
+    },
+    {
+      id: 'activity_history',
+      label: 'Activity',
+      fullLabel: 'Activity History',
+      icon: History,
+    },
+    {
+      id: 'account_security',
+      label: 'My Profile',
+      fullLabel: 'My Profile & Settings',
+      icon: UserCog,
+    },
+    {
+      id: 'help',
+      label: 'Help & Support',
+      fullLabel: 'Help & Support',
+      icon: HelpCircle,
+    },
   ];
 
   return (
@@ -381,28 +437,16 @@ export function DepartmentWorkplacePanels({
             </div>
           </div>
         </div>
-
-        {/* Workplace Tab Bar */}
-        <div className="mt-4 pt-3 border-t border-slate-100 flex items-center gap-1.5 overflow-x-auto">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => onSelectTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 typo-nav rounded-md whitespace-nowrap transition-colors shrink-0 ${
-                activeTab === tab.id
-                  ? 'bg-[#102B50] text-white font-semibold'
-                  : 'text-[#172B46] bg-[#F3F6FA] hover:bg-[#E9F2FF]'
-              }`}
-            >
-              <span>{tab.label}</span>
-              {typeof tab.count === 'number' && tab.count > 0 ? (
-                <span className="tabular-nums typo-small opacity-85">({tab.count})</span>
-              ) : null}
-            </button>
-          ))}
-        </div>
       </div>
+
+      {/* Named Icon Navigation (no horizontal overflow) */}
+      <NamedIconNav
+        items={navItems}
+        activeId={activeTab}
+        onNavigate={onSelectTab}
+        subtitle={`Staff Workspace · ${String(adminProfile?.role || 'Staff').replace(/_/g, ' ')}`}
+        ariaLabel={`${deptConfig?.label || 'Department'} workplace navigation`}
+      />
 
       {/* Active Workplace Panel */}
       {activeTab === 'operations' && subId === 'my_profile' ? (

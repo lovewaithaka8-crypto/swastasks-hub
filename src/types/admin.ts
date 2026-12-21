@@ -945,6 +945,14 @@ export interface AssignmentRecord {
   clientApprovedAt?: string;
   approvedByUid?: string;
   approvedAt?: string;
+  walletCreditStatus?: 'pending_credit' | 'credited' | 'credit_failed';
+  walletCreditTxId?: string;
+  walletCreditRef?: string;
+  walletCreditAmountKes?: number;
+  walletCreditedAt?: string;
+  walletCreditedByUid?: string;
+  walletCreditError?: string;
+  walletCreditAttemptedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -971,6 +979,12 @@ export interface WorkSubmission {
   clientApprovedAt?: string;
   adminApprovedByUid?: string;
   adminApprovedAt?: string;
+  walletCreditStatus?: 'pending_credit' | 'credited' | 'credit_failed';
+  walletCreditTxId?: string;
+  walletCreditRef?: string;
+  walletCreditAmountKes?: number;
+  walletCreditedAt?: string;
+  walletCreditError?: string;
   createdAt: string;
   updatedAt: string;
 }

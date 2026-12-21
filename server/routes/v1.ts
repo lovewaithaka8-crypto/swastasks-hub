@@ -100,6 +100,7 @@ import {
   settlePendingFxReferral,
   validatePublicReferralCode,
 } from '../services/referrals.ts';
+import { creditApprovedTaskToWallet } from '../services/taskAutoCredit.ts';
 import { clientFinanceRouter } from './clientFinance.ts';
 import { marketplaceRouter } from './marketplace.ts';
 import {
@@ -7203,9 +7204,134 @@ v1Router.post(
         }
       }
 
-      res.json({ assignment: updatedAssignment });
+      let walletCredit: Awaited<ReturnType<typeof creditApprovedTaskToWallet>> | null = null;
+      let latestSubIdForCredit: string | undefined;
+      if (subs.length > 0) {
+        const sortedForCredit = [...subs].sort((a, b) =>
+          String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+        );
+        const cid = String(sortedForCredit[0].submissionId || sortedForCredit[0].id || '');
+        if (cid) latestSubIdForCredit = cid;
+      }
+      if (decision === 'approved') {
+        walletCredit = await creditApprovedTaskToWallet({
+          assignmentId,
+          submissionId: latestSubIdForCredit,
+          taskId: typeof asg.taskId === 'string' ? asg.taskId : undefined,
+          actor: {
+            uid: req.admin!.uid,
+            email: req.admin!.email,
+            displayName: req.admin!.displayName,
+            role: req.admin!.role,
+          },
+          idToken: req.admin!.idToken,
+        });
+      }
+
+      const finalAssignment =
+        walletCredit && (walletCredit.status === 'credited' || walletCredit.status === 'already_credited')
+          ? {
+              ...updatedAssignment,
+              status: 'completed',
+              walletCreditStatus: 'credited',
+              walletCreditTxId: walletCredit.transactionId,
+              walletCreditRef: walletCredit.providerRef,
+              walletCreditAmountKes: walletCredit.amountKes,
+              walletCreditedAt: walletCredit.creditedAt,
+            }
+          : walletCredit?.status === 'failed'
+          ? {
+              ...updatedAssignment,
+              walletCreditStatus: 'credit_failed',
+              walletCreditError: walletCredit.error,
+            }
+          : updatedAssignment;
+
+      res.json({ assignment: finalAssignment, ...(walletCredit ? { walletCredit } : {}) });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Supervision update failed.' });
+    }
+  }
+);
+
+v1Router.post(
+  '/admin/assignments/:assignmentId/retry-auto-credit',
+  requireAdminAuth,
+  requireJobPermission('job.pay'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const assignmentId = String(req.params.assignmentId || '');
+    if (!validateSafeId(assignmentId)) {
+      res.status(400).json({ error: 'Invalid assignment ID.' });
+      return;
+    }
+    const lockKey = `autocredit_retry_${assignmentId}`;
+    if (inFlightJobPaymentKeys.has(lockKey)) {
+      res.status(409).json({ error: 'Automatic wallet credit retry is already in progress for this assignment.' });
+      return;
+    }
+    inFlightJobPaymentKeys.add(lockKey);
+
+    try {
+      const asg = await firestoreGetDoc('assignments', assignmentId, req.admin!.idToken);
+      if (!asg) {
+        res.status(404).json({ error: 'Assignment not found.' });
+        return;
+      }
+      const isApproved =
+        asg.supervisionStatus === 'approved' ||
+        asg.status === 'approved' ||
+        asg.status === 'completed';
+      if (!isApproved) {
+        res.status(400).json({ error: 'Only admin-approved assignments can be credited to a wallet.' });
+        return;
+      }
+      const walletCredit = await creditApprovedTaskToWallet({
+        assignmentId,
+        submissionId: typeof asg.latestSubmissionId === 'string' && asg.latestSubmissionId ? asg.latestSubmissionId : undefined,
+        taskId: typeof asg.taskId === 'string' && asg.taskId ? asg.taskId : undefined,
+        actor: {
+          uid: req.admin!.uid,
+          email: req.admin!.email,
+          displayName: req.admin!.displayName,
+          role: req.admin!.role,
+        },
+        idToken: req.admin!.idToken,
+      });
+
+      await appendAuditLog(
+        req,
+        'admin',
+        'TASK_AUTO_CREDIT_RETRY',
+        `assignments/${assignmentId}`,
+        walletCredit.status === 'failed' ? 'failed' : 'success',
+        {
+          creditStatus: walletCredit.status,
+          transactionId: walletCredit.transactionId || null,
+          providerRef: walletCredit.providerRef || null,
+          amountKes: walletCredit.amountKes || null,
+          error: walletCredit.error || null,
+        }
+      );
+
+      if (walletCredit.status === 'already_credited') {
+        res.status(409).json({
+          error: `This assignment was already credited (Ref: ${walletCredit.providerRef || walletCredit.transactionId}).`,
+          walletCredit,
+        });
+        return;
+      }
+      if (walletCredit.status === 'failed') {
+        res.status(500).json({
+          error: walletCredit.error || 'Automatic wallet credit failed.',
+          walletCredit,
+        });
+        return;
+      }
+      res.json({ ok: true, walletCredit });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Retry auto-credit failed.' });
+    } finally {
+      inFlightJobPaymentKeys.delete(lockKey);
     }
   }
 );
@@ -8329,7 +8455,41 @@ v1Router.post(
         }
       }
 
-      res.json({ submission: updated });
+      let walletCredit: Awaited<ReturnType<typeof creditApprovedTaskToWallet>> | null = null;
+      if (parsed.data.status === 'approved' && existing.assignmentId) {
+        walletCredit = await creditApprovedTaskToWallet({
+          assignmentId: String(existing.assignmentId),
+          submissionId,
+          taskId: existing.taskId ? String(existing.taskId) : undefined,
+          actor: {
+            uid: req.admin!.uid,
+            email: req.admin!.email,
+            displayName: req.admin!.displayName,
+            role: req.admin!.role,
+          },
+          idToken: req.admin!.idToken,
+        });
+      }
+
+      const finalSubmission =
+        walletCredit && (walletCredit.status === 'credited' || walletCredit.status === 'already_credited')
+          ? {
+              ...updated,
+              walletCreditStatus: 'credited',
+              walletCreditTxId: walletCredit.transactionId,
+              walletCreditRef: walletCredit.providerRef,
+              walletCreditAmountKes: walletCredit.amountKes,
+              walletCreditedAt: walletCredit.creditedAt,
+            }
+          : walletCredit?.status === 'failed'
+          ? {
+              ...updated,
+              walletCreditStatus: 'credit_failed',
+              walletCreditError: walletCredit.error,
+            }
+          : updated;
+
+      res.json({ submission: finalSubmission, ...(walletCredit ? { walletCredit } : {}) });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Submission review failed' });
     }

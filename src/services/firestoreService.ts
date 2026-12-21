@@ -692,12 +692,24 @@ export async function sendAssignmentDeadlineReminder(
   });
 }
 
+export interface WalletCreditSummary {
+  status: 'credited' | 'already_credited' | 'failed';
+  transactionId?: string;
+  transactionIds?: string[];
+  providerRef?: string;
+  amountKes?: number;
+  recipientUid?: string;
+  recipientUids?: string[];
+  creditedAt?: string;
+  error?: string;
+}
+
 export async function reviewWorkSubmission(
   actor: AdminUser,
   submissionId: string,
   status: 'submitted' | 'under_admin_review' | 'revision_requested' | 'approved' | 'rejected',
   reviewerNote?: string
-): Promise<void> {
+): Promise<{ submission?: WorkSubmission; walletCredit?: WalletCreditSummary } | void> {
   if (status === 'submitted' || status === 'under_admin_review') {
     const path = `work_submissions/${submissionId}`;
     try {
@@ -719,10 +731,13 @@ export async function reviewWorkSubmission(
     return;
   }
 
-  await apiFetch(`/api/v1/admin/submissions/${submissionId}/review`, {
-    method: 'POST',
-    body: JSON.stringify({ status, reviewerNote: reviewerNote || '' }),
-  });
+  return apiFetch<{ submission?: WorkSubmission; walletCredit?: WalletCreditSummary }>(
+    `/api/v1/admin/submissions/${submissionId}/review`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ status, reviewerNote: reviewerNote || '' }),
+    }
+  );
 }
 
 export async function resolveDisputeRecord(
@@ -2471,6 +2486,15 @@ export async function releaseAssignmentPayment(
   });
 }
 
+export async function retryAssignmentAutoCredit(
+  assignmentId: string
+): Promise<{ ok: boolean; walletCredit: WalletCreditSummary }> {
+  return apiFetch(`/api/v1/admin/assignments/${assignmentId}/retry-auto-credit`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
 export async function fetchWorkerWorkload(): Promise<WorkerWorkloadRow[]> {
   const data = await apiFetch<{ workload: WorkerWorkloadRow[] }>('/api/v1/admin/jobs/workload');
   return Array.isArray(data.workload) ? data.workload : [];
@@ -3295,6 +3319,7 @@ export async function submitWorkspaceReview(payload: {
   supervisionStatus?: string;
   taskStatus: string;
   pendingAdminReview?: boolean;
+  walletCredit?: WalletCreditSummary;
 }> {
   return apiFetch('/api/v1/marketplace/reviews', {
     method: 'POST',

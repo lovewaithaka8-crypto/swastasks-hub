@@ -28,6 +28,7 @@ import {
   requireJobPermission,
   type AuthenticatedRequest,
 } from '../middleware/auth.ts';
+import { creditApprovedTaskToWallet } from '../services/taskAutoCredit.ts';
 import {
   ALLOWED_DOCUMENT_EXTENSIONS,
   MarketplaceConflictError,
@@ -3015,13 +3016,33 @@ marketplaceRouter.post('/marketplace/reviews', async (req, res: Response) => {
       idToken: caller.idToken,
     });
 
+    let walletCredit: Awaited<ReturnType<typeof creditApprovedTaskToWallet>> | null = null;
+    if (isAuthorizedAdmin && (decision === 'approve' || decision === 'mark_completed')) {
+      walletCredit = await creditApprovedTaskToWallet({
+        assignmentId,
+        submissionId: targetSubId || undefined,
+        taskId: taskId || undefined,
+        actor: {
+          uid: caller.uid,
+          email: caller.email,
+          displayName: caller.fullName,
+          role: caller.role,
+        },
+        idToken: caller.idToken,
+      });
+    }
+
+    const creditSettled =
+      walletCredit && (walletCredit.status === 'credited' || walletCredit.status === 'already_credited');
+
     res.json({
       ok: true,
       review: reviewRecord,
-      assignmentStatus: nextAsgStatus,
+      assignmentStatus: creditSettled ? 'completed' : nextAsgStatus,
       supervisionStatus: nextSupervisionStatus,
-      taskStatus: nextTaskStatus,
+      taskStatus: creditSettled ? 'completed' : nextTaskStatus,
       pendingAdminReview: isClientApprovalOnly,
+      ...(walletCredit ? { walletCredit } : {}),
     });
   } catch (err) {
     res.status(500).json({
