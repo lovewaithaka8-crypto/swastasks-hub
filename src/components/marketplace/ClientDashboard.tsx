@@ -86,6 +86,7 @@ import {
   updatePublicProfile,
 } from '../../services/firestoreService';
 import { getBidStatusBadgeClass, resolveUnifiedBidStatus } from '../../lib/bidWorkflow';
+import { ClientPendingVerifications } from './ClientPendingVerifications';
 import type {
   AdminNotification,
   Announcement,
@@ -1716,6 +1717,11 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                 </div>
               </div>
 
+              <ClientPendingVerifications
+                compactWhenEmpty
+                onActionComplete={(text) => setFeedback({ type: 'ok', text })}
+              />
+
               {/* 6 KPI Summary Cards */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                 {[
@@ -2264,6 +2270,9 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
           {/* 4. MY POSTED JOBS */}
           {activeTab === 'my_tasks' ? (
             <div className="space-y-4">
+              <ClientPendingVerifications
+                onActionComplete={(text) => setFeedback({ type: 'ok', text })}
+              />
               <div className="swas-card rounded-[13px] p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-2">
                   {(

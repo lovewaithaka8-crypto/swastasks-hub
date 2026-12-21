@@ -77,6 +77,8 @@ import { DocumentManagerPanel } from '../marketplace/DocumentManagerPanel';
 import { TaskWorkspaceView } from '../marketplace/TaskWorkspaceView';
 import { DepartmentEmailModal, type DepartmentEmailTarget } from './DepartmentEmailModal';
 import { ClientBidsWorkplace } from './ClientBidsWorkplace';
+import { ClientTaskAllocationPanel } from './ClientTaskAllocationPanel';
+import { getWorkerAssignmentClientGateError } from '../../lib/clientAllocationWorkflow';
 
 interface BidsAssignmentsViewProps {
   subId: string;
@@ -703,8 +705,10 @@ export function BidsAssignmentsView({
 
   const allocatableTasks = useMemo(
     () =>
-      tasks.filter((t) =>
-        isTaskApprovedForAllocation(t, activeAssignmentByTaskId.get(t.taskId) || null)
+      tasks.filter(
+        (t) =>
+          isTaskApprovedForAllocation(t, activeAssignmentByTaskId.get(t.taskId) || null) &&
+          getWorkerAssignmentClientGateError(t) === null
       ),
     [tasks, activeAssignmentByTaskId]
   );
@@ -1410,8 +1414,23 @@ export function BidsAssignmentsView({
         />
       ) : subId === 'allocate_reassign' ? (
         <div className="space-y-6">
+          <ClientTaskAllocationPanel
+            canAllocate={canAllocate}
+            canEditAdminInCharge={
+              adminProfile?.role === 'SUPER_ADMIN' ||
+              hasJobPermission('job.edit') ||
+              hasJobPermission('job.create')
+            }
+            currentAdminUid={adminProfile?.uid}
+            onProceedToWorkerAllocation={(taskId) => {
+              handleSelectAllocTask(taskId);
+              const el = document.getElementById('worker-allocation-form');
+              el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+          />
           {canAllocate ? (
             <form
+              id="worker-allocation-form"
               onSubmit={handleAllocateSubmit}
               className="bg-white border border-slate-200 rounded-lg p-6 space-y-5"
             >

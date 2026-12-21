@@ -2068,22 +2068,29 @@ export interface EligibleAllocationAccount {
   verificationStatus: string;
   emailVerified: boolean;
   source: 'users' | 'clients';
+  activeAllocationCount?: number;
+  availabilityStatus?: 'available' | 'allocated' | 'unavailable' | 'suspended';
+  eligible?: boolean;
+  ineligibilityReason?: string;
 }
 
 export async function searchEligibleAllocationAccounts(
   role: 'worker' | 'client',
   q = '',
-  limit = 25
+  limit = 25,
+  includeStatusBreakdown = false
 ): Promise<{
   role: 'worker' | 'client';
   query: string;
   count: number;
   accounts: EligibleAllocationAccount[];
+  unavailableAccounts?: EligibleAllocationAccount[];
 }> {
   const params = new URLSearchParams();
   params.set('role', role);
   if (q.trim()) params.set('q', q.trim());
   params.set('limit', String(limit));
+  if (includeStatusBreakdown) params.set('includeStatusBreakdown', 'true');
   return apiFetch(`/api/v1/admin/accounts/eligible?${params.toString()}`);
 }
 
@@ -2222,6 +2229,166 @@ export async function resubmitClientTaskBid(
   return apiFetch(`/api/v1/marketplace/tasks/${taskId}/resubmit`, {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export interface AdminStaffSummary {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: string;
+  primaryDepartment: string;
+}
+
+export interface AdminClientAllocationRow {
+  allocationId: string;
+  task: TaskRecord;
+  referenceCode: string;
+  allocationStatus: string;
+  clientVerified: boolean;
+  clientAllocatedAt: string;
+  clientVerifiedAt: string;
+  clientDeclinedAt: string;
+  clientDeclineReason: string;
+  clarificationRequestedAt: string;
+  clarificationMessage: string;
+  cancelledAt?: string;
+  cancellationReason?: string;
+  clientResponse?: string;
+  clientResponseReason?: string;
+  eligibleForClientAllocation: boolean;
+  readyForWorkerAssignment: boolean;
+  activeAssignment: AssignmentRecord | null;
+  adminInCharge: { uid: string; email: string; displayName: string };
+  mainAdmin: { uid: string; email: string; displayName: string };
+}
+
+export interface ClientPendingAllocationRow {
+  allocationId: string;
+  task: TaskRecord;
+  referenceCode: string;
+  allocationStatus: string;
+  clientAllocatedAt: string;
+  clientVerifiedAt: string;
+  clientDeclinedAt: string;
+  clientDeclineReason: string;
+  clarificationRequestedAt: string;
+  clarificationMessage: string;
+  adminInChargeName: string;
+  mainAdminName: string;
+}
+
+export interface ClientAllocationHistoryEvent {
+  logId?: string;
+  action: string;
+  actorUid?: string;
+  actorEmail?: string;
+  actorRole?: string;
+  summary: string;
+  createdAt: string;
+  metadata?: Record<string, unknown>;
+}
+
+export async function fetchAdminStaffDirectory(): Promise<{
+  admins: AdminStaffSummary[];
+  mainAdmin: AdminStaffSummary | null;
+}> {
+  return apiFetch('/api/v1/admin/staff-directory');
+}
+
+export async function allocateTaskToClient(
+  taskId: string,
+  payload: { clientUid: string; adminInChargeUid?: string; note?: string }
+): Promise<{
+  allocationId: string;
+  task: TaskRecord;
+  allocationStatus: string;
+  client: EligibleAllocationAccount;
+  adminInCharge: AdminStaffSummary;
+  mainAdmin: AdminStaffSummary;
+}> {
+  return apiFetch(`/api/v1/admin/tasks/${taskId}/allocate-client`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchAdminClientAllocations(): Promise<{
+  count: number;
+  mainAdmin: AdminStaffSummary | null;
+  allocations: AdminClientAllocationRow[];
+}> {
+  return apiFetch('/api/v1/admin/client-allocations');
+}
+
+export async function markClientAllocationReady(
+  taskOrAllocationId: string
+): Promise<{ task: TaskRecord; allocationStatus: string; timestamp: string }> {
+  return apiFetch(`/api/v1/admin/client-allocations/${taskOrAllocationId}/mark-ready`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function cancelClientAllocation(
+  taskOrAllocationId: string,
+  reason: string
+): Promise<{ task: TaskRecord; allocationStatus: string; timestamp: string }> {
+  return apiFetch(`/api/v1/admin/client-allocations/${taskOrAllocationId}/cancel`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function fetchClientAllocationHistory(
+  taskOrAllocationId: string
+): Promise<{ taskId: string; count: number; events: ClientAllocationHistoryEvent[] }> {
+  return apiFetch(`/api/v1/admin/client-allocations/${taskOrAllocationId}/history`);
+}
+
+export async function fetchClientAllocations(): Promise<{
+  count: number;
+  allocations: ClientPendingAllocationRow[];
+}> {
+  return apiFetch('/api/v1/client/allocations');
+}
+
+export async function verifyClientAllocation(allocationOrTaskId: string): Promise<{
+  task: TaskRecord;
+  allocationStatus: string;
+  timestamp: string;
+}> {
+  return apiFetch(`/api/v1/client/allocations/${allocationOrTaskId}/verify`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function declineClientAllocation(
+  allocationOrTaskId: string,
+  reason: string
+): Promise<{
+  task: TaskRecord;
+  allocationStatus: string;
+  timestamp: string;
+}> {
+  return apiFetch(`/api/v1/client/allocations/${allocationOrTaskId}/decline`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+export async function requestClientAllocationClarification(
+  allocationOrTaskId: string,
+  message: string
+): Promise<{
+  task: TaskRecord;
+  allocationStatus: string;
+  timestamp: string;
+}> {
+  return apiFetch(`/api/v1/client/allocations/${allocationOrTaskId}/request-clarification`, {
+    method: 'POST',
+    body: JSON.stringify({ message }),
   });
 }
 

@@ -27,6 +27,8 @@ export interface BidWorkflowTaskLike {
   status?: string;
   jobSource?: string;
   clientBidStage?: string;
+  clientAllocationStage?: string;
+  clientVerifiedAt?: string;
   infoRequestMessage?: string;
   approvedAt?: string;
   assignedWorkerUid?: string;
@@ -46,6 +48,7 @@ export function resolveUnifiedBidStatus(
 ): UnifiedBidStatus {
   const rawTaskStatus = String(task?.status || '').trim().toLowerCase();
   const stage = String(task?.clientBidStage || '').trim().toLowerCase();
+  const allocStage = String(task?.clientAllocationStage || '').trim().toLowerCase();
   const asgStatus = String(activeAssignment?.status || '').trim().toLowerCase();
   const asgSupervision = String(activeAssignment?.supervisionStatus || '').trim().toLowerCase();
 
@@ -71,6 +74,24 @@ export function resolveUnifiedBidStatus(
       return 'In Progress';
     }
     return 'Allocated';
+  }
+
+  // Client task allocation stages take precedence over generic `paused` checks.
+  if (rawTaskStatus === 'cancelled' || allocStage === 'cancelled') {
+    return 'Rejected';
+  }
+  if (
+    allocStage === 'pending_client_verification' ||
+    allocStage === 'awaiting_client_verification' ||
+    allocStage === 'allocated' ||
+    allocStage === 'clarification_requested' ||
+    allocStage === 'client_declined' ||
+    allocStage === 'reassignment_required'
+  ) {
+    return 'Allocated';
+  }
+  if (allocStage === 'client_verified' || allocStage === 'ready_for_work') {
+    return 'Approved';
   }
 
   if (rawTaskStatus === 'draft') return 'Draft';

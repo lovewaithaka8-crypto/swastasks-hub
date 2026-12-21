@@ -14,6 +14,10 @@ export interface EligibleAccountSummary {
   verificationStatus: string;
   emailVerified: boolean;
   source: AccountSourceCollection;
+  activeAllocationCount?: number;
+  availabilityStatus?: 'available' | 'allocated' | 'unavailable' | 'suspended';
+  eligible?: boolean;
+  ineligibilityReason?: string;
 }
 
 const DISALLOWED_STATUS_LABELS: Record<string, string> = {

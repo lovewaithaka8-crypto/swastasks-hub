@@ -156,6 +156,15 @@ import {
   type AdminBidDecisionAction,
   type UnifiedBidStatus,
 } from '../../src/lib/bidWorkflow.ts';
+import {
+  buildClientAllocationId,
+  deriveVerificationState,
+  getWorkerAssignmentClientGateError,
+  isEligibleForClientAllocation,
+  resolveClientAllocationStatus,
+  resolveTaskIdFromAllocationParam,
+  type ClientAllocationLogLike,
+} from '../../src/lib/clientAllocationWorkflow.ts';
 import { normalizeInternationalPhone } from '../../src/lib/phone.ts';
 
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|apikey|api_key|credential|privatekey|private_key|refresh_token)/i;
@@ -4754,37 +4763,110 @@ v1Router.get(
       ? Math.max(1, Math.min(100, parsedLimit))
       : 25;
 
+    const includeStatusBreakdown = String(req.query.includeStatusBreakdown || '').trim().toLowerCase() === 'true';
+
     try {
-      const [userDocs, clientDocs] = await Promise.all([
+      const [userDocs, clientDocs, taskDocs, assignmentDocs] = await Promise.all([
         firestoreListCollection('users', req.admin!.idToken, 500),
         role === 'client'
           ? firestoreListCollection('clients', req.admin!.idToken, 500).catch(() => [])
           : Promise.resolve([]),
+        firestoreListCollection('tasks', req.admin!.idToken, 500).catch(() => []),
+        firestoreListCollection('assignments', req.admin!.idToken, 500).catch(() => []),
       ]);
 
+      // Count active task allocations per UID (real Firestore records only).
+      const activeCountByUid = new Map<string, number>();
+      const bumpCount = (uid: string) => {
+        if (!uid) return;
+        activeCountByUid.set(uid, (activeCountByUid.get(uid) || 0) + 1);
+      };
+      if (role === 'client') {
+        for (const t of taskDocs) {
+          const st = String(t.status || '').trim().toLowerCase();
+          const allocStage = String(t.clientAllocationStage || '').trim().toLowerCase();
+          const cid = String(t.clientId || '').trim();
+          if (!cid || cid === 'platform_swas') continue;
+          const isActiveClientTask =
+            ['assigned', 'active', 'in_progress', 'submitted_for_review', 'under_admin_review'].includes(st) ||
+            ['awaiting_client_verification', 'client_verified', 'clarification_requested', 'ready_for_work', 'in_progress'].includes(allocStage);
+          if (isActiveClientTask) bumpCount(cid);
+        }
+      } else {
+        for (const a of assignmentDocs) {
+          const st = String(a.status || '').trim().toLowerCase();
+          if (['cancelled', 'completed', 'approved'].includes(st)) continue;
+          const wuid = String(a.workerUid || '').trim();
+          if (wuid) bumpCount(wuid);
+          if (Array.isArray(a.teamMemberUids)) {
+            for (const m of a.teamMemberUids) {
+              const ms = String(m || '').trim();
+              if (ms && ms !== wuid) bumpCount(ms);
+            }
+          }
+        }
+      }
+
+      const classifyAvailability = (
+        doc: Record<string, unknown>,
+        eligible: boolean,
+        activeCount: number
+      ): 'available' | 'allocated' | 'unavailable' | 'suspended' => {
+        const st = String(doc.status || '').trim().toLowerCase();
+        if (['suspended', 'restricted', 'banned', 'deactivated', 'rejected'].includes(st) || doc.authDisabled === true) {
+          return 'suspended';
+        }
+        if (!eligible) return 'unavailable';
+        return activeCount > 0 ? 'allocated' : 'available';
+      };
+
       const byUid = new Map<string, EligibleAccountSummary>();
+      const unavailableByUid = new Map<string, EligibleAccountSummary>();
       // Track every UID present in `users` so an ineligible `users/{uid}` (e.g., suspended/pending)
       // cannot be bypassed by a stale record in `clients/{uid}`.
       const seenUserUids = new Set<string>();
+
+      const processDoc = (
+        doc: Record<string, unknown>,
+        source: 'users' | 'clients',
+        uid: string
+      ) => {
+        const reason = getAllocationIneligibilityReason(doc, role, source);
+        const summary = toEligibleAccountSummary(doc, role, source);
+        const activeAllocationCount = activeCountByUid.get(uid) || 0;
+        const eligible = reason === null;
+        const enriched: EligibleAccountSummary = {
+          ...summary,
+          activeAllocationCount,
+          availabilityStatus: classifyAvailability(doc, eligible, activeAllocationCount),
+          eligible,
+          ...(reason ? { ineligibilityReason: reason } : {}),
+        };
+        if (!matchesAccountSearch(enriched, query)) return;
+        if (eligible) {
+          byUid.set(uid, enriched);
+        } else if (includeStatusBreakdown) {
+          const acctType = String(doc.accountType || doc.role || (source === 'clients' ? 'client' : '')).toLowerCase();
+          const roleRelevant =
+            role === 'client'
+              ? acctType === 'client' || acctType === 'hybrid' || source === 'clients'
+              : acctType === 'worker' || acctType === 'hybrid';
+          if (roleRelevant) unavailableByUid.set(uid, enriched);
+        }
+      };
 
       for (const doc of userDocs) {
         const uid = String(doc.uid || doc.id || '').trim();
         if (!uid) continue;
         seenUserUids.add(uid);
-        if (getAllocationIneligibilityReason(doc, role, 'users') !== null) continue;
-        const summary = toEligibleAccountSummary(doc, role, 'users');
-        if (!matchesAccountSearch(summary, query)) continue;
-        byUid.set(uid, summary);
+        processDoc(doc, 'users', uid);
       }
 
       if (role === 'client') {
         for (const doc of clientDocs) {
           const uid = String(doc.ownerUid || doc.clientId || doc.id || '').trim();
-          if (!uid || seenUserUids.has(uid) || byUid.has(uid)) continue;
-          if (getAllocationIneligibilityReason(doc, 'client', 'clients') !== null) continue;
-          const summary = toEligibleAccountSummary(doc, 'client', 'clients');
-          if (!matchesAccountSearch(summary, query)) continue;
-          byUid.set(uid, summary);
+          if (!uid || seenUserUids.has(uid) || byUid.has(uid) || unavailableByUid.has(uid)) continue;
+          processDoc(doc, 'clients', uid);
         }
       }
 
@@ -4792,12 +4874,19 @@ v1Router.get(
         .sort((a, b) => a.fullName.localeCompare(b.fullName))
         .slice(0, limit);
 
-      res.json({
+      const payload: Record<string, unknown> = {
         role,
         query,
         count: accounts.length,
         accounts,
-      });
+      };
+      if (includeStatusBreakdown) {
+        payload.unavailableAccounts = Array.from(unavailableByUid.values())
+          .sort((a, b) => a.fullName.localeCompare(b.fullName))
+          .slice(0, limit);
+      }
+
+      res.json(payload);
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to load eligible accounts.',
@@ -4842,6 +4931,22 @@ v1Router.post(
       ]);
       if (!taskDoc) {
         res.status(404).json({ error: 'Job not found.' });
+        return;
+      }
+
+      const clientGateLogs = (await firestoreQueryByField(
+        'task_activity_logs',
+        'taskId',
+        'EQUAL',
+        taskId,
+        req.admin!.idToken
+      ).catch(() => [])) as ClientAllocationLogLike[];
+      const clientGateError = getWorkerAssignmentClientGateError(taskDoc, clientGateLogs);
+      if (clientGateError) {
+        res.status(409).json({
+          error: clientGateError,
+          code: 'CLIENT_VERIFICATION_REQUIRED',
+        });
         return;
       }
 
@@ -5871,6 +5976,960 @@ v1Router.post(
     }
   }
 );
+
+// --- Smart Client Task Allocation & Client Verification Gate ---
+
+function normalizeReferenceCode(taskDoc: Record<string, unknown>, taskId: string): string {
+  const existing = typeof taskDoc.referenceCode === 'string' ? taskDoc.referenceCode.trim() : '';
+  if (existing) return existing;
+  return `SWAS-${taskId.replace(/^task_/, '').slice(0, 8).toUpperCase()}`;
+}
+
+async function resolveAdminDirectory(idToken: string): Promise<{
+  admins: Array<{
+    uid: string;
+    email: string;
+    displayName: string;
+    role: string;
+    primaryDepartment: string;
+  }>;
+  mainAdmin: {
+    uid: string;
+    email: string;
+    displayName: string;
+    role: string;
+    primaryDepartment: string;
+  } | null;
+}> {
+  const rawAdmins = await firestoreListCollection('admin_users', idToken, 200).catch(() => []);
+  const admins = rawAdmins
+    .filter((a) => String(a.status || '').toLowerCase() === 'active' && a.accessStatus !== 'blocked' && a.accessStatus !== 'inactive')
+    .map((a) => ({
+      uid: String(a.uid || a.id || '').trim(),
+      email: String(a.email || '').trim().toLowerCase(),
+      displayName: String(a.displayName || a.name || a.email || 'Administrator').trim(),
+      role: String(a.role || 'STAFF').trim(),
+      primaryDepartment: String(a.primaryDepartment || 'bids_assignments').trim(),
+    }))
+    .filter((a) => Boolean(a.uid));
+  const mainAdmin =
+    admins.find((a) => a.role === 'SUPER_ADMIN') ||
+    admins[0] ||
+    null;
+  return { admins, mainAdmin };
+}
+
+v1Router.get(
+  '/admin/staff-directory',
+  requireAdminAuth,
+  requireJobPermission('job.allocate', 'job.supervise', 'job.edit'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { admins, mainAdmin } = await resolveAdminDirectory(req.admin!.idToken);
+      res.json({ admins, mainAdmin });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load administrators.' });
+    }
+  }
+);
+
+const allocateClientSchema = z.object({
+  clientUid: z.string().trim().min(1).max(128),
+  adminInChargeUid: z.string().trim().min(1).max(128).optional(),
+  note: z.string().trim().max(1000).optional(),
+});
+
+v1Router.post(
+  '/admin/tasks/:taskId/allocate-client',
+  requireAdminAuth,
+  requireJobPermission('job.allocate'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const taskId = String(req.params.taskId || '');
+    if (!validateSafeId(taskId)) {
+      res.status(400).json({ error: 'Invalid task ID.' });
+      return;
+    }
+    const parsed = allocateClientSchema.safeParse(req.body);
+    if (!parsed.success || !validateSafeId(parsed.data.clientUid)) {
+      res.status(400).json({ error: 'Valid clientUid is required.', code: 'CLIENT_NOT_ELIGIBLE' });
+      return;
+    }
+    if (parsed.data.adminInChargeUid && !validateSafeId(parsed.data.adminInChargeUid)) {
+      res.status(400).json({ error: 'Invalid adminInChargeUid.' });
+      return;
+    }
+
+    const admin = req.admin!;
+    const canEditTaskMetadata =
+      admin.role === 'SUPER_ADMIN' ||
+      hasJobPermission(admin, 'job.edit') ||
+      hasJobPermission(admin, 'job.create');
+
+    try {
+      const [taskDoc, existingAssignments, taskLogsRaw, clientUserDoc, clientRecordDoc, directory] =
+        await Promise.all([
+          firestoreGetDoc('tasks', taskId, admin.idToken),
+          firestoreQueryByField('assignments', 'taskId', 'EQUAL', taskId, admin.idToken).catch(() => []),
+          firestoreQueryByField('task_activity_logs', 'taskId', 'EQUAL', taskId, admin.idToken).catch(() => []),
+          firestoreGetDoc('users', parsed.data.clientUid, admin.idToken),
+          firestoreGetDoc('clients', parsed.data.clientUid, admin.idToken).catch(() => null),
+          resolveAdminDirectory(admin.idToken),
+        ]);
+
+      if (!taskDoc) {
+        res.status(404).json({ error: 'Task not found.' });
+        return;
+      }
+
+      const activeAsg =
+        existingAssignments.find((a) => String(a.status || '').toLowerCase() !== 'cancelled') || null;
+      const taskLogs = taskLogsRaw as ClientAllocationLogLike[];
+
+      if (!isEligibleForClientAllocation(taskDoc, activeAsg, taskLogs)) {
+        const currentStatus = resolveClientAllocationStatus(taskDoc, activeAsg, taskLogs);
+        res.status(409).json({
+          error: `Task cannot be allocated to a client in status "${currentStatus}". Only Approved unallocated or Reassignment Required tasks are eligible.`,
+          code: 'TASK_NOT_ELIGIBLE_FOR_CLIENT_ALLOCATION',
+          currentStatus,
+        });
+        return;
+      }
+
+      const changingClient = String(taskDoc.clientId || '') !== parsed.data.clientUid;
+      const changingAdminInCharge =
+        Boolean(parsed.data.adminInChargeUid) &&
+        parsed.data.adminInChargeUid !== String(taskDoc.adminInChargeUid || admin.uid);
+
+      if ((changingClient || changingAdminInCharge) && !canEditTaskMetadata) {
+        res.status(403).json({
+          error:
+            "Changing the allocated client or administrator in charge requires 'job.edit' or Super Admin permission.",
+          code: 'PERMISSION_DENIED_ADMIN_METADATA',
+        });
+        return;
+      }
+
+      // Enforce client eligibility server-side using shared helper (never bypass ineligible users doc).
+      const clientSourceDoc = clientUserDoc || clientRecordDoc;
+      const clientSourceCol = clientUserDoc ? 'users' : 'clients';
+      const clientIneligibility = getAllocationIneligibilityReason(
+        clientSourceDoc,
+        'client',
+        clientSourceCol
+      );
+      if (clientIneligibility) {
+        res.status(400).json({
+          error: clientIneligibility,
+          code: 'CLIENT_NOT_ELIGIBLE',
+          clientUid: parsed.data.clientUid,
+          reason: clientIneligibility,
+        });
+        return;
+      }
+      const verifiedClient = toEligibleAccountSummary(clientSourceDoc!, 'client', clientSourceCol);
+
+      const selectedAdminInCharge =
+        (parsed.data.adminInChargeUid
+          ? directory.admins.find((a) => a.uid === parsed.data.adminInChargeUid)
+          : null) || {
+          uid: admin.uid,
+          email: admin.email,
+          displayName: admin.displayName || admin.email,
+          role: admin.role,
+          primaryDepartment: admin.primaryDepartment,
+        };
+      const mainAdmin = directory.mainAdmin || selectedAdminInCharge;
+
+      const now = new Date().toISOString();
+      const allocationId = buildClientAllocationId(taskId);
+      const referenceCode = normalizeReferenceCode(taskDoc, taskId);
+      const previousClientId = String(taskDoc.clientId || '');
+      const originalClientId = String(taskDoc.originalClientId || previousClientId || '');
+      const originalClientName = String(taskDoc.originalClientName || taskDoc.clientName || '');
+      const isReassignment =
+        Boolean(previousClientId) &&
+        previousClientId !== 'platform_swas' &&
+        previousClientId !== verifiedClient.uid &&
+        Boolean(taskDoc.clientAllocationStage);
+
+      // Setting status='paused' + clientAllocationStage='pending_client_verification'
+      // keeps the task non-biddable AND allows the selected client owner to verify cleanly
+      // under existing firestore.rules even without a cached admin token.
+      const taskPatch: Record<string, unknown> = {
+        clientAllocationId: allocationId,
+        clientId: verifiedClient.uid,
+        clientName: verifiedClient.fullName,
+        originalClientId,
+        originalClientName,
+        referenceCode,
+        status: 'paused',
+        applicationsClosed: true,
+        clientAllocationStage: 'pending_client_verification',
+        clientVerificationStatus: 'pending_verification',
+        clientAllocatedAt: now,
+        clientAllocatedByUid: admin.uid,
+        clientAllocatedByEmail: admin.email,
+        clientVerifiedAt: '',
+        clientVerifiedByUid: '',
+        clientDeclinedAt: '',
+        clientDeclineReason: '',
+        clarificationRequestedAt: '',
+        clarificationMessage: '',
+        cancelledAt: '',
+        cancellationReason: '',
+        adminInChargeUid: selectedAdminInCharge.uid,
+        adminInChargeEmail: selectedAdminInCharge.email,
+        adminInChargeName: selectedAdminInCharge.displayName,
+        mainAdminUid: mainAdmin.uid,
+        mainAdminEmail: mainAdmin.email,
+        mainAdminName: mainAdmin.displayName,
+        ...(parsed.data.note ? { allocationNote: parsed.data.note } : {}),
+        updatedAt: now,
+      };
+
+      const updatedTask = await firestorePatchFields('tasks', taskId, taskPatch, admin.idToken);
+
+      await appendAuditLog(req, 'admin', 'TASK_CLIENT_ALLOCATED', `tasks/${taskId}`, 'success', {
+        taskId,
+        allocationId,
+        referenceCode,
+        clientUid: verifiedClient.uid,
+        clientEmail: verifiedClient.email,
+        previousClientId,
+        isReassignment,
+        adminInChargeUid: selectedAdminInCharge.uid,
+        mainAdminUid: mainAdmin.uid,
+        note: parsed.data.note || '',
+      });
+
+      await logTaskActivity({
+        taskId,
+        actorUid: admin.uid,
+        actorEmail: admin.email,
+        actorRole: admin.role === 'SUPER_ADMIN' ? 'super_admin' : 'staff',
+        action: 'TASK_CLIENT_ALLOCATED',
+        summary: isReassignment
+          ? `Reassigned "${String(taskDoc.title)}" (${referenceCode}) to verified client ${verifiedClient.fullName} (${verifiedClient.uid}). Pending client verification.`
+          : `Allocated "${String(taskDoc.title)}" (${referenceCode}) to verified client ${verifiedClient.fullName} (${verifiedClient.uid}). Pending client verification.`,
+        metadata: {
+          allocationId,
+          referenceCode,
+          clientUid: verifiedClient.uid,
+          clientName: verifiedClient.fullName,
+          previousClientId,
+          isReassignment,
+          adminInChargeUid: selectedAdminInCharge.uid,
+          mainAdminUid: mainAdmin.uid,
+          note: parsed.data.note || '',
+        },
+        idToken: admin.idToken,
+      }).catch(() => undefined);
+
+      const ntfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await firestoreSetDoc(
+        'notifications',
+        ntfId,
+        {
+          notificationId: ntfId,
+          recipientUid: verifiedClient.uid,
+          type: 'assignment_update',
+          title: 'Task Allocated – Verification Required',
+          message: `An administrator allocated "${String(taskDoc.title)}" (${referenceCode}) to your account. Please open Pending Task Verification in your Client Workplace to verify and accept or request clarification.`,
+          read: false,
+          createdAt: now,
+        },
+        admin.idToken
+      ).catch(() => undefined);
+
+      if (isReassignment) {
+        const prevNtfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          prevNtfId,
+          {
+            notificationId: prevNtfId,
+            recipientUid: previousClientId,
+            type: 'assignment_update',
+            title: 'Task Allocation Reassigned',
+            message: `Task "${String(taskDoc.title)}" (${referenceCode}) has been reassigned to another verified client by an administrator.`,
+            read: false,
+            createdAt: now,
+          },
+          admin.idToken
+        ).catch(() => undefined);
+      }
+
+      res.status(200).json({
+        allocationId,
+        task: updatedTask,
+        allocationStatus: 'Pending Client Verification',
+        client: verifiedClient,
+        adminInCharge: selectedAdminInCharge,
+        mainAdmin,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to allocate task to client.' });
+    }
+  }
+);
+
+v1Router.get(
+  '/admin/client-allocations',
+  requireAdminAuth,
+  requireJobPermission('job.allocate', 'job.supervise', 'job.approve', 'job.edit'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const admin = req.admin!;
+    const isSuper = admin.role === 'SUPER_ADMIN';
+    const hasCrossDeptScope =
+      isSuper ||
+      admin.departments.includes('bids_assignments') ||
+      admin.departments.includes('task_monitoring');
+
+    try {
+      const [tasks, assignments, logs, directory] = await Promise.all([
+        firestoreListCollection('tasks', admin.idToken, 500),
+        firestoreListCollection('assignments', admin.idToken, 500).catch(() => []),
+        firestoreListCollection('task_activity_logs', admin.idToken, 1000).catch(() => []),
+        resolveAdminDirectory(admin.idToken),
+      ]);
+
+      const activeAsgByTask = new Map<string, Record<string, unknown>>();
+      for (const a of assignments) {
+        if (String(a.status || '').toLowerCase() === 'cancelled') continue;
+        const tid = String(a.taskId || '').trim();
+        if (tid) activeAsgByTask.set(tid, a);
+      }
+
+      const logsByTask = new Map<string, ClientAllocationLogLike[]>();
+      for (const l of logs) {
+        const tid = String(l.taskId || '').trim();
+        if (!tid) continue;
+        const arr = logsByTask.get(tid) || [];
+        arr.push(l as ClientAllocationLogLike);
+        logsByTask.set(tid, arr);
+      }
+
+      const items = tasks
+        .filter((t) => {
+          const hasAllocMeta =
+            Boolean(t.clientAllocationStage) ||
+            Boolean(t.clientAllocatedAt) ||
+            isEligibleForClientAllocation(t, activeAsgByTask.get(String(t.taskId || '')) || null, logsByTask.get(String(t.taskId || '')) || []);
+          if (!hasAllocMeta) return false;
+          if (!hasCrossDeptScope && String(t.adminInChargeUid || '') !== admin.uid) {
+            return false;
+          }
+          return true;
+        })
+        .map((t) => {
+          const taskId = String(t.taskId || '');
+          const activeAsg = activeAsgByTask.get(taskId) || null;
+          const taskLogs = logsByTask.get(taskId) || [];
+          const derived = deriveVerificationState(t, taskLogs);
+          const allocationStatus = resolveClientAllocationStatus(t, activeAsg, taskLogs);
+          return {
+            allocationId: String(t.clientAllocationId || buildClientAllocationId(taskId)),
+            task: t,
+            referenceCode: normalizeReferenceCode(t, taskId),
+            allocationStatus,
+            clientVerified: Boolean(derived.clientVerifiedAt) || ['Client Verified', 'Ready for Work', 'In Progress', 'Completed'].includes(allocationStatus),
+            clientAllocatedAt: derived.clientAllocatedAt || String(t.clientAllocatedAt || ''),
+            clientVerifiedAt: derived.clientVerifiedAt || String(t.clientVerifiedAt || ''),
+            clientDeclinedAt: derived.clientDeclinedAt || String(t.clientDeclinedAt || ''),
+            clientDeclineReason: derived.clientDeclineReason || String(t.clientDeclineReason || ''),
+            clarificationRequestedAt: derived.clarificationRequestedAt || String(t.clarificationRequestedAt || ''),
+            clarificationMessage: derived.clarificationMessage || String(t.clarificationMessage || ''),
+            cancelledAt: derived.cancelledAt || String(t.cancelledAt || ''),
+            cancellationReason: derived.cancellationReason || String(t.cancellationReason || ''),
+            clientResponse: derived.clientResponse || '',
+            clientResponseReason: derived.clientResponseReason || '',
+            eligibleForClientAllocation: isEligibleForClientAllocation(t, activeAsg, taskLogs),
+            readyForWorkerAssignment:
+              !activeAsg && getWorkerAssignmentClientGateError(t, taskLogs) === null &&
+              ['Client Verified', 'Ready for Work'].includes(allocationStatus),
+            activeAssignment: activeAsg,
+            adminInCharge: {
+              uid: String(t.adminInChargeUid || ''),
+              email: String(t.adminInChargeEmail || ''),
+              displayName: String(t.adminInChargeName || t.adminInChargeEmail || 'Unassigned'),
+            },
+            mainAdmin: {
+              uid: String(t.mainAdminUid || directory.mainAdmin?.uid || ''),
+              email: String(t.mainAdminEmail || directory.mainAdmin?.email || ''),
+              displayName: String(
+                t.mainAdminName || directory.mainAdmin?.displayName || 'Main Administrator'
+              ),
+            },
+          };
+        })
+        .sort((a, b) =>
+          String(b.clientAllocatedAt || b.task.updatedAt || '').localeCompare(
+            String(a.clientAllocatedAt || a.task.updatedAt || '')
+          )
+        );
+
+      res.json({
+        count: items.length,
+        mainAdmin: directory.mainAdmin,
+        allocations: items,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load client allocations.' });
+    }
+  }
+);
+
+v1Router.post(
+  '/admin/client-allocations/:allocationId/mark-ready',
+  requireAdminAuth,
+  requireJobPermission('job.allocate', 'job.supervise', 'job.edit'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const taskId = resolveTaskIdFromAllocationParam(String(req.params.allocationId || ''));
+    if (!validateSafeId(taskId)) {
+      res.status(400).json({ error: 'Invalid allocation/task ID.' });
+      return;
+    }
+    const admin = req.admin!;
+    try {
+      const [taskDoc, taskLogsRaw] = await Promise.all([
+        firestoreGetDoc('tasks', taskId, admin.idToken),
+        firestoreQueryByField('task_activity_logs', 'taskId', 'EQUAL', taskId, admin.idToken).catch(() => []),
+      ]);
+      if (!taskDoc) {
+        res.status(404).json({ error: 'Allocated task not found.' });
+        return;
+      }
+      const currentStatus = resolveClientAllocationStatus(taskDoc, null, taskLogsRaw as ClientAllocationLogLike[]);
+      if (currentStatus !== 'Client Verified') {
+        res.status(409).json({
+          error: `Only "Client Verified" tasks can be moved to Ready for Work (current status: "${currentStatus}").`,
+          code: 'NOT_CLIENT_VERIFIED',
+          currentStatus,
+        });
+        return;
+      }
+      const now = new Date().toISOString();
+      const referenceCode = normalizeReferenceCode(taskDoc, taskId);
+      const updatedTask = await firestorePatchFields(
+        'tasks',
+        taskId,
+        {
+          status: 'published',
+          clientAllocationStage: 'ready_for_work',
+          updatedAt: now,
+        },
+        admin.idToken
+      );
+
+      await appendAuditLog(req, 'admin', 'CLIENT_ALLOCATION_MARKED_READY', `tasks/${taskId}`, 'success', {
+        taskId,
+        referenceCode,
+        previousStatus: currentStatus,
+        nextStatus: 'Ready for Work',
+      });
+
+      await logTaskActivity({
+        taskId,
+        actorUid: admin.uid,
+        actorEmail: admin.email,
+        actorRole: admin.role === 'SUPER_ADMIN' ? 'super_admin' : 'staff',
+        action: 'CLIENT_ALLOCATION_MARKED_READY',
+        summary: `Moved verified task "${String(taskDoc.title)}" (${referenceCode}) to Ready for Work.`,
+        metadata: { referenceCode, previousStatus: currentStatus },
+        idToken: admin.idToken,
+      }).catch(() => undefined);
+
+      const clientUid = String(taskDoc.clientId || '');
+      if (clientUid && clientUid !== 'platform_swas') {
+        const ntfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          ntfId,
+          {
+            notificationId: ntfId,
+            recipientUid: clientUid,
+            type: 'assignment_update',
+            title: 'Task Ready for Work',
+            message: `Your verified task "${String(taskDoc.title)}" (${referenceCode}) is now marked Ready for Work.`,
+            read: false,
+            createdAt: now,
+          },
+          admin.idToken
+        ).catch(() => undefined);
+      }
+
+      res.json({ task: updatedTask, allocationStatus: 'Ready for Work', timestamp: now });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to mark task Ready for Work.' });
+    }
+  }
+);
+
+v1Router.post(
+  '/admin/client-allocations/:allocationId/cancel',
+  requireAdminAuth,
+  requireJobPermission('job.allocate'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const taskId = resolveTaskIdFromAllocationParam(String(req.params.allocationId || ''));
+    if (!validateSafeId(taskId)) {
+      res.status(400).json({ error: 'Invalid allocation/task ID.' });
+      return;
+    }
+    const reason = String(req.body?.reason || '').trim();
+    if (reason.length < 3) {
+      res.status(400).json({ error: 'Cancellation reason is required (minimum 3 characters).' });
+      return;
+    }
+    const admin = req.admin!;
+    try {
+      const [taskDoc, existingAssignments] = await Promise.all([
+        firestoreGetDoc('tasks', taskId, admin.idToken),
+        firestoreQueryByField('assignments', 'taskId', 'EQUAL', taskId, admin.idToken).catch(() => []),
+      ]);
+      if (!taskDoc) {
+        res.status(404).json({ error: 'Allocated task not found.' });
+        return;
+      }
+      const activeAsg = existingAssignments.find(
+        (a) => String(a.status || '').toLowerCase() !== 'cancelled'
+      );
+      if (activeAsg) {
+        res.status(409).json({
+          error: 'Cancel the active worker assignment first before cancelling this client allocation.',
+          code: 'ACTIVE_WORKER_ASSIGNMENT_EXISTS',
+        });
+        return;
+      }
+      if (String(taskDoc.status || '').toLowerCase() === 'completed') {
+        res.status(409).json({ error: 'Completed tasks cannot be cancelled.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      const referenceCode = normalizeReferenceCode(taskDoc, taskId);
+      const updatedTask = await firestorePatchFields(
+        'tasks',
+        taskId,
+        {
+          status: 'cancelled',
+          clientAllocationStage: 'cancelled',
+          cancelledAt: now,
+          cancellationReason: reason,
+          updatedAt: now,
+        },
+        admin.idToken
+      );
+
+      await appendAuditLog(req, 'admin', 'CLIENT_ALLOCATION_CANCELLED', `tasks/${taskId}`, 'success', {
+        taskId,
+        referenceCode,
+        reason,
+        clientUid: String(taskDoc.clientId || ''),
+      });
+
+      await logTaskActivity({
+        taskId,
+        actorUid: admin.uid,
+        actorEmail: admin.email,
+        actorRole: admin.role === 'SUPER_ADMIN' ? 'super_admin' : 'staff',
+        action: 'CLIENT_ALLOCATION_CANCELLED',
+        summary: `Cancelled allocation for "${String(taskDoc.title)}" (${referenceCode}). Reason: ${reason}`,
+        metadata: { referenceCode, reason },
+        idToken: admin.idToken,
+      }).catch(() => undefined);
+
+      const clientUid = String(taskDoc.clientId || '');
+      if (clientUid && clientUid !== 'platform_swas') {
+        const ntfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+        await firestoreSetDoc(
+          'notifications',
+          ntfId,
+          {
+            notificationId: ntfId,
+            recipientUid: clientUid,
+            type: 'assignment_update',
+            title: 'Task Allocation Cancelled',
+            message: `Allocation of "${String(taskDoc.title)}" (${referenceCode}) was cancelled. Reason: ${reason}`,
+            read: false,
+            createdAt: now,
+          },
+          admin.idToken
+        ).catch(() => undefined);
+      }
+
+      res.json({ task: updatedTask, allocationStatus: 'Cancelled', timestamp: now });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to cancel allocation.' });
+    }
+  }
+);
+
+v1Router.get(
+  '/admin/client-allocations/:allocationId/history',
+  requireAdminAuth,
+  requireJobPermission('job.allocate', 'job.supervise', 'job.approve', 'job.edit'),
+  async (req: AuthenticatedRequest, res: Response) => {
+    const taskId = resolveTaskIdFromAllocationParam(String(req.params.allocationId || ''));
+    if (!validateSafeId(taskId)) {
+      res.status(400).json({ error: 'Invalid allocation/task ID.' });
+      return;
+    }
+    try {
+      const logs = await firestoreQueryByField(
+        'task_activity_logs',
+        'taskId',
+        'EQUAL',
+        taskId,
+        req.admin!.idToken
+      ).catch(() => []);
+      const events = logs.sort((a, b) =>
+        String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+      );
+      res.json({ taskId, count: events.length, events });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load allocation history.' });
+    }
+  }
+);
+
+async function authenticateVerifiedClient(
+  req: express.Request
+): Promise<
+  | { ok: true; uid: string; email: string; fullName: string; idToken: string }
+  | { ok: false; status: number; error: string; code?: string }
+> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return { ok: false, status: 401, error: 'Missing Bearer authorization token.' };
+  }
+  const idToken = authHeader.slice('Bearer '.length).trim();
+  if (!idToken) {
+    return { ok: false, status: 401, error: 'Empty authorization token.' };
+  }
+  try {
+    const decoded = await verifyFirebaseIdToken(idToken);
+    const userDoc = await firestoreGetDoc('users', decoded.uid, idToken).catch(() => null);
+    if (!userDoc) {
+      return { ok: false, status: 403, error: 'Client account profile not found.' };
+    }
+    const ineligibility = getAllocationIneligibilityReason(userDoc, 'client', 'users');
+    if (ineligibility) {
+      return {
+        ok: false,
+        status: 403,
+        error: ineligibility,
+        code: 'CLIENT_NOT_ELIGIBLE',
+      };
+    }
+    return {
+      ok: true,
+      uid: decoded.uid,
+      email: (decoded.email || String(userDoc.email || '')).toLowerCase(),
+      fullName: String(userDoc.fullName || decoded.name || 'Client'),
+      idToken,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 401,
+      error: err instanceof Error ? err.message : 'Invalid authorization token.',
+    };
+  }
+}
+
+v1Router.get('/client/allocations', async (req: express.Request, res: Response) => {
+  const auth = await authenticateVerifiedClient(req);
+  if (!auth.ok) {
+    res.status(auth.status).json({ error: auth.error, code: auth.code });
+    return;
+  }
+  try {
+    const [clientTasks, myLogs] = await Promise.all([
+      firestoreQueryByField('tasks', 'clientId', 'EQUAL', auth.uid, auth.idToken).catch(() => []),
+      firestoreQueryByField('task_activity_logs', 'actorUid', 'EQUAL', auth.uid, auth.idToken).catch(() => []),
+    ]);
+
+    const adminToken = getCachedAdminIdToken();
+    const allocations = [];
+    for (const t of clientTasks) {
+      const taskId = String(t.taskId || '');
+      const hasAllocFlow =
+        Boolean(t.clientAllocationStage) ||
+        Boolean(t.clientAllocatedAt) ||
+        myLogs.some((l) => String(l.taskId || '') === taskId && String(l.action || '').startsWith('CLIENT_ALLOCATION_'));
+      if (!hasAllocFlow) continue;
+
+      let logs = myLogs.filter((l) => String(l.taskId || '') === taskId) as ClientAllocationLogLike[];
+      if (adminToken) {
+        const fullLogs = await firestoreQueryByField('task_activity_logs', 'taskId', 'EQUAL', taskId, adminToken).catch(() => []);
+        if (fullLogs.length > 0) logs = fullLogs as ClientAllocationLogLike[];
+      }
+
+      const derived = deriveVerificationState(t, logs);
+      const allocationStatus = resolveClientAllocationStatus(t, null, logs);
+      allocations.push({
+        allocationId: String(t.clientAllocationId || buildClientAllocationId(taskId)),
+        task: t,
+        referenceCode: normalizeReferenceCode(t, taskId),
+        allocationStatus,
+        clientAllocatedAt: derived.clientAllocatedAt || String(t.clientAllocatedAt || ''),
+        clientVerifiedAt: derived.clientVerifiedAt || String(t.clientVerifiedAt || ''),
+        clientDeclinedAt: derived.clientDeclinedAt || String(t.clientDeclinedAt || ''),
+        clientDeclineReason: derived.clientDeclineReason || String(t.clientDeclineReason || ''),
+        clarificationRequestedAt: derived.clarificationRequestedAt || String(t.clarificationRequestedAt || ''),
+        clarificationMessage: derived.clarificationMessage || String(t.clarificationMessage || ''),
+        adminInChargeName: String(t.adminInChargeName || t.adminInChargeEmail || 'Administrator'),
+        mainAdminName: String(t.mainAdminName || 'Main Administrator'),
+      });
+    }
+
+    allocations.sort((a, b) =>
+      String(b.clientAllocatedAt || b.task.updatedAt || '').localeCompare(
+        String(a.clientAllocatedAt || a.task.updatedAt || '')
+      )
+    );
+
+    res.json({ count: allocations.length, allocations });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to load client allocations.' });
+  }
+});
+
+async function handleClientAllocationDecision(
+  req: express.Request,
+  res: Response,
+  action: 'verify' | 'decline' | 'request_clarification'
+): Promise<void> {
+  const taskId = resolveTaskIdFromAllocationParam(String(req.params.taskId || ''));
+  if (!validateSafeId(taskId)) {
+    res.status(400).json({ error: 'Invalid allocation/task ID.' });
+    return;
+  }
+  const auth = await authenticateVerifiedClient(req);
+  if (!auth.ok) {
+    res.status(auth.status).json({ error: auth.error, code: auth.code });
+    return;
+  }
+
+  const rawText = String(req.body?.reason || req.body?.message || req.body?.note || '').trim();
+  if ((action === 'decline' || action === 'request_clarification') && rawText.length < 3) {
+    res.status(400).json({
+      error:
+        action === 'decline'
+          ? 'Please provide a reason (at least 3 characters) for declining this allocation.'
+          : 'Please describe the clarification needed (at least 3 characters).',
+    });
+    return;
+  }
+
+  try {
+    const adminToken = getCachedAdminIdToken();
+    const taskDoc = await firestoreGetDoc('tasks', taskId, auth.idToken);
+    if (!taskDoc) {
+      res.status(404).json({ error: 'Allocated task not found.' });
+      return;
+    }
+
+    // Strict UID ownership check: block cross-client verification.
+    if (String(taskDoc.clientId || '') !== auth.uid) {
+      res.status(403).json({
+        error: 'Only the client UID allocated to this task can verify, decline, or request clarification.',
+        code: 'CROSS_CLIENT_FORBIDDEN',
+      });
+      return;
+    }
+
+    const logReadToken = adminToken || auth.idToken;
+    const rawLogs = await firestoreQueryByField(
+      'task_activity_logs',
+      'taskId',
+      'EQUAL',
+      taskId,
+      logReadToken
+    ).catch(() =>
+      firestoreQueryByField('task_activity_logs', 'actorUid', 'EQUAL', auth.uid, auth.idToken)
+        .then((rows) => rows.filter((r) => String(r.taskId || '') === taskId))
+        .catch(() => [])
+    );
+    const derived = deriveVerificationState(taskDoc, rawLogs as ClientAllocationLogLike[]);
+    const currentStatus = resolveClientAllocationStatus(taskDoc, null, rawLogs as ClientAllocationLogLike[]);
+
+    if (
+      action === 'verify' &&
+      (Boolean(derived.clientVerifiedAt) ||
+        ['Client Verified', 'Ready for Work', 'In Progress', 'Completed'].includes(currentStatus))
+    ) {
+      res.status(409).json({
+        error: 'This allocation has already been verified (duplicate verification blocked).',
+        code: 'DUPLICATE_VERIFICATION',
+        allocationStatus: currentStatus,
+      });
+      return;
+    }
+    if (
+      action === 'decline' &&
+      (currentStatus === 'Client Declined' || currentStatus === 'Reassignment Required')
+    ) {
+      res.status(409).json({
+        error: 'This allocation has already been declined.',
+        code: 'ALREADY_DECLINED',
+      });
+      return;
+    }
+    if (
+      currentStatus !== 'Pending Client Verification' &&
+      currentStatus !== 'Allocated' &&
+      currentStatus !== 'Clarification Requested'
+    ) {
+      res.status(409).json({
+        error: `Cannot perform "${action}" when allocation status is "${currentStatus}".`,
+        code: 'NOT_AWAITING_VERIFICATION',
+      });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const referenceCode = normalizeReferenceCode(taskDoc, taskId);
+    const logAction =
+      action === 'verify'
+        ? 'CLIENT_ALLOCATION_VERIFIED'
+        : action === 'decline'
+        ? 'CLIENT_ALLOCATION_DECLINED'
+        : 'CLIENT_ALLOCATION_CLARIFICATION_REQUESTED';
+
+    // Always write immutable audit log using the client's own authenticated token.
+    await logTaskActivity({
+      taskId,
+      actorUid: auth.uid,
+      actorEmail: auth.email,
+      actorRole: 'client',
+      action: logAction,
+      summary:
+        action === 'verify'
+          ? `Client ${auth.fullName} verified and accepted "${String(taskDoc.title)}" (${referenceCode}). Status: Client Verified (awaiting Ready for Work transition).`
+          : action === 'decline'
+          ? `Client ${auth.fullName} declined allocation of "${String(taskDoc.title)}" (${referenceCode}). Reason: ${rawText}`
+          : `Client ${auth.fullName} requested clarification for "${String(taskDoc.title)}" (${referenceCode}): ${rawText}`,
+      metadata: {
+        referenceCode,
+        clientUid: auth.uid,
+        previousStatus: currentStatus,
+        ...(action === 'decline' ? { reason: rawText } : {}),
+        ...(action === 'request_clarification' ? { message: rawText } : {}),
+      },
+      idToken: auth.idToken,
+    });
+
+    // Explicitly transition to Client Verified first (admin marks Ready for Work explicitly).
+    const fullPatch: Record<string, unknown> =
+      action === 'verify'
+        ? {
+            status: 'paused',
+            clientAllocationStage: 'client_verified',
+            clientVerificationStatus: 'verified',
+            clientVerifiedAt: now,
+            clientVerifiedByUid: auth.uid,
+            updatedAt: now,
+          }
+        : action === 'decline'
+        ? {
+            status: 'paused',
+            clientAllocationStage: 'reassignment_required',
+            clientVerificationStatus: 'declined',
+            clientDeclinedAt: now,
+            clientDeclineReason: rawText,
+            updatedAt: now,
+          }
+        : {
+            status: 'paused',
+            clientAllocationStage: 'clarification_requested',
+            clientVerificationStatus: 'clarification_requested',
+            clarificationRequestedAt: now,
+            clarificationMessage: rawText,
+            updatedAt: now,
+          };
+
+    let updatedTask = taskDoc;
+    if (adminToken) {
+      updatedTask = await firestorePatchFields('tasks', taskId, fullPatch, adminToken).catch(
+        () =>
+          firestorePatchFields('tasks', taskId, { status: 'paused', updatedAt: now }, auth.idToken)
+      );
+    } else {
+      updatedTask = await firestorePatchFields(
+        'tasks',
+        taskId,
+        { status: 'paused', updatedAt: now },
+        auth.idToken
+      ).catch(() => taskDoc);
+    }
+
+    // Notify Administrator in Charge & Main Administrator.
+    const notifyAdminUids = Array.from(
+      new Set(
+        [String(taskDoc.adminInChargeUid || ''), String(taskDoc.mainAdminUid || '')].filter(Boolean)
+      )
+    );
+    const ntfTitle =
+      action === 'verify'
+        ? 'Client Verified Allocated Task'
+        : action === 'decline'
+        ? 'Client Declined Task Allocation'
+        : 'Client Requested Allocation Clarification';
+    const ntfMsg =
+      action === 'verify'
+        ? `${auth.fullName} verified "${String(taskDoc.title)}" (${referenceCode}). Open Allocation Monitoring to mark Ready for Work or assign a worker.`
+        : action === 'decline'
+        ? `${auth.fullName} declined "${String(taskDoc.title)}" (${referenceCode}). Reason: ${rawText}`
+        : `${auth.fullName} requested clarification on "${String(taskDoc.title)}" (${referenceCode}): ${rawText}`;
+
+    for (const recipientUid of notifyAdminUids) {
+      const ntfId = `ntf_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+      await firestoreSetDoc(
+        'notifications',
+        ntfId,
+        {
+          notificationId: ntfId,
+          recipientUid,
+          department: 'bids_assignments',
+          type: 'assignment_update',
+          title: ntfTitle,
+          message: ntfMsg,
+          read: false,
+          createdAt: now,
+        },
+        auth.idToken
+      ).catch(() => undefined);
+    }
+
+    const nextStatus =
+      action === 'verify'
+        ? 'Client Verified'
+        : action === 'decline'
+        ? 'Reassignment Required'
+        : 'Clarification Requested';
+
+    res.json({
+      task: updatedTask,
+      allocationStatus: nextStatus,
+      timestamp: now,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to process client allocation response.' });
+  }
+}
+
+v1Router.post('/client/allocations/:taskId/verify', (req, res) => {
+  void handleClientAllocationDecision(req, res, 'verify');
+});
+
+v1Router.post('/client/allocations/:taskId/decline', (req, res) => {
+  void handleClientAllocationDecision(req, res, 'decline');
+});
+
+v1Router.post('/client/allocations/:taskId/request-clarification', (req, res) => {
+  void handleClientAllocationDecision(req, res, 'request_clarification');
+});
 
 const superviseAssignmentSchema = z.object({
   decision: z.enum(['approved', 'rejected', 'corrections_requested']),
