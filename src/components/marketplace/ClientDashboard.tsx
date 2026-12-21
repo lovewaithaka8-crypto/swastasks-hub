@@ -105,7 +105,9 @@ import type {
   WorkSubmission,
 } from '../../types/admin';
 import { ClientReferralsView } from '../client/ClientReferralsView';
+import { NavIconTile } from '../common/NavIconTile';
 import { NotificationPreferencesCard } from '../common/NotificationPreferencesCard';
+import { CLIENT_NAV_COLORS } from '../../config/navigationTheme';
 import { WhatsAppSupportWidget } from '../common/WhatsAppSupportWidget';
 import { ClientPayoutHub } from '../finance/ClientPayoutHub';
 import { QuickPolicyModal } from '../public/PolicyModalsAndLibrary';
@@ -1379,19 +1381,15 @@ export function ClientDashboard({ initialTab = 'overview', onNavigate }: ClientD
                   title={collapsed ? item.label : undefined}
                   onClick={() => switchTab(item.id)}
                   className={`group relative w-full flex items-center rounded-[10px] text-[13px] lg:text-[14px] font-medium transition-colors cursor-pointer ${
-                    collapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2.5'
+                    collapsed ? 'justify-center p-2' : 'justify-between px-2.5 py-2'
                   } ${
                     isActive
-                      ? 'bg-[#1265c8] text-white shadow-[0_4px_14px_rgba(18,101,200,0.35)]'
-                      : 'text-[#dce7f5] hover:bg-white/10 hover:text-white'
+                      ? 'bg-white/12 text-white ring-1 ring-white/15 shadow-[0_4px_14px_rgba(11,27,50,0.35)]'
+                      : 'text-[#dce7f5] hover:bg-white/8 hover:text-white'
                   }`}
                 >
-                  <span className="flex items-center gap-3 min-w-0">
-                    <Icon
-                      className={`w-[19px] h-[19px] shrink-0 ${
-                        isActive ? 'text-white' : 'text-[#d5e4f5] group-hover:text-white'
-                      }`}
-                    />
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <NavIconTile icon={Icon} color={CLIENT_NAV_COLORS[item.id]} active={isActive} />
                     {!collapsed ? <span className="truncate">{item.label}</span> : null}
                   </span>
                   {!collapsed && badge > 0 ? (

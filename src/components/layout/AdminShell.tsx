@@ -32,9 +32,11 @@ import {
   ROLE_DEFINITIONS,
   STAFF_MANAGEMENT_SUBDEPARTMENTS,
 } from '../../config/navigation';
+import { ADMIN_NAV_COLORS, WORKPLACE_TAB_COLORS } from '../../config/navigationTheme';
 import { useAuth } from '../../context/AuthContext';
 import { markNotificationRead } from '../../services/firestoreService';
 import type { AdminNotification, DepartmentId } from '../../types/admin';
+import { NavIconTile } from '../common/NavIconTile';
 import type { WorkplaceTab } from '../departments/DepartmentWorkplacePanels';
 
 const DEPT_ICONS = {
@@ -264,13 +266,13 @@ export function AdminShell({
               type="button"
               title={sidebarCollapsed ? 'Central Dashboard' : undefined}
               onClick={() => handleSelectNav('overview')}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+              className={`group w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                 activeDept === 'overview'
-                  ? 'bg-[#1265C8] text-white'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-white/12 text-white ring-1 ring-white/15'
+                  : 'text-slate-100 hover:bg-white/8'
               }`}
             >
-              <LayoutDashboard className="w-4 h-4 shrink-0" />
+              <NavIconTile icon={LayoutDashboard} color={ADMIN_NAV_COLORS.overview} active={activeDept === 'overview'} />
               {!sidebarCollapsed ? <span className="truncate">Central Dashboard</span> : null}
             </button>
 
@@ -286,14 +288,14 @@ export function AdminShell({
                       toggleDept('staff_management');
                     }
                   }}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                  className={`group w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors ${
                     activeDept === 'staff_management'
-                      ? 'bg-[#1265C8]/90 text-white'
-                      : 'text-slate-100 hover:bg-white/10'
+                      ? 'bg-white/12 text-white ring-1 ring-white/15'
+                      : 'text-slate-100 hover:bg-white/8'
                   }`}
                 >
-                  <span className="flex items-center gap-3 min-w-0">
-                    <UserCheck className="w-4 h-4 shrink-0" />
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <NavIconTile icon={UserCheck} color={ADMIN_NAV_COLORS.staff_management} active={activeDept === 'staff_management'} />
                     {!sidebarCollapsed ? (
                       <span className="truncate flex items-center gap-2">
                         <span>Staff Management</span>
@@ -351,14 +353,14 @@ export function AdminShell({
                       toggleDept('email_centre');
                     }
                   }}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                  className={`group w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors ${
                     activeDept === 'email_centre'
-                      ? 'bg-[#1265C8]/90 text-white'
-                      : 'text-slate-100 hover:bg-white/10'
+                      ? 'bg-white/12 text-white ring-1 ring-white/15'
+                      : 'text-slate-100 hover:bg-white/8'
                   }`}
                 >
-                  <span className="flex items-center gap-3 min-w-0">
-                    <Mail className="w-4 h-4 shrink-0" />
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <NavIconTile icon={Mail} color={ADMIN_NAV_COLORS.email_centre} active={activeDept === 'email_centre'} />
                     {!sidebarCollapsed ? <span className="truncate">SWAS MAIL</span> : null}
                   </span>
                   {!sidebarCollapsed ? (
@@ -394,13 +396,13 @@ export function AdminShell({
               type="button"
               title={sidebarCollapsed ? 'Google Drive' : undefined}
               onClick={() => handleSelectNav('google_drive')}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+              className={`group w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                 activeDept === 'google_drive'
-                  ? 'bg-[#1265C8] text-white'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-white/12 text-white ring-1 ring-white/15'
+                  : 'text-slate-100 hover:bg-white/8'
               }`}
             >
-              <HardDrive className="w-4 h-4 shrink-0" />
+              <NavIconTile icon={HardDrive} color={ADMIN_NAV_COLORS.google_drive} active={activeDept === 'google_drive'} />
               {!sidebarCollapsed ? <span className="truncate">Google Drive</span> : null}
             </button>
           </>
@@ -435,14 +437,14 @@ export function AdminShell({
                     handleSelectNav(dept.id, dept.subdepartments[0]?.id);
                   }
                 }}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+                className={`group w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors ${
                   isDeptActive
-                    ? 'bg-[#1265C8]/90 text-white'
-                    : 'text-slate-100 hover:bg-white/10'
+                    ? 'bg-white/12 text-white ring-1 ring-white/15'
+                    : 'text-slate-100 hover:bg-white/8'
                 }`}
               >
-                <span className="flex items-center gap-3 min-w-0">
-                  <IconComponent className="w-4 h-4 shrink-0" />
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <NavIconTile icon={IconComponent} color={ADMIN_NAV_COLORS[dept.id]} active={isDeptActive} />
                   {!sidebarCollapsed ? <span className="truncate">{dept.label}</span> : null}
                 </span>
                 {!sidebarCollapsed && isSuperAdmin ? (
@@ -493,13 +495,13 @@ export function AdminShell({
                 onSelectWorkplaceTab('notifications');
                 setMobileOpen(false);
               }}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+              className={`group w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                 workplaceTab === 'notifications'
-                  ? 'bg-[#1265C8] text-white'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-white/12 text-white ring-1 ring-white/15'
+                  : 'text-slate-100 hover:bg-white/8'
               }`}
             >
-              <Bell className="w-4 h-4 shrink-0" />
+              <NavIconTile icon={Bell} color={WORKPLACE_TAB_COLORS.notifications} active={workplaceTab === 'notifications'} />
               {!sidebarCollapsed ? <span className="truncate">Notifications</span> : null}
             </button>
             <button
@@ -508,26 +510,26 @@ export function AdminShell({
                 onSelectWorkplaceTab('communication');
                 setMobileOpen(false);
               }}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+              className={`group w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                 workplaceTab === 'communication'
-                  ? 'bg-[#1265C8] text-white'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-white/12 text-white ring-1 ring-white/15'
+                  : 'text-slate-100 hover:bg-white/8'
               }`}
             >
-              <MessageSquare className="w-4 h-4 shrink-0" />
+              <NavIconTile icon={MessageSquare} color={WORKPLACE_TAB_COLORS.communication} active={workplaceTab === 'communication'} />
               {!sidebarCollapsed ? <span className="truncate">Messages</span> : null}
             </button>
             {canViewEmailCentre ? (
               <button
                 type="button"
                 onClick={() => handleSelectNav('email_centre', 'dashboard')}
-                className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+                className={`group w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                   activeDept === 'email_centre'
-                    ? 'bg-[#1265C8] text-white'
-                    : 'text-slate-100 hover:bg-white/10'
+                    ? 'bg-white/12 text-white ring-1 ring-white/15'
+                    : 'text-slate-100 hover:bg-white/8'
                 }`}
               >
-                <Mail className="w-4 h-4 shrink-0" />
+                <NavIconTile icon={Mail} color={ADMIN_NAV_COLORS.email_centre} active={activeDept === 'email_centre'} />
                 {!sidebarCollapsed ? <span className="truncate">SWAS MAIL</span> : null}
               </button>
             ) : null}
@@ -537,13 +539,13 @@ export function AdminShell({
                 onSelectWorkplaceTab('drive');
                 setMobileOpen(false);
               }}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+              className={`group w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                 workplaceTab === 'drive'
-                  ? 'bg-[#1265C8] text-white'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-white/12 text-white ring-1 ring-white/15'
+                  : 'text-slate-100 hover:bg-white/8'
               }`}
             >
-              <HardDrive className="w-4 h-4 shrink-0" />
+              <NavIconTile icon={HardDrive} color={WORKPLACE_TAB_COLORS.drive} active={workplaceTab === 'drive'} />
               {!sidebarCollapsed ? <span className="truncate">Google Drive</span> : null}
             </button>
             <button
@@ -552,13 +554,13 @@ export function AdminShell({
                 onSelectWorkplaceTab('help');
                 setMobileOpen(false);
               }}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+              className={`group w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                 workplaceTab === 'help'
-                  ? 'bg-[#1265C8] text-white'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-white/12 text-white ring-1 ring-white/15'
+                  : 'text-slate-100 hover:bg-white/8'
               }`}
             >
-              <HelpCircle className="w-4 h-4 shrink-0" />
+              <NavIconTile icon={HelpCircle} color={WORKPLACE_TAB_COLORS.help} active={workplaceTab === 'help'} />
               {!sidebarCollapsed ? <span className="truncate">Help & Support</span> : null}
             </button>
           </div>
@@ -570,13 +572,13 @@ export function AdminShell({
               type="button"
               title={sidebarCollapsed ? 'Support & Announcements' : undefined}
               onClick={() => handleSelectNav('support_announcements')}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+              className={`group w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                 activeDept === 'support_announcements'
-                  ? 'bg-[#1265C8] text-white'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-white/12 text-white ring-1 ring-white/15'
+                  : 'text-slate-100 hover:bg-white/8'
               }`}
             >
-              <Megaphone className="w-4 h-4 shrink-0" />
+              <NavIconTile icon={Megaphone} color={ADMIN_NAV_COLORS.support_announcements} active={activeDept === 'support_announcements'} />
               {!sidebarCollapsed ? <span className="truncate">Support & Notices</span> : null}
             </button>
 
@@ -584,13 +586,13 @@ export function AdminShell({
               type="button"
               title={sidebarCollapsed ? 'System Status' : undefined}
               onClick={() => handleSelectNav('system_health')}
-              className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+              className={`group w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                 activeDept === 'system_health'
-                  ? 'bg-[#1265C8] text-white'
-                  : 'text-slate-100 hover:bg-white/10'
+                  ? 'bg-white/12 text-white ring-1 ring-white/15'
+                  : 'text-slate-100 hover:bg-white/8'
               }`}
             >
-              <Activity className="w-4 h-4 shrink-0" />
+              <NavIconTile icon={Activity} color={ADMIN_NAV_COLORS.system_health} active={activeDept === 'system_health'} />
               {!sidebarCollapsed ? <span className="truncate">System Status</span> : null}
             </button>
           </div>

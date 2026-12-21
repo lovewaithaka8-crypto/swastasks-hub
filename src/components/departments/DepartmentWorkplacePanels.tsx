@@ -22,6 +22,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { EIGHT_DEPARTMENTS } from '../../config/navigation';
+import { WORKPLACE_TAB_COLORS } from '../../config/navigationTheme';
 import { useAuth } from '../../context/AuthContext';
 import { markNotificationRead, sendDepartmentMessage } from '../../services/firestoreService';
 import type {
@@ -339,12 +340,14 @@ export function DepartmentWorkplacePanels({
       label: 'Operations',
       fullLabel: 'Department Operations',
       icon: Briefcase,
+      color: WORKPLACE_TAB_COLORS.operations,
     },
     {
       id: 'email',
       label: 'Dept Email',
       fullLabel: 'Department Email',
       icon: Mail,
+      color: WORKPLACE_TAB_COLORS.email,
       visible: canViewEmail,
     },
     {
@@ -352,12 +355,14 @@ export function DepartmentWorkplacePanels({
       label: 'Google Drive',
       fullLabel: 'Google Drive Workspace',
       icon: FolderOpen,
+      color: WORKPLACE_TAB_COLORS.drive,
     },
     {
       id: 'invitations',
       label: 'Invitations',
       fullLabel: 'Department Invitations',
       icon: Send,
+      color: WORKPLACE_TAB_COLORS.invitations,
       count: deptActiveInvitesCount,
       visible: canManageDeptInvitations,
     },
@@ -366,6 +371,7 @@ export function DepartmentWorkplacePanels({
       label: 'Task Reviews',
       fullLabel: 'Assigned Tasks & Reviews',
       icon: ClipboardCheck,
+      color: WORKPLACE_TAB_COLORS.pending_queue,
       count: pendingItems.length,
     },
     {
@@ -373,6 +379,7 @@ export function DepartmentWorkplacePanels({
       label: 'Notices',
       fullLabel: 'Department Notices',
       icon: Bell,
+      color: WORKPLACE_TAB_COLORS.notifications,
       count: unreadNoticeCount,
     },
     {
@@ -380,6 +387,7 @@ export function DepartmentWorkplacePanels({
       label: 'Communication',
       fullLabel: 'Internal Communication',
       icon: MessageSquare,
+      color: WORKPLACE_TAB_COLORS.communication,
       count: deptMessages.length,
     },
     {
@@ -387,18 +395,21 @@ export function DepartmentWorkplacePanels({
       label: 'Activity',
       fullLabel: 'Activity History',
       icon: History,
+      color: WORKPLACE_TAB_COLORS.activity_history,
     },
     {
       id: 'account_security',
       label: 'My Profile',
       fullLabel: 'My Profile & Settings',
       icon: UserCog,
+      color: WORKPLACE_TAB_COLORS.account_security,
     },
     {
       id: 'help',
       label: 'Help & Support',
       fullLabel: 'Help & Support',
       icon: HelpCircle,
+      color: WORKPLACE_TAB_COLORS.help,
     },
   ];
 

@@ -1,10 +1,12 @@
 import React, { useRef } from 'react';
+import { NAV_COLOR_MAP, type NavColor } from '../../config/navigationTheme';
 
 export interface NamedIconNavItem<T extends string = string> {
   id: T;
   label: string;
   fullLabel?: string;
   icon: React.ComponentType<{ className?: string }>;
+  color?: NavColor;
   count?: number;
   visible?: boolean;
 }
@@ -51,8 +53,7 @@ export function NamedIconNav<T extends string = string>({
     }
     if (nextIndex !== null) {
       e.preventDefault();
-      const target = buttonRefs.current[nextIndex];
-      target?.focus();
+      buttonRefs.current[nextIndex]?.focus();
     }
   };
 
@@ -67,7 +68,7 @@ export function NamedIconNav<T extends string = string>({
         className
       )}
     >
-      {(title || subtitle || headerRight) ? (
+      {title || subtitle || headerRight ? (
         <div className="mb-3 flex flex-col gap-2 px-1 sm:flex-row sm:items-center sm:justify-between">
           <div>
             {title ? (
@@ -92,6 +93,7 @@ export function NamedIconNav<T extends string = string>({
         {visibleItems.map((item, idx) => {
           const isActive = activeId === item.id;
           const Icon = item.icon;
+          const palette = NAV_COLOR_MAP[item.color || 'sky'];
           const badgeCount = typeof item.count === 'number' && item.count > 0 ? item.count : 0;
 
           return (
@@ -111,31 +113,38 @@ export function NamedIconNav<T extends string = string>({
                 'transition-all duration-200 ease-out cursor-pointer',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/80 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0B1B32]',
                 isActive
-                  ? 'bg-sky-500/20 text-sky-200 shadow-inner shadow-sky-400/15 ring-1 ring-sky-400/35'
-                  : 'text-white/75 hover:bg-white/10 hover:text-white'
+                  ? palette.cardActive
+                  : 'text-white/80 hover:bg-white/8 hover:text-white'
               )}
             >
               {isActive ? (
                 <span
                   aria-hidden="true"
-                  className="absolute inset-x-3 top-0 h-0.5 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.7)]"
+                  className={joinClasses('absolute inset-x-3 top-0 h-0.5 rounded-full', palette.bar)}
                 />
               ) : null}
 
               <span className="relative mb-1.5 inline-flex items-center justify-center">
-                <Icon
+                <span
                   className={joinClasses(
-                    'h-5 w-5 transition-transform duration-200',
-                    isActive ? 'scale-110 text-sky-300' : 'group-hover:scale-105'
+                    'flex h-9 w-9 items-center justify-center rounded-xl border transition-all duration-200',
+                    isActive ? palette.tileActive : palette.tile
                   )}
-                />
+                >
+                  <Icon
+                    className={joinClasses(
+                      'h-[18px] w-[18px] transition-transform duration-200',
+                      isActive ? 'scale-110' : 'group-hover:scale-105'
+                    )}
+                  />
+                </span>
                 {badgeCount > 0 ? (
                   <span
                     className={joinClasses(
-                      'absolute -right-2.5 -top-1.5 min-w-[16px] h-[16px] px-1 rounded-full',
-                      'inline-flex items-center justify-center text-[10px] font-bold leading-none tabular-nums',
+                      'absolute -right-2 -top-1.5 min-w-[17px] h-[17px] px-1 rounded-full',
+                      'inline-flex items-center justify-center text-[10px] font-bold leading-none tabular-nums shadow-sm',
                       isActive
-                        ? 'bg-sky-400 text-[#0B1B32]'
+                        ? 'bg-white text-[#0B1B32]'
                         : 'bg-amber-400 text-[#0B1B32]'
                     )}
                   >
