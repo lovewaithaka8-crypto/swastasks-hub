@@ -59,6 +59,7 @@ export const GRANULAR_PERMISSIONS: { id: AdminAction; label: string; description
 
 export const EMAIL_CENTRE_SUBDEPARTMENTS: SubDepartmentItem[] = [
   { id: 'dashboard', label: 'SWAS MAIL Dashboard' },
+  { id: 'ai_mail', label: 'AI Mail (ChatGPT + Grok)' },
   { id: 'inbox', label: 'Inbox' },
   { id: 'accounts', label: 'Google Accounts' },
   { id: 'queue', label: 'Delivery Queue & Retries' },

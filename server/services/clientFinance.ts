@@ -1741,6 +1741,8 @@ export async function submitClientWithdrawal(params: {
   }
   inMemoryLocks.add(lockKey);
 
+  let walletReserved = false;
+  let withdrawalWritten = false;
   try {
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString();
@@ -1760,6 +1762,7 @@ export async function submitClientWithdrawal(params: {
         },
         params.idToken
       );
+      walletReserved = true;
     }
 
     const riskFlags: string[] = [];
@@ -1834,6 +1837,7 @@ export async function submitClientWithdrawal(params: {
       record as unknown as Record<string, unknown>,
       params.idToken
     );
+    withdrawalWritten = true;
 
     await appendLedgerEntry({
       ownerUid: params.clientUid,
@@ -1956,6 +1960,18 @@ export async function submitClientWithdrawal(params: {
     await updateSqlIdempotencyLockStatus(lockKey, 'completed');
     return record;
   } catch (err) {
+    if (walletReserved && !withdrawalWritten && walletDoc) {
+      await patchDocServer(
+        'wallets',
+        params.clientUid,
+        {
+          availableBalanceKes: availableBefore,
+          reservedBalanceKes: reservedBefore,
+          updatedAt: new Date().toISOString(),
+        },
+        params.idToken
+      ).catch(() => undefined);
+    }
     inMemoryLocks.delete(lockKey);
     await updateSqlIdempotencyLockStatus(lockKey, 'failed');
     throw err;

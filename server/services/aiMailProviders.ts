@@ -1,0 +1,517 @@
+import { serverConfig } from '../config.ts';
+
+export type AiEngineId = 'openai' | 'grok';
+export type AiEngineMode = 'openai' | 'grok' | 'manual';
+
+export type ConnectionHealthStatus =
+  | 'connected'
+  | 'disconnected'
+  | 'auth_required'
+  | 'api_error'
+  | 'quota_exceeded'
+  | 'unavailable';
+
+export type AiEmailTone =
+  | 'Professional'
+  | 'Formal'
+  | 'Friendly'
+  | 'Customer Support'
+  | 'Financial Notification'
+  | 'Official Organizational Announcement';
+
+export interface AiGenerateEmailInput {
+  model?: string;
+  recipientEmail: string;
+  recipientName?: string;
+  subjectHint?: string;
+  intent: string;
+  tone: AiEmailTone;
+  categoryLabel: string;
+  verifiedFacts?: Record<string, string | number | boolean | null | undefined>;
+  ctaLabelHint?: string;
+  ctaUrl?: string;
+}
+
+export interface AiGeneratedEmailOutput {
+  provider: AiEngineId;
+  model: string;
+  subject: string;
+  greeting: string;
+  bodyText: string;
+  ctaLabel: string;
+  securityNote: string;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  estimatedCostUsd: number;
+  latencyMs: number;
+  rawRequestId?: string;
+}
+
+export interface AiProviderTestResult {
+  provider: AiEngineId;
+  model: string;
+  status: ConnectionHealthStatus;
+  latencyMs: number;
+  message: string;
+  checkedAt: string;
+}
+
+export interface AiEmailProvider {
+  readonly id: AiEngineId;
+  readonly label: string;
+  isConfigured(): boolean;
+  getDefaultModel(): string;
+  testConnection(modelOverride?: string): Promise<AiProviderTestResult>;
+  generateEmail(input: AiGenerateEmailInput): Promise<AiGeneratedEmailOutput>;
+}
+
+const AI_EMAIL_TIMEOUT_MS = 25_000;
+
+const EMAIL_JSON_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    subject: { type: 'string', description: 'Concise, professional email subject line (max 120 chars).' },
+    greeting: { type: 'string', description: 'Polite greeting using verified name if given, else neutral greeting.' },
+    bodyText: { type: 'string', description: 'Plain-text email body paragraphs separated by blank lines. No HTML tags.' },
+    ctaLabel: { type: 'string', description: 'Short action button label (2-5 words), or empty string if no action needed.' },
+    securityNote: { type: 'string', description: 'Brief footer security disclaimer relevant to the message.' },
+  },
+  required: ['subject', 'greeting', 'bodyText', 'ctaLabel', 'securityNote'],
+} as const;
+
+const SYSTEM_SAFETY_RULES = [
+  'You are SWAS AI MAIL, the official organizational email drafting assistant for SWAS TASKS (sswastasksorg@gmail.com).',
+  'CRITICAL FINANCIAL & OPERATIONAL SAFETY RULES:',
+  '1. Use ONLY the verified backend facts provided in the prompt. NEVER invent amounts, payment references, transaction IDs, dates, names, links, or account statuses.',
+  '2. NEVER claim a withdrawal is approved, a wallet was credited, or a payout was completed unless explicitly marked confirmed in verifiedFacts.',
+  '3. NEVER grant approvals, change balances, or instruct staff to bypass human verification.',
+  '4. Write clear, trustworthy, concise business prose with zero HTML tags, zero markdown code fences, and zero emojis.',
+  '5. Return strictly valid JSON matching the requested schema.',
+].join('\n');
+
+// Conservative reference pricing per 1M tokens (USD) for transparent admin cost tracking
+function estimateCostUsd(provider: AiEngineId, model: string, inputTokens: number, outputTokens: number): number {
+  const m = model.toLowerCase();
+  let inRate = 0.4;
+  let outRate = 1.6;
+  if (provider === 'openai') {
+    if (m.includes('gpt-4.1-mini') || m.includes('4o-mini')) {
+      inRate = 0.4;
+      outRate = 1.6;
+    } else if (m.includes('gpt-4.1-nano')) {
+      inRate = 0.1;
+      outRate = 0.4;
+    } else if (m.includes('gpt-4.1') || m.includes('gpt-4o')) {
+      inRate = 2.0;
+      outRate = 8.0;
+    } else {
+      inRate = 1.0;
+      outRate = 4.0;
+    }
+  } else {
+    if (m.includes('mini')) {
+      inRate = 0.3;
+      outRate = 0.5;
+    } else {
+      inRate = 3.0;
+      outRate = 15.0;
+    }
+  }
+  const usd = (Math.max(0, inputTokens) / 1_000_000) * inRate + (Math.max(0, outputTokens) / 1_000_000) * outRate;
+  return Number(usd.toFixed(6));
+}
+
+function classifyHttpStatus(status: number, bodyText: string): ConnectionHealthStatus {
+  if (status === 401 || status === 403) return 'auth_required';
+  if (status === 429 || /quota|insufficient_quota|rate.?limit/i.test(bodyText)) return 'quota_exceeded';
+  if (status === 502 || status === 503 || status === 504) return 'unavailable';
+  return 'api_error';
+}
+
+function sanitizeProviderError(bodyText: string, fallback: string): string {
+  const cleaned = String(bodyText || '')
+    .replace(/sk-[a-zA-Z0-9_-]{8,}/g, '[REDACTED_KEY]')
+    .replace(/xai-[a-zA-Z0-9_-]{8,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]');
+  try {
+    const parsed = JSON.parse(cleaned) as { error?: { message?: string } | string };
+    if (typeof parsed.error === 'string' && parsed.error) return parsed.error.slice(0, 260);
+    if (parsed.error && typeof parsed.error === 'object' && typeof parsed.error.message === 'string') {
+      return parsed.error.message.slice(0, 260);
+    }
+  } catch {
+    // Plain-text error body
+  }
+  return cleaned.trim().slice(0, 260) || fallback;
+}
+
+function buildUserPrompt(input: AiGenerateEmailInput): string {
+  const factsLines: string[] = [];
+  if (input.verifiedFacts && typeof input.verifiedFacts === 'object') {
+    for (const [key, val] of Object.entries(input.verifiedFacts)) {
+      if (val !== undefined && val !== null && String(val).trim() !== '') {
+        factsLines.push(`- ${key}: ${String(val).trim().slice(0, 300)}`);
+      }
+    }
+  }
+  return [
+    `Category: ${input.categoryLabel}`,
+    `Writing Tone: ${input.tone}`,
+    `Recipient Email: ${input.recipientEmail}`,
+    input.recipientName ? `Recipient Name (verified): ${input.recipientName}` : 'Recipient Name: (not supplied — use neutral polite greeting)',
+    input.subjectHint ? `Suggested Subject: ${input.subjectHint}` : '',
+    input.ctaLabelHint ? `Preferred Button Label: ${input.ctaLabelHint}` : '',
+    input.ctaUrl ? `Verified Action URL: ${input.ctaUrl}` : '',
+    `Admin / Event Intent: ${input.intent.trim()}`,
+    factsLines.length > 0 ? `Verified Backend Facts (ONLY use these exact values):\n${factsLines.join('\n')}` : 'Verified Backend Facts: None provided (do not invent numbers, references, or dates).',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function parseStructuredOutput(rawText: string, fallbackSubject: string): {
+  subject: string;
+  greeting: string;
+  bodyText: string;
+  ctaLabel: string;
+  securityNote: string;
+} {
+  const trimmed = String(rawText || '')
+    .trim()
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const parsed = JSON.parse(trimmed) as Partial<{
+    subject: string;
+    greeting: string;
+    bodyText: string;
+    ctaLabel: string;
+    securityNote: string;
+  }>;
+  if (!parsed || typeof parsed.bodyText !== 'string' || !parsed.bodyText.trim()) {
+    throw new Error('AI provider returned an empty or malformed email draft.');
+  }
+  return {
+    subject: String(parsed.subject || fallbackSubject || 'SWAS TASKS Notification').trim().slice(0, 140),
+    greeting: String(parsed.greeting || 'Hello,').trim().slice(0, 120),
+    bodyText: String(parsed.bodyText).trim().slice(0, 8000),
+    ctaLabel: String(parsed.ctaLabel || '').trim().slice(0, 60),
+    securityNote: String(
+      parsed.securityNote ||
+        'This email was sent from the official SWAS TASKS organization address. Never share your password or verification codes.'
+    )
+      .trim()
+      .slice(0, 320),
+  };
+}
+
+function extractOpenAiResponseText(data: Record<string, unknown>): string {
+  if (typeof data.output_text === 'string' && data.output_text.trim()) {
+    return data.output_text;
+  }
+  const output = Array.isArray(data.output) ? data.output : [];
+  for (const item of output) {
+    if (!item || typeof item !== 'object') continue;
+    const content = Array.isArray((item as { content?: unknown[] }).content)
+      ? ((item as { content: unknown[] }).content)
+      : [];
+    for (const part of content) {
+      if (part && typeof part === 'object' && typeof (part as { text?: string }).text === 'string') {
+        const text = (part as { text: string }).text.trim();
+        if (text) return text;
+      }
+    }
+  }
+  return '';
+}
+
+export class OpenAiEmailProvider implements AiEmailProvider {
+  readonly id: AiEngineId = 'openai';
+  readonly label = 'ChatGPT (OpenAI Responses API)';
+
+  isConfigured(): boolean {
+    return Boolean(serverConfig.openaiApiKey);
+  }
+
+  getDefaultModel(): string {
+    return serverConfig.openaiModel || 'gpt-4.1-mini';
+  }
+
+  async testConnection(modelOverride?: string): Promise<AiProviderTestResult> {
+    const model = (modelOverride || this.getDefaultModel()).trim();
+    const checkedAt = new Date().toISOString();
+    if (!serverConfig.openaiApiKey) {
+      return {
+        provider: 'openai',
+        model,
+        status: 'disconnected',
+        latencyMs: 0,
+        message: 'OPENAI_API_KEY is not configured in server environment variables.',
+        checkedAt,
+      };
+    }
+
+    const started = Date.now();
+    try {
+      const res = await fetch(`https://api.openai.com/v1/models/${encodeURIComponent(model)}`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${serverConfig.openaiApiKey}`,
+        },
+        signal: AbortSignal.timeout(12_000),
+      });
+      const latencyMs = Date.now() - started;
+      if (res.ok) {
+        return {
+          provider: 'openai',
+          model,
+          status: 'connected',
+          latencyMs,
+          message: `OpenAI API verified model "${model}" (${latencyMs}ms).`,
+          checkedAt,
+        };
+      }
+      const errBody = await res.text();
+      return {
+        provider: 'openai',
+        model,
+        status: classifyHttpStatus(res.status, errBody),
+        latencyMs,
+        message: sanitizeProviderError(errBody, `OpenAI returned HTTP ${res.status}.`),
+        checkedAt,
+      };
+    } catch (err) {
+      return {
+        provider: 'openai',
+        model,
+        status: 'unavailable',
+        latencyMs: Date.now() - started,
+        message: err instanceof Error ? err.message.slice(0, 220) : 'Unable to reach OpenAI API.',
+        checkedAt,
+      };
+    }
+  }
+
+  async generateEmail(input: AiGenerateEmailInput): Promise<AiGeneratedEmailOutput> {
+    if (!serverConfig.openaiApiKey) {
+      throw new Error('OpenAI API key (OPENAI_API_KEY) is not configured on the server.');
+    }
+    const model = (input.model || this.getDefaultModel()).trim();
+    const started = Date.now();
+
+    const res = await fetch('https://api.openai.com/v1/responses', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${serverConfig.openaiApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        instructions: SYSTEM_SAFETY_RULES,
+        input: buildUserPrompt(input),
+        text: {
+          format: {
+            type: 'json_schema',
+            name: 'swas_email_draft',
+            strict: true,
+            schema: EMAIL_JSON_SCHEMA,
+          },
+        },
+        max_output_tokens: 900,
+      }),
+      signal: AbortSignal.timeout(AI_EMAIL_TIMEOUT_MS),
+    });
+
+    const rawText = await res.text();
+    if (!res.ok) {
+      const status = classifyHttpStatus(res.status, rawText);
+      const err = new Error(sanitizeProviderError(rawText, `OpenAI Responses API failed (${res.status}).`));
+      (err as Error & { connectionStatus?: ConnectionHealthStatus }).connectionStatus = status;
+      throw err;
+    }
+
+    const data = JSON.parse(rawText) as Record<string, unknown>;
+    const contentText = extractOpenAiResponseText(data);
+    const structured = parseStructuredOutput(contentText, input.subjectHint || 'SWAS TASKS Notification');
+    const usage = (data.usage && typeof data.usage === 'object' ? data.usage : {}) as Record<string, unknown>;
+    const inputTokens = Math.max(0, Number(usage.input_tokens || 0));
+    const outputTokens = Math.max(0, Number(usage.output_tokens || 0));
+    const totalTokens = Math.max(0, Number(usage.total_tokens || inputTokens + outputTokens));
+
+    return {
+      provider: 'openai',
+      model,
+      ...structured,
+      inputTokens,
+      outputTokens,
+      totalTokens,
+      estimatedCostUsd: estimateCostUsd('openai', model, inputTokens, outputTokens),
+      latencyMs: Date.now() - started,
+      rawRequestId: typeof data.id === 'string' ? data.id : undefined,
+    };
+  }
+}
+
+export class GrokEmailProvider implements AiEmailProvider {
+  readonly id: AiEngineId = 'grok';
+  readonly label = 'Grok (xAI API)';
+
+  isConfigured(): boolean {
+    return Boolean(serverConfig.xaiApiKey);
+  }
+
+  getDefaultModel(): string {
+    return serverConfig.xaiModel || 'grok-3-mini';
+  }
+
+  async testConnection(modelOverride?: string): Promise<AiProviderTestResult> {
+    const model = (modelOverride || this.getDefaultModel()).trim();
+    const checkedAt = new Date().toISOString();
+    if (!serverConfig.xaiApiKey) {
+      return {
+        provider: 'grok',
+        model,
+        status: 'disconnected',
+        latencyMs: 0,
+        message: 'XAI_API_KEY is not configured in server environment variables.',
+        checkedAt,
+      };
+    }
+
+    const started = Date.now();
+    try {
+      const res = await fetch(`https://api.x.ai/v1/models`, {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${serverConfig.xaiApiKey}`,
+        },
+        signal: AbortSignal.timeout(12_000),
+      });
+      const latencyMs = Date.now() - started;
+      if (res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
+        const hasModel = Array.isArray(body.data) && body.data.some((m) => m.id === model);
+        return {
+          provider: 'grok',
+          model,
+          status: 'connected',
+          latencyMs,
+          message: hasModel
+            ? `xAI API verified model "${model}" (${latencyMs}ms).`
+            : `xAI API authenticated (${latencyMs}ms); model "${model}" will be checked on first draft.`,
+          checkedAt,
+        };
+      }
+      const errBody = await res.text();
+      return {
+        provider: 'grok',
+        model,
+        status: classifyHttpStatus(res.status, errBody),
+        latencyMs,
+        message: sanitizeProviderError(errBody, `xAI API returned HTTP ${res.status}.`),
+        checkedAt,
+      };
+    } catch (err) {
+      return {
+        provider: 'grok',
+        model,
+        status: 'unavailable',
+        latencyMs: Date.now() - started,
+        message: err instanceof Error ? err.message.slice(0, 220) : 'Unable to reach xAI Grok API.',
+        checkedAt,
+      };
+    }
+  }
+
+  async generateEmail(input: AiGenerateEmailInput): Promise<AiGeneratedEmailOutput> {
+    if (!serverConfig.xaiApiKey) {
+      throw new Error('xAI API key (XAI_API_KEY) is not configured on the server.');
+    }
+    const model = (input.model || this.getDefaultModel()).trim();
+    const started = Date.now();
+
+    const res = await fetch('https://api.x.ai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${serverConfig.xaiApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: SYSTEM_SAFETY_RULES },
+          { role: 'user', content: buildUserPrompt(input) },
+        ],
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'swas_email_draft',
+            strict: true,
+            schema: EMAIL_JSON_SCHEMA,
+          },
+        },
+        temperature: 0.3,
+        max_tokens: 900,
+      }),
+      signal: AbortSignal.timeout(AI_EMAIL_TIMEOUT_MS),
+    });
+
+    const rawText = await res.text();
+    if (!res.ok) {
+      const status = classifyHttpStatus(res.status, rawText);
+      const err = new Error(sanitizeProviderError(rawText, `xAI Grok API failed (${res.status}).`));
+      (err as Error & { connectionStatus?: ConnectionHealthStatus }).connectionStatus = status;
+      throw err;
+    }
+
+    const data = JSON.parse(rawText) as Record<string, unknown>;
+    const choices = Array.isArray(data.choices) ? data.choices : [];
+    const firstChoice = choices[0] && typeof choices[0] === 'object' ? (choices[0] as Record<string, unknown>) : {};
+    const message = firstChoice.message && typeof firstChoice.message === 'object' ? (firstChoice.message as Record<string, unknown>) : {};
+    const contentText = typeof message.content === 'string' ? message.content : '';
+    const structured = parseStructuredOutput(contentText, input.subjectHint || 'SWAS TASKS Notification');
+
+    const usage = (data.usage && typeof data.usage === 'object' ? data.usage : {}) as Record<string, unknown>;
+    const inputTokens = Math.max(0, Number(usage.prompt_tokens || 0));
+    const outputTokens = Math.max(0, Number(usage.completion_tokens || 0));
+    const totalTokens = Math.max(0, Number(usage.total_tokens || inputTokens + outputTokens));
+
+    return {
+      provider: 'grok',
+      model,
+      ...structured,
+      inputTokens,
+      outputTokens,
+      totalTokens,
+      estimatedCostUsd: estimateCostUsd('grok', model, inputTokens, outputTokens),
+      latencyMs: Date.now() - started,
+      rawRequestId: typeof data.id === 'string' ? data.id : undefined,
+    };
+  }
+}
+
+const providers: Record<AiEngineId, AiEmailProvider> = {
+  openai: new OpenAiEmailProvider(),
+  grok: new GrokEmailProvider(),
+};
+
+export function getAiEmailProvider(engine: AiEngineId): AiEmailProvider {
+  return providers[engine];
+}
+
+export function getAiEnvStatusSummary(): {
+  openaiConfigured: boolean;
+  openaiDefaultModel: string;
+  xaiConfigured: boolean;
+  xaiDefaultModel: string;
+} {
+  return {
+    openaiConfigured: providers.openai.isConfigured(),
+    openaiDefaultModel: providers.openai.getDefaultModel(),
+    xaiConfigured: providers.grok.isConfigured(),
+    xaiDefaultModel: providers.grok.getDefaultModel(),
+  };
+}

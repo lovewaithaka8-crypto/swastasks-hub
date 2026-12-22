@@ -1163,7 +1163,7 @@ service cloud.firestore {
 
     function isValidClientWithdrawal(data) {
       return data.keys().hasAll(['withdrawalId', 'clientUid', 'institutionId', 'gatewayId', 'payoutMethodId', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['withdrawalId', 'withdrawalReference', 'clientUid', 'clientName', 'clientEmail', 'countryCode', 'institutionId', 'institutionName', 'gatewayId', 'payoutMethodId', 'destinationMasked', 'accountHolderName', 'currency', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'balanceBeforeKes', 'reservedBeforeKes', 'status', 'submittedAt', 'verificationDeadlineAt', 'verificationWindowMinutes', 'verificationChecklist', 'overdue', 'overdueFlaggedAt', 'slaWarningSentAt', 'overdueAlertSentAt', 'fundsReleasedAt', 'escalated', 'escalationReason', 'escalatedByUid', 'escalatedByEmail', 'escalatedAt', 'reviewedByUid', 'reviewedByEmail', 'reviewedAt', 'reviewNote', 'rejectionReason', 'approvedByUid', 'approvedByEmail', 'approvedAt', 'processedByUid', 'processedByEmail', 'processedAt', 'paidAt', 'failedAt', 'cancelledAt', 'failureReason', 'transactionId', 'providerReference', 'receiptNumber', 'idempotencyKey', 'riskFlags', 'internalNotes', 'timeline', 'reconciled', 'reconciledAt', 'reconciledByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['withdrawalId', 'withdrawalReference', 'clientUid', 'clientName', 'clientEmail', 'countryCode', 'institutionId', 'institutionName', 'gatewayId', 'payoutMethodId', 'destinationMasked', 'accountHolderName', 'currency', 'grossAmountKes', 'feeAmountKes', 'netAmountKes', 'totalWalletDeductionKes', 'feeCollectionMethod', 'feeRuleSource', 'balanceBeforeKes', 'reservedBeforeKes', 'status', 'submittedAt', 'verificationDeadlineAt', 'verificationWindowMinutes', 'verificationChecklist', 'overdue', 'overdueFlaggedAt', 'slaWarningSentAt', 'overdueAlertSentAt', 'fundsReleasedAt', 'escalated', 'escalationReason', 'escalatedByUid', 'escalatedByEmail', 'escalatedAt', 'reviewedByUid', 'reviewedByEmail', 'reviewedAt', 'reviewNote', 'rejectionReason', 'approvedByUid', 'approvedByEmail', 'approvedAt', 'processedByUid', 'processedByEmail', 'processedAt', 'paidAt', 'failedAt', 'cancelledAt', 'failureReason', 'transactionId', 'providerReference', 'receiptNumber', 'idempotencyKey', 'riskFlags', 'internalNotes', 'timeline', 'reconciled', 'reconciledAt', 'reconciledByUid', 'createdAt', 'updatedAt'])
         && isStrId(data.withdrawalId)
         && isStrId(data.clientUid)
         && isStrId(data.payoutMethodId)
@@ -1558,6 +1558,10 @@ service cloud.firestore {
       return !d.keys().hasAny(['accessToken', 'refreshToken', 'clientSecret']);
     }
 
+    function isDocParty(d) {
+      return isSignedIn() && (d.workerUid == request.auth.uid || d.clientId == request.auth.uid);
+    }
+
     function isValidMailAccount(d) {
       return hasNoMailSecrets(d)
         && d.keys().hasAll(['accountId', 'email', 'label', 'provider', 'status', 'isDefault', 'departments', 'scopes', 'inboxSyncEnabled', 'connectedByUid', 'createdAt', 'updatedAt'])
@@ -1934,7 +1938,7 @@ service cloud.firestore {
 
     // --- Department 4: Bids & Assignments ---
     match /bids/{bidId} {
-      allow read: if (isSignedIn() && (existing().workerUid == request.auth.uid || existing().clientId == request.auth.uid))
+      allow read: if isDocParty(existing())
         || isBootstrappedSuperAdmin()
         || (hasAdminDoc() && hasAnyDeptData(adminData(), ['bids_assignments', 'task_monitoring']));
       allow create, update: if isValidId(bidId) && isValidBid(incoming()) && (
@@ -1998,7 +2002,7 @@ service cloud.firestore {
     }
 
     match /work_submissions/{submissionId} {
-      allow read: if (isSignedIn() && (existing().workerUid == request.auth.uid || existing().clientId == request.auth.uid))
+      allow read: if isDocParty(existing())
         || isBootstrappedSuperAdmin()
         || (hasAdminDoc() && (hasAnyDeptData(adminData(), ['bids_assignments', 'finance_control']) || canSuperviseJobData(adminData())));
       allow create, update: if isValidId(submissionId) && isValidWorkSubmission(incoming()) && (
@@ -2806,7 +2810,7 @@ service cloud.firestore {
 
     // --- Workstream B: Structured Proposals, Documents, Mirrored Delivery & Reviews ---
     match /task_proposals/{proposalId} {
-      allow read: if (isSignedIn() && (existing().workerUid == request.auth.uid || existing().clientId == request.auth.uid))
+      allow read: if isDocParty(existing())
         || canAdminReadAssignments();
       allow create, update: if isValidId(proposalId) && isValidTaskProposal(incoming())
         && incoming().proposalId == proposalId
@@ -2901,7 +2905,7 @@ service cloud.firestore {
     }
 
     match /task_submissions/{submissionId} {
-      allow read: if (isSignedIn() && (existing().workerUid == request.auth.uid || existing().clientId == request.auth.uid))
+      allow read: if isDocParty(existing())
         || canAdminReadAssignments();
       allow create, update: if isValidId(submissionId) && isValidWorkSubmission(incoming()) && (
         (resource == null && (canWorkerCreateSubDoc(incoming(), submissionId) || canAllocateJob() || canSuperviseJob()))
@@ -3118,6 +3122,18 @@ service cloud.firestore {
         && incoming().deploymentStatus in ['READY', 'BUILDING', 'ERROR', 'CANCELED', 'ROLLED_BACK']
         && isSuperAdmin();
       allow delete: if false;
+    }
+    match /ai_mail_secrets/{secretId} {
+      allow read, write: if false;
+    }
+
+    match /{col}/{docId} {
+      allow read, create, update: if col in ['ai_mail_config', 'ai_mail_templates', 'ai_mail_queue', 'ai_mail_usage', 'ai_mail_audit_logs']
+        && isSuperAdmin()
+        && (request.method in ['get', 'list']
+          || (hasNoMailSecrets(incoming())
+            && (col != 'ai_mail_config' || docId == 'default')
+            && (request.method == 'create' || !(col in ['ai_mail_usage', 'ai_mail_audit_logs']))));
     }
   }
 }

@@ -99,6 +99,7 @@ import { TablePagination, usePaginatedList } from '../common/TablePagination';
 import { CentralEmailSettingsPanel } from './CentralEmailSettingsPanel';
 import { SwasMailAccountsManager } from './SwasMailAccountsManager';
 import { SwasMailInboxPanel } from './SwasMailInboxPanel';
+import { SwasAiMailView } from './SwasAiMailView';
 
 interface EmailCentreViewProps {
   subId: string;
@@ -1442,6 +1443,20 @@ export function EmailCentreView({
             <X className="w-4 h-4" />
           </button>
         </div>
+      ) : null}
+
+      {/* 0. SWAS AI MAIL (Super Admin Dual-Engine Control Centre) */}
+      {subId === 'ai_mail' ? (
+        isSuperAdmin ? (
+          <SwasAiMailView />
+        ) : (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-800">
+            <p className="font-semibold">Super Admin Access Required</p>
+            <p className="mt-1 text-xs">
+              SWAS AI MAIL dual-engine configuration, Gmail OAuth connection, and approval controls are restricted to Super Administrators.
+            </p>
+          </div>
+        )
       ) : null}
 
       {/* 1. DASHBOARD */}

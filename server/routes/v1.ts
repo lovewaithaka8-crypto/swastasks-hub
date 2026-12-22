@@ -103,6 +103,7 @@ import {
 import { creditApprovedTaskToWallet } from '../services/taskAutoCredit.ts';
 import { clientFinanceRouter } from './clientFinance.ts';
 import { marketplaceRouter } from './marketplace.ts';
+import { aiMailRouter } from './aiMail.ts';
 import {
   MarketplaceConflictError,
   PUBLIC_LISTABLE_TASK_STATUSES,
@@ -209,6 +210,7 @@ v1Router.use(clientFinanceRouter);
 v1Router.use(marketplaceRouter);
 v1Router.use(supportRouter);
 v1Router.use(gmailSyncRouter);
+v1Router.use(aiMailRouter);
 
 function extractGmailAccessToken(req: AuthenticatedRequest): string | undefined {
   const raw = req.headers['x-gmail-access-token'];
