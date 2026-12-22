@@ -362,20 +362,28 @@ export function decodeFirebaseStorageError(
         httpStatus = parsed.error.code;
       }
     } catch {
-      const m = serverResponse.match(/\b(400|401|403|404|412|413|429|500|502|503|504)\b/);
+      const m = serverResponse.match(/\b(400|401|402|403|404|412|413|429|500|502|503|504)\b/);
       if (m) httpStatus = Number(m[1]);
     }
   }
+
+  const combinedText = `${rawMessage} ${serverResponse}`.toLowerCase();
+  const isOffline =
+    typeof navigator !== 'undefined' && navigator.onLine === false;
 
   let userMessage: string;
   let retryable = false;
 
   if (code === 'storage/bucket-not-found' || httpStatus === 404 || /"code"\s*:\s*404|Not Found/i.test(serverResponse)) {
     userMessage = `Storage configuration error: Firebase Storage bucket "${bucket}" was not found (HTTP 404). Enable Storage at https://console.firebase.google.com/project/${firebaseRuntimeConfig.projectId}/storage and deploy storage.rules.`;
+  } else if (httpStatus === 402 || /billing|payment required|delinquent|upgrade.*blaze/i.test(combinedText)) {
+    userMessage = `Storage billing error: Firebase project "${firebaseRuntimeConfig.projectId}" requires active Blaze billing for Firebase Storage. Check Billing in Firebase Console and retry.`;
   } else if (code === 'storage/unauthorized' || httpStatus === 403) {
     userMessage = 'Permission denied: Your account does not have permission to upload to this location. Verify your account is approved and signed in with the right role.';
   } else if (code === 'storage/unauthenticated' || httpStatus === 401) {
     userMessage = 'User session expired: Please sign in again before uploading files.';
+  } else if (httpStatus === 413 || code === 'storage/file-too-large') {
+    userMessage = 'File too large: The file exceeds the maximum allowed upload size.';
   } else if (code === 'storage/quota-exceeded') {
     userMessage = 'Storage quota exceeded: The Firebase Storage quota has been reached. Contact an administrator to upgrade or free space.';
   } else if (code === 'storage/canceled') {
@@ -388,6 +396,9 @@ export function decodeFirebaseStorageError(
     retryable = true;
   } else if (code === 'storage/project-not-found') {
     userMessage = `Storage configuration error: Firebase project "${firebaseRuntimeConfig.projectId}" could not be found.`;
+  } else if (isOffline || /failed to fetch|err_internet_disconnected|network error|network request failed/i.test(combinedText)) {
+    userMessage = 'Network error: Unable to reach Firebase Storage. Check your internet connection and click Retry.';
+    retryable = true;
   } else if (code === 'storage/unknown') {
     const serverDetail = serverResponse
       ? ` Server response: ${serverResponse.slice(0, 220)}`
@@ -396,7 +407,7 @@ export function decodeFirebaseStorageError(
     retryable = true;
   } else {
     userMessage = rawMessage || `Upload failed (${code}).`;
-    retryable = /network|timeout|503|502|500|429/i.test(`${rawMessage} ${serverResponse}`);
+    retryable = /network|timeout|503|502|500|429/i.test(combinedText);
   }
 
   const structured = new Error(userMessage) as StructuredStorageError;

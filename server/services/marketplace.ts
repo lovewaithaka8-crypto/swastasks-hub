@@ -299,7 +299,7 @@ export function isTrustedFirebaseStorageUrl(rawUrl: string): boolean {
 export async function getConfiguredMaxDocSizeBytes(idToken?: string): Promise<number> {
   try {
     const settings = await firestoreGetDoc('platform_settings', 'public', idToken).catch(() => null);
-    const mb = Number(settings?.maxDocumentSizeMb || 15);
+    const mb = Number(settings?.maxDocumentSizeMb || 25);
     if (Number.isFinite(mb) && mb >= 1 && mb <= 100) {
       return Math.round(mb * 1024 * 1024);
     }

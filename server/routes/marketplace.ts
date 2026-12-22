@@ -1915,7 +1915,7 @@ marketplaceRouter.post('/marketplace/documents', async (req, res: Response) => {
   const { safeName, extension } = sanitizeDocumentFileName(parsed.data.fileName);
   if (!ALLOWED_DOCUMENT_EXTENSIONS.has(extension)) {
     res.status(400).json({
-      error: `Unsupported file type ".${extension || 'unknown'}". Allowed: PDF, DOC, DOCX, XLS, XLSX, CSV, TXT, JPG, PNG, ZIP.`,
+      error: `Unsupported file type ".${extension || 'unknown'}". Allowed: PDF, DOC, DOCX, XLS, XLSX, PPT, PPTX, CSV, TXT, JPG, JPEG, PNG, WEBP, ZIP.`,
     });
     return;
   }
