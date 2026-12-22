@@ -14,6 +14,7 @@ import {
   isGoogleOAuthConfigured,
   parseCookieHeader,
   resolveAiMailRedirectUri,
+  sendViaOrganizationGmail,
   testOrganizationGmailConnection,
   verifyAndConsumeGmailOAuthState,
 } from '../services/aiMailGmail.ts';
@@ -454,6 +455,70 @@ aiMailRouter.post(
       res.json({ ok: true, gmail: await inspectGmailStatusFast() });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to disconnect Gmail.' });
+    }
+  }
+);
+
+aiMailRouter.post(
+  '/ai-mail/gmail/send-test',
+  requireAdminAuth,
+  requireSuperAdmin,
+  async (req: AuthenticatedRequest, res: Response) => {
+    const parsed = z.object({ toEmail: z.string().trim().email().max(254) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide a valid recipient email address for the test send.' });
+      return;
+    }
+    try {
+      const sent = await sendViaOrganizationGmail({
+        toEmail: parsed.data.toEmail,
+        subject: 'SWAS TASKS — Gmail OAuth 2.0 Test Email',
+        greeting: 'Hello,',
+        bodyText: `This is a live verification email sent via the official Gmail API (OAuth 2.0) for SWAS TASKS.\n\nAccepted at: ${new Date().toISOString()}`,
+        categoryLabel: 'System Verification',
+        securityNote: 'No action is required. This confirms outbound Gmail OAuth 2.0 delivery is active.',
+      });
+      const config = await loadAiMailConfig(req.admin!.idToken);
+      await saveAiMailConfig(
+        {
+          ...config,
+          providerHealth: {
+            ...config.providerHealth,
+            gmail: {
+              ...config.providerHealth.gmail,
+              status: 'connected',
+              connectedEmail: sent.fromEmail,
+              lastCheckedAt: sent.acceptedAt,
+              lastSuccessfulSendAt: sent.acceptedAt,
+              lastError: null,
+            },
+          },
+          updatedAt: sent.acceptedAt,
+        },
+        req.admin!.idToken
+      ).catch(() => undefined);
+      await appendAiMailAudit({
+        action: 'AI_MAIL_GMAIL_TEST_SEND',
+        actorUid: req.admin!.uid,
+        actorEmail: req.admin!.email,
+        target: parsed.data.toEmail,
+        result: 'success',
+        detail: `Live Gmail OAuth test accepted (Message ID: ${sent.gmailMessageId}).`,
+        idToken: req.admin!.idToken,
+      });
+      res.json({ ok: true, ...sent });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.slice(0, 260) : 'Gmail OAuth test send failed.';
+      await appendAiMailAudit({
+        action: 'AI_MAIL_GMAIL_TEST_SEND',
+        actorUid: req.admin!.uid,
+        actorEmail: req.admin!.email,
+        target: parsed.data.toEmail,
+        result: 'failed',
+        detail: msg,
+        idToken: req.admin!.idToken,
+      });
+      res.status(502).json({ error: msg });
     }
   }
 );

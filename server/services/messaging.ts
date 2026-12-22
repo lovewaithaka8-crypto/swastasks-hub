@@ -13,7 +13,13 @@ import {
   replaceTemplatePlaceholders,
   type EmailSummaryDetailRow,
 } from '../../src/lib/swasEmailBuilder.ts';
-import { firebaseConfig, getMessagingStatus, serverConfig } from '../config.ts';
+import {
+  firebaseConfig,
+  getMessagingStatus,
+  isValidGoogleAppPasswordFormat,
+  normalizeGmailAppPassword,
+  serverConfig,
+} from '../config.ts';
 import {
   firestoreGetDoc,
   firestoreListCollection,
@@ -1324,20 +1330,45 @@ export async function sendPlatformEmail(params: {
       error: errMsg,
     };
   } else if (status.emailProviderType === 'gmail_smtp' || status.emailProviderType === 'smtp') {
-    try {
+    if (
+      status.emailProviderType === 'gmail_smtp' &&
+      !isValidGoogleAppPasswordFormat(serverConfig.gmailAppPassword)
+    ) {
+      const errMsg =
+        'Gmail SMTP authentication blocked before send: GMAIL_APP_PASSWORD must be a 16-character Google App Password for sswastasksorg@gmail.com (not a standard account password). Best practice: connect sswastasksorg@gmail.com via Gmail OAuth 2.0 in Email Settings.';
+      delivery = {
+        sent: false,
+        status: 'failed',
+        provider: status.emailProvider,
+        fromAddress: formattedFrom,
+        replyToAddress: replyToEmail,
+        detail: errMsg,
+        error: errMsg,
+      };
+    } else try {
+      const gmailPort = serverConfig.gmailSmtpPort === 465 ? 465 : 587;
       const transporter =
         status.emailProviderType === 'gmail_smtp'
           ? nodemailer.createTransport({
-              service: 'gmail',
+              host: 'smtp.gmail.com',
+              port: gmailPort,
+              secure: gmailPort === 465,
+              requireTLS: gmailPort === 587,
+              connectionTimeout: 10_000,
+              greetingTimeout: 10_000,
+              socketTimeout: 15_000,
               auth: {
                 user: serverConfig.gmailSmtpUser || officialEmail,
-                pass: serverConfig.gmailAppPassword,
+                pass: normalizeGmailAppPassword(serverConfig.gmailAppPassword),
               },
             })
           : nodemailer.createTransport({
               host: serverConfig.smtpHost,
               port: serverConfig.smtpPort || 465,
               secure: (serverConfig.smtpPort || 465) === 465,
+              connectionTimeout: 10_000,
+              greetingTimeout: 10_000,
+              socketTimeout: 15_000,
               auth: {
                 user: serverConfig.smtpUser,
                 pass: serverConfig.smtpPass,

@@ -121,6 +121,7 @@ export const serverConfig = {
     return raw === 'swastaskorg@gmail.com' ? 'sswastasksorg@gmail.com' : raw;
   })(),
   gmailAppPassword: process.env.GMAIL_APP_PASSWORD || '',
+  gmailSmtpPort: Number(process.env.GMAIL_SMTP_PORT) === 465 ? 465 : 587,
   gmailClientId: (process.env.GOOGLE_CLIENT_ID || process.env.GMAIL_CLIENT_ID || '').trim(),
   gmailClientSecret: (process.env.GOOGLE_CLIENT_SECRET || process.env.GMAIL_CLIENT_SECRET || '').trim(),
   googleRedirectUri: (process.env.GOOGLE_REDIRECT_URI || '').trim(),
@@ -285,6 +286,14 @@ export function getPaymentGatewayStatus(): {
   };
 }
 
+export function normalizeGmailAppPassword(raw: string): string {
+  return String(raw || '').replace(/\s+/g, '');
+}
+
+export function isValidGoogleAppPasswordFormat(raw: string): boolean {
+  return /^[a-zA-Z]{16}$/.test(normalizeGmailAppPassword(raw));
+}
+
 export function getMessagingStatus(): {
   emailConfigured: boolean;
   emailProvider: string;
@@ -293,20 +302,31 @@ export function getMessagingStatus(): {
   officialEmail: string;
   senderDisplayName: string;
   replyToEmail: string;
+  gmailOAuthClientConfigured: boolean;
+  gmailAppPasswordConfigured: boolean;
+  gmailAppPasswordFormatValid: boolean;
+  gmailSmtpPort: number;
   smsConfigured: boolean;
   smsProvider: string;
 } {
   const gmailUser = serverConfig.gmailSmtpUser || serverConfig.officialPlatformEmail;
-  const gmailConfigured = Boolean(gmailUser && serverConfig.gmailAppPassword);
+  const gmailAppPasswordConfigured = Boolean(normalizeGmailAppPassword(serverConfig.gmailAppPassword));
+  const gmailAppPasswordFormatValid = isValidGoogleAppPasswordFormat(serverConfig.gmailAppPassword);
+  const gmailConfigured = Boolean(gmailUser && gmailAppPasswordConfigured);
+  const gmailOAuthClientConfigured = Boolean(
+    serverConfig.gmailClientId && serverConfig.gmailClientSecret
+  );
   const gmailRefreshConfigured = Boolean(
-    serverConfig.gmailClientId && serverConfig.gmailClientSecret && serverConfig.gmailRefreshToken
+    gmailOAuthClientConfigured && serverConfig.gmailRefreshToken
   );
   const smtpConfigured = Boolean(
     serverConfig.smtpHost && serverConfig.smtpUser && serverConfig.smtpPass
   );
   const resendConfigured = Boolean(serverConfig.resendApiKey);
 
-  const emailConfigured = gmailConfigured || gmailRefreshConfigured || smtpConfigured || resendConfigured;
+  // Primary priority: Gmail OAuth 2.0 (official Gmail API) before any SMTP fallback
+  const emailConfigured =
+    gmailRefreshConfigured || (gmailConfigured && gmailAppPasswordFormatValid) || smtpConfigured || resendConfigured;
   const emailProviderType: 'gmail_oauth' | 'gmail_smtp' | 'smtp' | 'resend' | 'none' =
     gmailRefreshConfigured
       ? 'gmail_oauth'
@@ -322,7 +342,9 @@ export function getMessagingStatus(): {
     emailProviderType === 'gmail_oauth'
       ? `Gmail OAuth API (${serverConfig.officialPlatformEmail})`
       : emailProviderType === 'gmail_smtp'
-      ? `Gmail SMTP (${gmailUser})`
+      ? gmailAppPasswordFormatValid
+        ? `Gmail SMTP Fallback (${gmailUser}:${serverConfig.gmailSmtpPort})`
+        : `Gmail SMTP Invalid App Password (${gmailUser})`
       : emailProviderType === 'smtp'
       ? `Custom SMTP (${serverConfig.smtpHost})`
       : emailProviderType === 'resend'
@@ -338,10 +360,18 @@ export function getMessagingStatus(): {
     emailConfigured,
     emailProvider,
     emailProviderType,
-    emailStatusLabel: emailConfigured ? 'Connected' : 'EMAIL SERVICE NOT CONFIGURED',
+    emailStatusLabel: emailConfigured
+      ? 'Connected'
+      : emailProviderType === 'gmail_smtp' && !gmailAppPasswordFormatValid
+      ? 'AUTHORIZATION REQUIRED'
+      : 'EMAIL SERVICE NOT CONFIGURED',
     officialEmail: serverConfig.officialPlatformEmail,
     senderDisplayName: serverConfig.emailSenderName,
     replyToEmail: serverConfig.emailReplyTo,
+    gmailOAuthClientConfigured,
+    gmailAppPasswordConfigured,
+    gmailAppPasswordFormatValid,
+    gmailSmtpPort: serverConfig.gmailSmtpPort,
     smsConfigured,
     smsProvider: smsConfigured ? 'Twilio SMS API' : 'Not Configured',
   };

@@ -48,6 +48,7 @@ const g = globalThis as unknown as {
   __swasAiMailOAuthStates?: Map<string, PendingOAuthState>;
   __swasAiMailEncryptedTokenFallback?: EncryptedSecretBlob | null;
   __swasAiMailFallbackKey?: Buffer;
+  __swasAiMailAccessTokenCache?: { accessToken: string; email: string; expiresAtMs: number } | null;
 };
 
 function getStateMap(): Map<string, PendingOAuthState> {
@@ -276,6 +277,7 @@ export async function clearEncryptedGmailBlob(): Promise<void> {
     }
   }
   g.__swasAiMailEncryptedTokenFallback = null;
+  g.__swasAiMailAccessTokenCache = null;
   const adminDb = tryGetAdminFirestore();
   if (adminDb) {
     await adminDb.collection('ai_mail_secrets').doc('gmail_oauth').delete().catch(() => undefined);
@@ -384,6 +386,18 @@ async function mintAccessTokenFromStoredRefresh(): Promise<{
     throw new Error('Stored Gmail refresh token could not be decrypted. Check GMAIL_REFRESH_TOKEN_ENCRYPTION_KEY or reconnect.');
   }
 
+  if (
+    g.__swasAiMailAccessTokenCache &&
+    g.__swasAiMailAccessTokenCache.expiresAtMs - Date.now() > 60_000
+  ) {
+    return {
+      accessToken: g.__swasAiMailAccessTokenCache.accessToken,
+      email: g.__swasAiMailAccessTokenCache.email,
+      authorizedAt: blob.authorizedAt || null,
+      storageMode,
+    };
+  }
+
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -397,18 +411,40 @@ async function mintAccessTokenFromStoredRefresh(): Promise<{
   });
   const raw = await res.text();
   if (!res.ok) {
+    g.__swasAiMailAccessTokenCache = null;
     throw new Error(`Gmail token refresh failed (${res.status}): ${raw.slice(0, 200)}`);
   }
-  const data = JSON.parse(raw) as { access_token?: string };
+  const data = JSON.parse(raw) as { access_token?: string; expires_in?: number };
   if (!data.access_token) {
+    g.__swasAiMailAccessTokenCache = null;
     throw new Error('Google OAuth did not return an access token.');
   }
+  const resolvedEmail = blob.email || serverConfig.officialPlatformEmail;
+  const ttlMs = Math.max(120, Number(data.expires_in || 3500)) * 1000;
+  g.__swasAiMailAccessTokenCache = {
+    accessToken: data.access_token,
+    email: resolvedEmail,
+    expiresAtMs: Date.now() + ttlMs,
+  };
   return {
     accessToken: data.access_token,
-    email: blob.email || serverConfig.officialPlatformEmail,
+    email: resolvedEmail,
     authorizedAt: blob.authorizedAt || null,
     storageMode,
   };
+}
+
+export async function tryGetOrganizationGmailAccessToken(): Promise<{
+  accessToken: string;
+  email: string;
+} | null> {
+  try {
+    if (!isGoogleOAuthConfigured()) return null;
+    const minted = await mintAccessTokenFromStoredRefresh();
+    return { accessToken: minted.accessToken, email: minted.email };
+  } catch {
+    return null;
+  }
 }
 
 export async function testOrganizationGmailConnection(): Promise<GmailOrgStatusSnapshot> {

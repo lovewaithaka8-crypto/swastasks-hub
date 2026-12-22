@@ -65,6 +65,7 @@ import { EmptyState } from '../common/EmptyState';
 import { StatusText } from '../common/StatusText';
 import { TablePagination, usePaginatedList } from '../common/TablePagination';
 import { SwasMailAccountsManager } from './SwasMailAccountsManager';
+import { PrimaryGmailOAuthPanel } from './PrimaryGmailOAuthPanel';
 
 interface CentralEmailSettingsPanelProps {
   adminProfile: AdminUser | null;
@@ -854,11 +855,24 @@ export function CentralEmailSettingsPanel({
 
   return (
     <div className="space-y-6">
-      {/* Automatic Multi-Account Google OAuth 2.0 Connection Manager */}
-      <SwasMailAccountsManager
-        onAccountsChanged={() => void fetchEmailStatus()}
-        readOnly={!canEdit}
+      {/* Primary Server-Side Gmail OAuth 2.0 + Controlled SMTP Fallback Health */}
+      <PrimaryGmailOAuthPanel
+        isSuperAdmin={isSuperAdmin}
+        messaging={messaging ?? null}
+        onStatusChanged={() => void fetchEmailStatus()}
+        onSyncInboxClick={() => {
+          const el = document.getElementById('swas-mail-accounts-section');
+          el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }}
       />
+
+      {/* Automatic Multi-Account Google OAuth 2.0 Connection Manager (Inbox Sync & Multi-Sender) */}
+      <div id="swas-mail-accounts-section">
+        <SwasMailAccountsManager
+          onAccountsChanged={() => void fetchEmailStatus()}
+          readOnly={!canEdit}
+        />
+      </div>
 
       {/* Unconfigured Banner */}
       {!loadingStatus && !emailConfigured ? (

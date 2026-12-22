@@ -10,6 +10,7 @@ import {
 } from '../../src/config/platformIdentity.ts';
 import type { EmailSummaryDetailRow, WhatsAppSupportEmailConfig } from '../../src/lib/swasEmailBuilder.ts';
 import { serverConfig } from '../config.ts';
+import { tryGetOrganizationGmailAccessToken } from './aiMailGmail.ts';
 import {
   firestoreCommitWrites,
   firestoreGetDoc,
@@ -177,6 +178,10 @@ export function invalidateWhatsAppSupportFooterCache(): void {
 export async function resolveServerGmailAccessToken(explicitToken?: string): Promise<string | undefined> {
   if (explicitToken && explicitToken.trim()) {
     return explicitToken.trim();
+  }
+  const orgOAuth = await tryGetOrganizationGmailAccessToken().catch(() => null);
+  if (orgOAuth?.accessToken) {
+    return orgOAuth.accessToken;
   }
   if (!serverConfig.gmailClientId || !serverConfig.gmailClientSecret || !serverConfig.gmailRefreshToken) {
     return undefined;
