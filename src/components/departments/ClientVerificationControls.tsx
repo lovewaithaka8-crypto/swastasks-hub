@@ -293,7 +293,7 @@ export function ClientVerificationControls({
                 : 'bg-amber-100 text-[#B7791F]'
             }`}
           >
-            {client.emailVerified === true ? 'Verified' : 'Unverified'}
+            {client.emailVerified === true ? 'VERIFIED' : 'UNVERIFIED'}
           </span>
         </div>
 
@@ -306,7 +306,7 @@ export function ClientVerificationControls({
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[#102B50] hover:bg-[#172B46] rounded-md disabled:opacity-60"
             >
               <MailCheck className="w-3.5 h-3.5" />
-              {busyAction === 'verify' ? 'Checking & Sending...' : 'RESEND FIREBASE VERIFICATION EMAIL'}
+              {busyAction === 'verify' ? 'Checking & Sending...' : 'RESEND VERIFICATION EMAIL'}
             </button>
           ) : null}
 
@@ -364,7 +364,18 @@ export function ClientVerificationControls({
             }`}
           >
             {actionMessage.type === 'err' ? <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" /> : null}
-            <span>{actionMessage.text}</span>
+            <div className="space-y-1.5">
+              <p>{actionMessage.text}</p>
+              {actionMessage.type === 'err' &&
+              /FIREBASE_PROJECT_ID|FIREBASE_SERVICE_ACCOUNT_JSON|roles\/firebaseauth\.admin/i.test(actionMessage.text) ? (
+                <p className="text-[11px] text-[#7A271A]">
+                  Required Vercel Environment Variables (server-side only, never prefix with <code>VITE_</code>):{' '}
+                  <code>FIREBASE_PROJECT_ID</code>, <code>FIREBASE_CLIENT_EMAIL</code>,{' '}
+                  <code>FIREBASE_PRIVATE_KEY</code> — or <code>FIREBASE_SERVICE_ACCOUNT_JSON</code>. Grant{' '}
+                  <code>roles/firebaseauth.admin</code> to that service account, then redeploy.
+                </p>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>

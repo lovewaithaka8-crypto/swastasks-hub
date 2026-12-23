@@ -3843,7 +3843,13 @@ v1Router.post(
           ? {}
           : {
               error: result.message,
-              code: result.iamRequired ? 'FIREBASE_ADMIN_IAM_REQUIRED' : 'EMAIL_SERVICE_UNAVAILABLE',
+              code: result.iamRequired
+                ? 'FIREBASE_ADMIN_IAM_REQUIRED'
+                : result.httpStatus === 429
+                ? 'RATE_LIMITED'
+                : result.httpStatus === 409
+                ? 'CLIENT_EMAIL_MISMATCH'
+                : 'EMAIL_SERVICE_UNAVAILABLE',
             }),
       });
     } catch (err) {
@@ -11816,6 +11822,22 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
       }
 
       if (!isApprovedAccountDoc(userDoc)) {
+        if (userDoc.emailVerified !== true) {
+          void firestorePatchFields(
+            'users',
+            decoded.uid,
+            { emailVerified: true, emailVerifiedSyncedAt: now, updatedAt: now },
+            idToken
+          ).catch(() => undefined);
+        }
+        if (clientDoc && clientDoc.emailVerified !== true) {
+          void firestorePatchFields(
+            'clients',
+            decoded.uid,
+            { emailVerified: true, emailVerifiedSyncedAt: now, updatedAt: now },
+            idToken
+          ).catch(() => undefined);
+        }
         const statusMsg =
           canonicalStatus === 'PENDING_VERIFICATION'
             ? 'Your account is awaiting email or identity verification before workspace access is enabled.'
@@ -11860,7 +11882,12 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         return;
       }
 
-      const userPatch: Record<string, unknown> = { lastLoginAt: now, updatedAt: now };
+      const userPatch: Record<string, unknown> = {
+        lastLoginAt: now,
+        updatedAt: now,
+        emailVerified: true,
+        ...(userDoc.emailVerified !== true ? { emailVerifiedSyncedAt: now } : {}),
+      };
       if (userDoc.verificationStatus !== 'verified') {
         userPatch.verificationStatus = 'verified';
       }
@@ -11869,11 +11896,16 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
       }
       void firestorePatchFields('users', decoded.uid, userPatch, idToken).catch(() => undefined);
 
-      if (clientDoc && clientDoc.verificationStatus !== 'verified') {
+      if (clientDoc && (clientDoc.verificationStatus !== 'verified' || clientDoc.emailVerified !== true)) {
         void firestorePatchFields(
           'clients',
           decoded.uid,
-          { verificationStatus: 'verified', updatedAt: now },
+          {
+            verificationStatus: 'verified',
+            emailVerified: true,
+            ...(clientDoc.emailVerified !== true ? { emailVerifiedSyncedAt: now } : {}),
+            updatedAt: now,
+          },
           idToken
         ).catch(() => undefined);
       }
@@ -11968,11 +12000,16 @@ v1Router.post('/auth/resolve-account', authAttemptRateLimiter, async (req, res: 
         return;
       }
 
-      if (isApproved && orphanClient.verificationStatus !== 'verified') {
+      if (orphanClient.emailVerified !== true || (isApproved && orphanClient.verificationStatus !== 'verified')) {
         void firestorePatchFields(
           'clients',
           decoded.uid,
-          { verificationStatus: 'verified', updatedAt: now },
+          {
+            emailVerified: true,
+            ...(orphanClient.emailVerified !== true ? { emailVerifiedSyncedAt: now } : {}),
+            ...(isApproved ? { verificationStatus: 'verified' } : {}),
+            updatedAt: now,
+          },
           idToken
         ).catch(() => undefined);
       }

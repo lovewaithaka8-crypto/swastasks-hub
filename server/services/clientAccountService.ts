@@ -41,6 +41,55 @@ export interface VerificationEmailDispatchRecord {
   createdAt: string;
 }
 
+const VERIFICATION_CLIENT_COOLDOWN_MS = 60_000;
+const VERIFICATION_ADMIN_WINDOW_MS = 15 * 60_000;
+const VERIFICATION_ADMIN_MAX_PER_WINDOW = 15;
+const clientVerificationLastAttempt = new Map<string, number>();
+const adminVerificationAttempts = new Map<string, number[]>();
+
+function checkVerificationRateLimit(clientUid: string, adminUid: string, clientLastSentIso?: string): string | null {
+  const nowMs = Date.now();
+  const memLast = clientVerificationLastAttempt.get(clientUid) || 0;
+  const docLast = clientLastSentIso ? Date.parse(clientLastSentIso) : 0;
+  const lastClientMs = Math.max(memLast, Number.isFinite(docLast) ? docLast : 0);
+  if (lastClientMs > 0 && nowMs - lastClientMs < VERIFICATION_CLIENT_COOLDOWN_MS) {
+    const waitSec = Math.ceil((VERIFICATION_CLIENT_COOLDOWN_MS - (nowMs - lastClientMs)) / 1000);
+    return `Duplicate-send protection: A verification email was recently requested for this client. Please wait ${waitSec} seconds before retrying.`;
+  }
+
+  const recentAdmin = (adminVerificationAttempts.get(adminUid) || []).filter(
+    (ts) => nowMs - ts < VERIFICATION_ADMIN_WINDOW_MS
+  );
+  if (recentAdmin.length >= VERIFICATION_ADMIN_MAX_PER_WINDOW) {
+    adminVerificationAttempts.set(adminUid, recentAdmin);
+    return `Rate limit reached: Maximum ${VERIFICATION_ADMIN_MAX_PER_WINDOW} manual verification emails per 15 minutes per administrator. Please wait before trying again.`;
+  }
+  return null;
+}
+
+function recordVerificationAttemptTimestamp(clientUid: string, adminUid: string): void {
+  const nowMs = Date.now();
+  clientVerificationLastAttempt.set(clientUid, nowMs);
+  const recentAdmin = (adminVerificationAttempts.get(adminUid) || []).filter(
+    (ts) => nowMs - ts < VERIFICATION_ADMIN_WINDOW_MS
+  );
+  recentAdmin.push(nowMs);
+  adminVerificationAttempts.set(adminUid, recentAdmin);
+}
+
+async function loadPlatformLogoUrl(idToken: string): Promise<string | null> {
+  try {
+    const publicSettings = await firestoreGetDoc('platform_settings', 'public', idToken).catch(() => null);
+    const raw = typeof publicSettings?.logoUrl === 'string' ? publicSettings.logoUrl.trim() : '';
+    if (raw && /^https:\/\//i.test(raw)) {
+      return raw;
+    }
+  } catch {
+    // ignore missing logo setting
+  }
+  return null;
+}
+
 function getAdminAuthClientOrError():
   | { ok: true; auth: Auth }
   | { ok: false; code: string; message: string; iamRequired: boolean; httpStatus: number } {
@@ -241,54 +290,104 @@ export async function syncClientAuthStatus(params: {
 
 function buildBrandedVerificationEmailHtml(params: {
   recipientName: string;
+  recipientEmail: string;
   actionUrl: string;
   kind: 'verify' | 'reset';
+  logoUrl?: string | null;
 }): { subject: string; html: string; text: string } {
   const isVerify = params.kind === 'verify';
-  const safeName = params.recipientName
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
-  const safeUrl = params.actionUrl.replace(/"/g, '&quot;');
+  const escape = (v: string) =>
+    v
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  const safeName = escape(params.recipientName || 'Client');
+  const safeEmail = escape(params.recipientEmail || '');
+  const safeUrl = escape(params.actionUrl);
+  const safeLogoUrl =
+    params.logoUrl && /^https:\/\//i.test(params.logoUrl) ? escape(params.logoUrl) : null;
 
   const subject = isVerify
-    ? 'Verify your SWAS TASKS account email'
-    : 'Reset your SWAS TASKS password';
+    ? 'SWAS TASKS – Verify Your Email Address'
+    : 'SWAS TASKS – Reset Your Password';
+  const badgeText = isVerify ? 'EMAIL VERIFICATION REQUIRED' : 'PASSWORD RESET REQUEST';
   const heading = isVerify
     ? 'Verify Your Email Address'
-    : 'Password Reset Request';
+    : 'Reset Your Password';
+  const greeting = isVerify ? 'Dear Client,' : `Hello ${safeName},`;
+  const plainGreeting = isVerify ? 'Dear Client,' : `Hello ${params.recipientName || 'Client'},`;
   const bodyLead = isVerify
-    ? 'An administrator requested a fresh email verification link for your SWAS TASKS client account. Click the button below to confirm your email address with Firebase Authentication.'
+    ? 'An administrator initiated a fresh Firebase email verification link for your SWAS TASKS client account. Confirm your email address below to protect your identity and enable full account access.'
     : 'A password reset link was requested for your SWAS TASKS client account. Click the button below to choose a new password securely.';
-  const ctaLabel = isVerify ? 'Verify My Email Address' : 'Reset My Password';
+  const ctaLabel = isVerify ? 'VERIFY MY EMAIL' : 'RESET MY PASSWORD';
 
-  const html = `
-<!doctype html>
-<html>
-  <body style="margin:0;padding:0;background:#F3F6F9;font-family:Arial,Helvetica,sans-serif;color:#101828;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:28px 16px;">
+  const logoBlock = safeLogoUrl
+    ? `<img src="${safeLogoUrl}" alt="SWAS TASKS" style="max-height:42px;width:auto;display:block;margin:0 auto 12px;" />`
+    : `<div style="display:inline-block;padding:8px 14px;border-radius:8px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.35);margin-bottom:10px;">
+         <span style="font-size:15px;font-weight:800;letter-spacing:0.14em;color:#38BDF8;">SWAS</span>
+         <span style="font-size:15px;font-weight:800;letter-spacing:0.14em;color:#00D98B;">&nbsp;TASKS</span>
+       </div>`;
+
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1.0" />
+    <title>${escape(subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#050A12;font-family:Arial,Helvetica,sans-serif;color:#E2E8F0;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#050A12;padding:32px 16px;">
       <tr>
         <td align="center">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;overflow:hidden;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:580px;background-color:#0A1424;border:1px solid #1E324D;border-radius:14px;overflow:hidden;">
             <tr>
-              <td style="background:#050A12;padding:22px 28px;">
-                <div style="font-size:18px;font-weight:700;letter-spacing:0.06em;color:#FFFFFF;">SWAS TASKS</div>
-                <div style="font-size:12px;color:#94A3B8;margin-top:2px;">Work Smart. Earn with Confidence.</div>
+              <td align="center" style="background-color:#07101D;padding:28px 28px 22px;border-bottom:1px solid #172B46;">
+                ${logoBlock}
+                <div style="font-size:20px;font-weight:700;letter-spacing:0.08em;color:#FFFFFF;">SWAS TASKS</div>
+                <div style="font-size:12px;color:#38BDF8;margin-top:4px;letter-spacing:0.04em;">Work Smart. Earn with Confidence.</div>
               </td>
             </tr>
             <tr>
-              <td style="padding:28px;">
-                <h1 style="margin:0 0 12px;font-size:20px;color:#101828;">${heading}</h1>
-                <p style="margin:0 0 14px;font-size:14px;line-height:1.6;color:#344054;">Hello ${safeName},</p>
-                <p style="margin:0 0 22px;font-size:14px;line-height:1.6;color:#344054;">${bodyLead}</p>
-                <p style="margin:0 0 24px;">
-                  <a href="${safeUrl}" style="display:inline-block;padding:12px 22px;background:#00D98B;color:#050A12;font-weight:700;font-size:14px;text-decoration:none;border-radius:6px;">${ctaLabel}</a>
+              <td style="padding:30px 28px 24px;">
+                <div style="display:inline-block;padding:4px 10px;border-radius:4px;background-color:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);color:#38BDF8;font-size:10px;font-weight:700;letter-spacing:0.08em;margin-bottom:14px;">
+                  ${badgeText}
+                </div>
+                <h1 style="margin:0 0 14px;font-size:22px;line-height:1.3;color:#FFFFFF;font-weight:700;">${heading}</h1>
+                <p style="margin:0 0 14px;font-size:14px;line-height:1.65;color:#E2E8F0;font-weight:600;">${greeting}</p>
+                <p style="margin:0 0 14px;font-size:14px;line-height:1.65;color:#CBD5E1;">${bodyLead}</p>
+                ${
+                  safeEmail
+                    ? `<p style="margin:0 0 22px;font-size:13px;line-height:1.5;color:#94A3B8;">Registered account email: <strong style="color:#38BDF8;">${safeEmail}</strong></p>`
+                    : ''
+                }
+                <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 24px;">
+                  <tr>
+                    <td align="center" style="border-radius:8px;background-color:#00D98B;">
+                      <a href="${safeUrl}" style="display:inline-block;padding:13px 28px;font-size:14px;font-weight:700;letter-spacing:0.04em;color:#050A12;text-decoration:none;border-radius:8px;">${ctaLabel}</a>
+                    </td>
+                  </tr>
+                </table>
+                <div style="padding:14px 16px;background-color:#060D18;border:1px solid #1E324D;border-radius:8px;margin-bottom:20px;">
+                  <div style="font-size:11px;font-weight:700;color:#94A3B8;text-transform:uppercase;letter-spacing:0.05em;margin-bottom:6px;">
+                    Fallback Verification Link
+                  </div>
+                  <div style="font-size:11px;color:#64748B;margin-bottom:6px;">
+                    If the button above does not open in your email app, copy and paste this secure link into your browser:
+                  </div>
+                  <a href="${safeUrl}" style="font-size:12px;line-height:1.5;color:#38BDF8;word-break:break-all;text-decoration:underline;">${safeUrl}</a>
+                </div>
+                <p style="margin:0;font-size:12px;line-height:1.6;color:#94A3B8;">
+                  This secure Firebase Authentication link works on desktop and mobile browsers and expires automatically for your protection. If you did not expect this email, you can safely ignore it or contact <a href="mailto:sswastasksorg@gmail.com" style="color:#00D98B;text-decoration:none;">sswastasksorg@gmail.com</a>.
                 </p>
-                <p style="margin:0 0 12px;font-size:12px;line-height:1.5;color:#667085;">
-                  This link works on desktop and mobile browsers. If you did not expect this email, you can safely ignore it.
-                </p>
-                <p style="margin:0;font-size:11px;color:#94A3B8;word-break:break-all;">
-                  Official Portal: ${OFFICIAL_PLATFORM_URL}
+              </td>
+            </tr>
+            <tr>
+              <td style="background-color:#07101D;padding:18px 28px;border-top:1px solid #172B46;">
+                <p style="margin:0;font-size:11px;line-height:1.6;color:#64748B;">
+                  Official Portal: <a href="${OFFICIAL_PLATFORM_URL}" style="color:#38BDF8;text-decoration:none;">${OFFICIAL_PLATFORM_URL}</a><br />
+                  &copy; ${new Date().getUTCFullYear()} SWAS TASKS. All rights reserved.
                 </p>
               </td>
             </tr>
@@ -297,16 +396,20 @@ function buildBrandedVerificationEmailHtml(params: {
       </tr>
     </table>
   </body>
-</html>`.trim();
+</html>`;
 
   const text = [
-    `Hello ${params.recipientName},`,
+    'SWAS TASKS – Work Smart. Earn with Confidence.',
+    '',
+    plainGreeting,
     '',
     bodyLead,
+    ...(params.recipientEmail ? [`Account email: ${params.recipientEmail}`] : []),
     '',
     `${ctaLabel}: ${params.actionUrl}`,
     '',
-    'This link works on desktop and mobile browsers. If you did not expect this email, you can safely ignore it.',
+    'If the button does not work in your email application, copy and paste the link above directly into your browser.',
+    'This link expires automatically for your security. If you did not expect this email, contact sswastasksorg@gmail.com.',
     `Official Portal: ${OFFICIAL_PLATFORM_URL}`,
   ].join('\n');
 
@@ -392,11 +495,53 @@ export async function resendClientFirebaseVerificationEmail(params: {
     };
   }
 
-  // 2. If already verified in Firebase Auth, skip sending unnecessary email
+  // 1b. Confirm client record email matches Firebase Authentication email for this UID
+  const recordedClientEmail =
+    typeof clientDoc.email === 'string' ? clientDoc.email.trim().toLowerCase() : '';
+  if (recordedClientEmail && recordedClientEmail !== authUser.email.toLowerCase()) {
+    const mismatchMsg = `Email mismatch blocked: client record email (${recordedClientEmail}) does not match Firebase Authentication email (${authUser.email}) for UID ${targetUid}. Sync or review this account before sending.`;
+    await appendClientAuditEvent({
+      idToken: params.admin.idToken,
+      admin: params.admin,
+      action: 'RESEND_FIREBASE_VERIFICATION_EMAIL',
+      clientId: params.clientId,
+      result: 'failed',
+      reason: mismatchMsg,
+      metadata: {
+        targetUid,
+        recordedClientEmail,
+        firebaseAuthEmail: authUser.email,
+        status: 'failed',
+        errorCode: 'client_email_mismatch',
+      },
+    });
+    return {
+      ok: false,
+      httpStatus: 409,
+      sent: false,
+      alreadyVerified: false,
+      emailVerified: authUser.emailVerified,
+      status: 'failed',
+      provider: 'firebase_admin_auth',
+      message: mismatchMsg,
+    };
+  }
+
+  // 2. If already verified in Firebase Auth, skip sending unnecessary email and sync both collections
   if (authUser.emailVerified) {
     await firestorePatchFields(
       'clients',
       params.clientId,
+      {
+        emailVerified: true,
+        emailVerifiedSyncedAt: now,
+        updatedAt: now,
+      },
+      params.admin.idToken
+    ).catch(() => undefined);
+    await firestorePatchFields(
+      'users',
+      targetUid,
       {
         emailVerified: true,
         emailVerifiedSyncedAt: now,
@@ -429,6 +574,39 @@ export async function resendClientFirebaseVerificationEmail(params: {
       status: 'skipped_already_verified',
       provider: 'firebase_auth',
       message: `Email address ${authUser.email} is already verified in Firebase Authentication. No unnecessary verification email was sent.`,
+    };
+  }
+
+  // 2b. Per-client cooldown & per-admin rate limiting before generating a fresh link
+  const rateLimitError = checkVerificationRateLimit(
+    targetUid,
+    params.admin.uid,
+    typeof clientDoc.lastVerificationSentAt === 'string' ? clientDoc.lastVerificationSentAt : undefined
+  );
+  if (rateLimitError) {
+    await appendClientAuditEvent({
+      idToken: params.admin.idToken,
+      admin: params.admin,
+      action: 'RESEND_FIREBASE_VERIFICATION_EMAIL',
+      clientId: params.clientId,
+      result: 'failed',
+      reason: rateLimitError,
+      metadata: {
+        targetUid,
+        recipientEmail: authUser.email,
+        status: 'failed',
+        errorCode: 'rate_limited',
+      },
+    });
+    return {
+      ok: false,
+      httpStatus: 429,
+      sent: false,
+      alreadyVerified: false,
+      emailVerified: false,
+      status: 'failed',
+      provider: 'rate_limiter',
+      message: rateLimitError,
     };
   }
 
@@ -498,11 +676,14 @@ export async function resendClientFirebaseVerificationEmail(params: {
     };
   }
 
-  // 4. Send via configured transactional email provider (initially Resend)
+  // 4. Send via configured transactional email provider with branded dark-navy HTML template
+  const logoUrl = await loadPlatformLogoUrl(params.admin.idToken);
   const content = buildBrandedVerificationEmailHtml({
     recipientName,
+    recipientEmail: authUser.email,
     actionUrl: actionLink,
     kind: 'verify',
+    logoUrl,
   });
 
   const emailRes = await sendPlatformEmail({
@@ -515,9 +696,11 @@ export async function resendClientFirebaseVerificationEmail(params: {
     eventType: 'email_verification',
     subject: content.subject,
     title: 'Verify Your Email Address',
+    greeting: 'Dear Client,',
     bodyHtml: content.html,
+    preRenderedHtml: content.html,
     bodyText: content.text,
-    ctaLabel: 'Verify My Email Address',
+    ctaLabel: 'VERIFY MY EMAIL',
     ctaUrl: actionLink,
     sourceRecord: `clients/${params.clientId}`,
     triggeredByUid: params.admin.uid,
@@ -526,6 +709,9 @@ export async function resendClientFirebaseVerificationEmail(params: {
     idempotencyKey: `admin_verify_${targetUid}_${now.slice(0, 16)}`,
   });
   const delivery = emailRes.delivery;
+  if (delivery.sent) {
+    recordVerificationAttemptTimestamp(targetUid, params.admin.uid);
+  }
 
   // Distinguish queued / accepted / delivered / bounced / failed accurately
   const normalizedStatus: VerificationEmailDispatchRecord['status'] =
@@ -686,10 +872,13 @@ export async function sendClientPasswordResetEmail(params: {
     };
   }
 
+  const logoUrl = await loadPlatformLogoUrl(params.admin.idToken);
   const content = buildBrandedVerificationEmailHtml({
     recipientName,
+    recipientEmail: authRes.user.email,
     actionUrl: resetLink,
     kind: 'reset',
+    logoUrl,
   });
   const emailRes = await sendPlatformEmail({
     toEmail: authRes.user.email,
@@ -702,8 +891,9 @@ export async function sendClientPasswordResetEmail(params: {
     subject: content.subject,
     title: 'Reset Your Password',
     bodyHtml: content.html,
+    preRenderedHtml: content.html,
     bodyText: content.text,
-    ctaLabel: 'Reset My Password',
+    ctaLabel: 'RESET MY PASSWORD',
     ctaUrl: resetLink,
     sourceRecord: `clients/${params.clientId}`,
     triggeredByUid: params.admin.uid,

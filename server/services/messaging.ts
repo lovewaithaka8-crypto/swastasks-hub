@@ -886,6 +886,7 @@ export async function sendPlatformEmail(params: {
   greeting?: string;
   bodyText: string;
   bodyHtml?: string;
+  preRenderedHtml?: string;
   ctaLabel?: string;
   ctaUrl?: string;
   ccEmails?: string[];
@@ -1139,7 +1140,11 @@ export async function sendPlatformEmail(params: {
   };
 
   const effectivePlainText = buildCorporateEmailPlainText(corporateTemplateInput);
-  const html = isPlainMode ? undefined : buildCorporateEmailHtml(corporateTemplateInput);
+  const preRendered =
+    typeof params.preRenderedHtml === 'string' && params.preRenderedHtml.trim().startsWith('<!doctype')
+      ? params.preRenderedHtml.trim()
+      : null;
+  const html = isPlainMode ? undefined : preRendered || buildCorporateEmailHtml(corporateTemplateInput);
 
   const ccParsed = dedupeEmailList(params.ccEmails, normalizedToEmail, 20);
   const bccParsed = dedupeEmailList(params.bccEmails, normalizedToEmail, 50);

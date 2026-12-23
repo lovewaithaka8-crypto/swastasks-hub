@@ -538,6 +538,19 @@ service cloud.firestore {
         && isIso(data.createdAt);
     }
 
+    function emailVerifiedOk() {
+      return !('emailVerified' in incoming())
+        || ('emailVerified' in existing() && incoming().emailVerified == existing().emailVerified)
+        || incoming().emailVerified == (request.auth.token.email_verified == true);
+    }
+
+    function referralsUnchanged() {
+      return (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode)
+        && (!('referredByCode' in existing()) || incoming().referredByCode == existing().referredByCode)
+        && (!('referredByUid' in existing()) || incoming().referredByUid == existing().referredByUid)
+        && (!('referredAt' in existing()) || incoming().referredAt == existing().referredAt);
+    }
+
     function isValidUserAccount(data) {
       return data.keys().hasAll(['uid', 'email', 'fullName', 'accountType', 'status', 'verificationStatus', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
@@ -1748,21 +1761,19 @@ service cloud.firestore {
               existing().status == 'pending'
               && incoming().status == 'pending'
               && incoming().accountStatus == 'PENDING_REVIEW'
-              && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'infoResponseMessage', 'infoRespondedAt', 'emailVerified', 'verificationStatus', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'infoResponseMessage', 'infoRespondedAt', 'emailVerified', 'emailVerifiedSyncedAt', 'verificationStatus', 'updatedAt'])
+              && emailVerifiedOk()
             )
             || (
               isApprovedStatus(existing())
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'firstName', 'lastName', 'fullName', 'phone', 'phoneNumber', 'countryCode',
                 'country', 'region', 'town', 'businessName', 'professionalTitle', 'skills',
-                'experience', 'specialization', 'portfolioUrl', 'verificationStatus', 'emailVerified',
+                'experience', 'specialization', 'portfolioUrl', 'verificationStatus', 'emailVerified', 'emailVerifiedSyncedAt',
                 'referralCode', 'referredByCode', 'referredByUid', 'referredAt', 'lastLoginAt', 'updatedAt'
               ])
-              && (!('emailVerified' in incoming()) || ('emailVerified' in existing() && incoming().emailVerified == existing().emailVerified) || (isEmailVerified() && incoming().emailVerified == true))
-              && (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode)
-              && (!('referredByCode' in existing()) || incoming().referredByCode == existing().referredByCode)
-              && (!('referredByUid' in existing()) || incoming().referredByUid == existing().referredByUid)
-              && (!('referredAt' in existing()) || incoming().referredAt == existing().referredAt)
+              && emailVerifiedOk()
+              && referralsUnchanged()
               && (
                 incoming().verificationStatus == existing().verificationStatus
                 || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')
@@ -1824,16 +1835,15 @@ service cloud.firestore {
               isRegisteredUser()
               && existing().status == 'pending'
               && incoming().status == 'pending'
-              && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'infoResponseMessage', 'infoRespondedAt', 'verificationStatus', 'updatedAt'])
+              && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'infoResponseMessage', 'infoRespondedAt', 'emailVerified', 'emailVerifiedSyncedAt', 'verificationStatus', 'updatedAt'])
+              && emailVerifiedOk()
             )
             || (
               isActivePublicUser()
               && existing().status == 'active'
-              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'phone', 'phoneNumber', 'countryCode', 'country', 'region', 'town', 'businessDescription', 'verificationStatus', 'referralCode', 'referredByCode', 'referredByUid', 'referredAt', 'updatedAt'])
-              && (!('referralCode' in existing()) || incoming().referralCode == existing().referralCode)
-              && (!('referredByCode' in existing()) || incoming().referredByCode == existing().referredByCode)
-              && (!('referredByUid' in existing()) || incoming().referredByUid == existing().referredByUid)
-              && (!('referredAt' in existing()) || incoming().referredAt == existing().referredAt)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'phone', 'phoneNumber', 'countryCode', 'country', 'region', 'town', 'businessDescription', 'emailVerified', 'emailVerifiedSyncedAt', 'verificationStatus', 'referralCode', 'referredByCode', 'referredByUid', 'referredAt', 'updatedAt'])
+              && emailVerifiedOk()
+              && referralsUnchanged()
               && (
                 incoming().verificationStatus == existing().verificationStatus
                 || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')

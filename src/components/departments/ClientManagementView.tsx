@@ -1742,7 +1742,7 @@ export function ClientManagementView({
                                 emailVer ? 'text-[#15966B]' : 'text-[#B7791F]'
                               }`}
                             >
-                              {emailVer ? 'Email Verified' : 'Email Unverified'}
+                              {emailVer ? 'VERIFIED' : 'UNVERIFIED'}
                             </span>
                             {c.lastVerificationStatus ? (
                               <p className="text-[11px] text-[#75869D] capitalize">
