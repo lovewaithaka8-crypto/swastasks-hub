@@ -78,6 +78,10 @@ export interface AiMailProviderHealth {
   lastCheckedAt: string | null;
   lastError: string | null;
   latencyMs: number | null;
+  errorCategory?: string;
+  modelAvailable?: boolean;
+  checkedModel?: string;
+  availableModels?: string[];
 }
 
 export interface AiMailConfigRecord {
@@ -720,13 +724,14 @@ export function resolveEngineForCategory(config: AiMailConfigRecord, category: A
 } {
   const catEngine = config.categoryRules[category]?.engine;
   let chosen: AiEngineId;
-  if (config.engineMode === 'manual') {
-    chosen = catEngine === 'grok' ? 'grok' : 'openai';
-  } else if (catEngine === 'openai' || catEngine === 'grok') {
-    // Allow explicit per-category override even when global mode is set, while 'inherit' follows global
-    chosen = catEngine;
+  // Strictly enforce global engine selection so only the selected engine generates the final email
+  if (config.engineMode === 'openai') {
+    chosen = 'openai';
+  } else if (config.engineMode === 'grok') {
+    chosen = 'grok';
   } else {
-    chosen = config.engineMode;
+    // Manual Per-Category mode honors each category's saved assignment across all 16 categories
+    chosen = catEngine === 'grok' ? 'grok' : 'openai';
   }
   return {
     engine: chosen,

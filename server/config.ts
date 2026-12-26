@@ -74,6 +74,7 @@ export const serverConfig = {
   port: Number(process.env.PORT || 3000),
   nodeEnv: process.env.NODE_ENV || 'development',
   appUrl: process.env.APP_URL || 'http://localhost:3000',
+  appBaseUrl: (process.env.APP_BASE_URL || '').trim(),
   publicWebsiteUrl: process.env.PUBLIC_WEBSITE_URL || '',
   allowedOriginsRaw: process.env.ALLOWED_ORIGINS || '',
   apiKeyHmacSecret: process.env.API_KEY_HMAC_SECRET || fallbackHmacSecret,
@@ -128,7 +129,7 @@ export const serverConfig = {
   gmailRefreshToken: (process.env.GMAIL_REFRESH_TOKEN || '').trim(),
   gmailRefreshTokenEncryptionKey: (process.env.GMAIL_REFRESH_TOKEN_ENCRYPTION_KEY || '').trim(),
   openaiApiKey: (process.env.OPENAI_API_KEY || '').trim(),
-  openaiModel: (process.env.OPENAI_MODEL || 'gpt-4.1-mini').trim() || 'gpt-4.1-mini',
+  openaiModel: (process.env.OPENAI_MODEL || 'gpt-6.3-astra').trim() || 'gpt-6.3-astra',
   xaiApiKey: (process.env.XAI_API_KEY || '').trim(),
   xaiModel: (process.env.XAI_MODEL || 'grok-3-mini').trim() || 'grok-3-mini',
   smtpHost: (process.env.SMTP_HOST || '').trim(),
@@ -162,7 +163,16 @@ export const serverConfig = {
   mtnMomoSubscriptionKey: process.env.MTN_MOMO_SUBSCRIPTION_KEY || '',
   mtnMomoApiUser: process.env.MTN_MOMO_API_USER || '',
   mtnMomoApiKey: process.env.MTN_MOMO_API_KEY || '',
-  paystackSecretKey: process.env.PAYSTACK_SECRET_KEY || '',
+  paystackSecretKey: (process.env.PAYSTACK_SECRET_KEY || '').trim(),
+  paystackPublicKey: (
+    process.env.PAYSTACK_PUBLIC_KEY ||
+    process.env.VITE_PAYSTACK_PUBLIC_KEY ||
+    process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY ||
+    ''
+  ).trim(),
+  paystackWebhookSecret: (process.env.PAYSTACK_WEBHOOK_SECRET || '').trim(),
+  paystackCallbackUrl: (process.env.PAYSTACK_CALLBACK_URL || '').trim(),
+  paystackActivationPageUrl: (process.env.PAYSTACK_ACTIVATION_PAGE_URL || '').trim(),
   mixxYasApiKey: process.env.MIXX_YAS_API_KEY || '',
   mixxYasMerchantId: process.env.MIXX_YAS_MERCHANT_ID || '',
   mixxYasBaseUrl: process.env.MIXX_YAS_BASE_URL || '',
@@ -392,6 +402,13 @@ export function getAllowedOrigins(): string[] {
       origins.add(new URL(serverConfig.appUrl).origin);
     } catch {
       // ignore invalid placeholder
+    }
+  }
+  if (serverConfig.appBaseUrl) {
+    try {
+      origins.add(new URL(serverConfig.appBaseUrl).origin);
+    } catch {
+      // ignore invalid URL
     }
   }
   if (serverConfig.publicWebsiteUrl) {

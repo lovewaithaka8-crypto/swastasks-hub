@@ -49,6 +49,7 @@ import { ClientWithdrawalsControlPanel } from './ClientWithdrawalsControlPanel';
 import { DepartmentEmailModal, type DepartmentEmailTarget } from './DepartmentEmailModal';
 import { FeesChargesManagerPanel } from './FeesChargesManagerPanel';
 import { PaymentGatewayManagerPanel } from './PaymentGatewayManagerPanel';
+import { PaystackActivationPaymentsPanel } from './PaystackActivationPaymentsPanel';
 
 interface FinanceControlViewProps {
   subId: string;
@@ -551,6 +552,8 @@ export function FinanceControlView({
         'client_payout_methods',
       ].includes(subId) ? (
         <ClientWithdrawalsControlPanel subId={subId} wallets={wallets} />
+      ) : subId === 'paystack_activations' ? (
+        <PaystackActivationPaymentsPanel />
       ) : subId === 'fees_charges' ? (
         <FeesChargesManagerPanel />
       ) : [

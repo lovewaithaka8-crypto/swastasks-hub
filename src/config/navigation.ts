@@ -275,6 +275,7 @@ export const EIGHT_DEPARTMENTS: DepartmentNavConfig[] = [
       { id: 'gateway_logs', label: 'Gateway Logs' },
       { id: 'audit_logs', label: 'Financial Audit Logs' },
       { id: 'financial_reports', label: 'Financial Reports' },
+      { id: 'paystack_activations', label: 'Paystack Activation Payments' },
       { id: 'fees_charges', label: 'Fees & Charges' },
       { id: 'financial_settings', label: 'Financial Settings' },
       { id: 'my_profile', label: 'My Profile' },

@@ -148,6 +148,19 @@
       ]
     },
     {
+      "source": "/payment/callback",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow, noarchive"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "no-store, no-cache, must-revalidate, private"
+        }
+      ]
+    },
+    {
       "source": "/assets/(.*)",
       "headers": [
         {
@@ -160,6 +173,10 @@
   "rewrites": [
     {
       "source": "/api/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/payment/callback",
       "destination": "/api/index"
     },
     {
@@ -287,7 +304,27 @@
       "destination": "/index.html"
     },
     {
-      "source": "/((?!api(?:/|$)|assets(?:/|$)|src/assets(?:/|$)|robots\\.txt$|sitemap\\.xml$|.*\\.[^/]+$).*)",
+      "source": "/activate-workplace",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/payment-processing",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/payment-success",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/payment-pending",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/payment-failed",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/((?!api(?:/|$)|payment/callback$|assets(?:/|$)|src/assets(?:/|$)|robots\\.txt$|sitemap\\.xml$|.*\\.[^/]+$).*)",
       "destination": "/index.html"
     }
   ]

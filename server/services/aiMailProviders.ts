@@ -11,6 +11,16 @@ export type ConnectionHealthStatus =
   | 'quota_exceeded'
   | 'unavailable';
 
+export type AiErrorCategory =
+  | 'none'
+  | 'missing_key'
+  | 'auth_failed'
+  | 'insufficient_credits'
+  | 'rate_limited'
+  | 'model_unavailable'
+  | 'network_error'
+  | 'api_error';
+
 export type AiEmailTone =
   | 'Professional'
   | 'Formal'
@@ -55,18 +65,57 @@ export interface AiProviderTestResult {
   latencyMs: number;
   message: string;
   checkedAt: string;
+  endpoint: string;
+  errorCategory: AiErrorCategory;
+  modelAvailable?: boolean;
+  availableModels?: string[];
+}
+
+export interface AiProviderModelsResult {
+  provider: AiEngineId;
+  configured: boolean;
+  ok: boolean;
+  models: string[];
+  defaultModel: string;
+  endpoint: string;
+  latencyMs: number;
+  errorCategory: AiErrorCategory;
+  message: string;
+  checkedAt: string;
+}
+
+export interface AiProviderDiagnostic {
+  provider: AiEngineId;
+  label: string;
+  envVar: string;
+  modelEnvVar: string;
+  configured: boolean;
+  endpoint: string;
+  modelsEndpoint: string;
+  defaultModel: string;
+  missingVars: string[];
+  vercelSetupHint: string;
 }
 
 export interface AiEmailProvider {
   readonly id: AiEngineId;
   readonly label: string;
+  readonly endpoint: string;
+  readonly modelsEndpoint: string;
   isConfigured(): boolean;
   getDefaultModel(): string;
+  listModels(): Promise<AiProviderModelsResult>;
   testConnection(modelOverride?: string): Promise<AiProviderTestResult>;
   generateEmail(input: AiGenerateEmailInput): Promise<AiGeneratedEmailOutput>;
 }
 
 const AI_EMAIL_TIMEOUT_MS = 25_000;
+const OPENAI_DEFAULT_MODEL = 'gpt-6.3-astra';
+const XAI_DEFAULT_MODEL = 'grok-3-mini';
+const OPENAI_RESPONSES_ENDPOINT = 'https://api.openai.com/v1/responses';
+const OPENAI_MODELS_ENDPOINT = 'https://api.openai.com/v1/models';
+const XAI_CHAT_ENDPOINT = 'https://api.x.ai/v1/chat/completions';
+const XAI_MODELS_ENDPOINT = 'https://api.x.ai/v1/models';
 
 const EMAIL_JSON_SCHEMA = {
   type: 'object',
@@ -91,6 +140,23 @@ const SYSTEM_SAFETY_RULES = [
   '5. Return strictly valid JSON matching the requested schema.',
 ].join('\n');
 
+// Read env dynamically so runtime credential updates are detected immediately without source edits
+function getOpenAiApiKey(): string {
+  return (process.env.OPENAI_API_KEY || serverConfig.openaiApiKey || '').trim();
+}
+
+function getOpenAiConfiguredModel(): string {
+  return (process.env.OPENAI_MODEL || serverConfig.openaiModel || OPENAI_DEFAULT_MODEL).trim() || OPENAI_DEFAULT_MODEL;
+}
+
+function getXaiApiKey(): string {
+  return (process.env.XAI_API_KEY || serverConfig.xaiApiKey || '').trim();
+}
+
+function getXaiConfiguredModel(): string {
+  return (process.env.XAI_MODEL || serverConfig.xaiModel || XAI_DEFAULT_MODEL).trim() || XAI_DEFAULT_MODEL;
+}
+
 // Conservative reference pricing per 1M tokens (USD) for transparent admin cost tracking
 function estimateCostUsd(provider: AiEngineId, model: string, inputTokens: number, outputTokens: number): number {
   const m = model.toLowerCase();
@@ -107,8 +173,8 @@ function estimateCostUsd(provider: AiEngineId, model: string, inputTokens: numbe
       inRate = 2.0;
       outRate = 8.0;
     } else {
-      inRate = 1.0;
-      outRate = 4.0;
+      inRate = 1.25;
+      outRate = 5.0;
     }
   } else {
     if (m.includes('mini')) {
@@ -123,11 +189,33 @@ function estimateCostUsd(provider: AiEngineId, model: string, inputTokens: numbe
   return Number(usd.toFixed(6));
 }
 
-function classifyHttpStatus(status: number, bodyText: string): ConnectionHealthStatus {
-  if (status === 401 || status === 403) return 'auth_required';
-  if (status === 429 || /quota|insufficient_quota|rate.?limit/i.test(bodyText)) return 'quota_exceeded';
-  if (status === 502 || status === 503 || status === 504) return 'unavailable';
-  return 'api_error';
+function classifyHttpFailure(
+  status: number,
+  bodyText: string
+): { status: ConnectionHealthStatus; errorCategory: AiErrorCategory } {
+  const lower = String(bodyText || '').toLowerCase();
+  if (status === 401 || status === 403) {
+    return { status: 'auth_required', errorCategory: 'auth_failed' };
+  }
+  if (
+    status === 402 ||
+    /insufficient_quota|billing|credit|balance|payment.?required|exceeded your current quota/i.test(lower)
+  ) {
+    return { status: 'quota_exceeded', errorCategory: 'insufficient_credits' };
+  }
+  if (status === 429 || /rate.?limit|too many requests/i.test(lower)) {
+    return { status: 'quota_exceeded', errorCategory: 'rate_limited' };
+  }
+  if (
+    status === 404 ||
+    /model_not_found|model.*not found|does not exist|invalid model|unknown model/i.test(lower)
+  ) {
+    return { status: 'api_error', errorCategory: 'model_unavailable' };
+  }
+  if (status === 502 || status === 503 || status === 504) {
+    return { status: 'unavailable', errorCategory: 'api_error' };
+  }
+  return { status: 'api_error', errorCategory: 'api_error' };
 }
 
 function sanitizeProviderError(bodyText: string, fallback: string): string {
@@ -147,6 +235,21 @@ function sanitizeProviderError(bodyText: string, fallback: string): string {
   return cleaned.trim().slice(0, 260) || fallback;
 }
 
+function filterOpenAiTextModels(ids: string[]): string[] {
+  const excluded = /(audio|whisper|tts|embedding|dall-e|sora|moderation|realtime|transcribe|image|babbage|davinci)/i;
+  const preferred = /^(gpt-|o1|o3|o4|o5|chatgpt-)/i;
+  return Array.from(new Set(ids.filter((id) => preferred.test(id) && !excluded.test(id))))
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, 60);
+}
+
+function filterGrokTextModels(ids: string[]): string[] {
+  const excluded = /(image|video|vision-only|imagine)/i;
+  return Array.from(new Set(ids.filter((id) => /^grok/i.test(id) && !excluded.test(id))))
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, 40);
+}
+
 function buildUserPrompt(input: AiGenerateEmailInput): string {
   const factsLines: string[] = [];
   if (input.verifiedFacts && typeof input.verifiedFacts === 'object') {
@@ -160,18 +263,25 @@ function buildUserPrompt(input: AiGenerateEmailInput): string {
     `Category: ${input.categoryLabel}`,
     `Writing Tone: ${input.tone}`,
     `Recipient Email: ${input.recipientEmail}`,
-    input.recipientName ? `Recipient Name (verified): ${input.recipientName}` : 'Recipient Name: (not supplied — use neutral polite greeting)',
+    input.recipientName
+      ? `Recipient Name (verified): ${input.recipientName}`
+      : 'Recipient Name: (not supplied — use neutral polite greeting)',
     input.subjectHint ? `Suggested Subject: ${input.subjectHint}` : '',
     input.ctaLabelHint ? `Preferred Button Label: ${input.ctaLabelHint}` : '',
     input.ctaUrl ? `Verified Action URL: ${input.ctaUrl}` : '',
     `Admin / Event Intent: ${input.intent.trim()}`,
-    factsLines.length > 0 ? `Verified Backend Facts (ONLY use these exact values):\n${factsLines.join('\n')}` : 'Verified Backend Facts: None provided (do not invent numbers, references, or dates).',
+    factsLines.length > 0
+      ? `Verified Backend Facts (ONLY use these exact values):\n${factsLines.join('\n')}`
+      : 'Verified Backend Facts: None provided (do not invent numbers, references, or dates).',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-function parseStructuredOutput(rawText: string, fallbackSubject: string): {
+function parseStructuredOutput(
+  rawText: string,
+  fallbackSubject: string
+): {
   subject: string;
   greeting: string;
   bodyText: string;
@@ -216,7 +326,7 @@ function extractOpenAiResponseText(data: Record<string, unknown>): string {
   for (const item of output) {
     if (!item || typeof item !== 'object') continue;
     const content = Array.isArray((item as { content?: unknown[] }).content)
-      ? ((item as { content: unknown[] }).content)
+      ? (item as { content: unknown[] }).content
       : [];
     for (const part of content) {
       if (part && typeof part === 'object' && typeof (part as { text?: string }).text === 'string') {
@@ -231,24 +341,31 @@ function extractOpenAiResponseText(data: Record<string, unknown>): string {
 export class OpenAiEmailProvider implements AiEmailProvider {
   readonly id: AiEngineId = 'openai';
   readonly label = 'ChatGPT (OpenAI Responses API)';
+  readonly endpoint = OPENAI_RESPONSES_ENDPOINT;
+  readonly modelsEndpoint = OPENAI_MODELS_ENDPOINT;
 
   isConfigured(): boolean {
-    return Boolean(serverConfig.openaiApiKey);
+    return Boolean(getOpenAiApiKey());
   }
 
   getDefaultModel(): string {
-    return serverConfig.openaiModel || 'gpt-4.1-mini';
+    return getOpenAiConfiguredModel();
   }
 
-  async testConnection(modelOverride?: string): Promise<AiProviderTestResult> {
-    const model = (modelOverride || this.getDefaultModel()).trim();
+  async listModels(): Promise<AiProviderModelsResult> {
     const checkedAt = new Date().toISOString();
-    if (!serverConfig.openaiApiKey) {
+    const defaultModel = this.getDefaultModel();
+    const apiKey = getOpenAiApiKey();
+    if (!apiKey) {
       return {
         provider: 'openai',
-        model,
-        status: 'disconnected',
+        configured: false,
+        ok: false,
+        models: [],
+        defaultModel,
+        endpoint: OPENAI_MODELS_ENDPOINT,
         latencyMs: 0,
+        errorCategory: 'missing_key',
         message: 'OPENAI_API_KEY is not configured in server environment variables.',
         checkedAt,
       };
@@ -256,31 +373,146 @@ export class OpenAiEmailProvider implements AiEmailProvider {
 
     const started = Date.now();
     try {
-      const res = await fetch(`https://api.openai.com/v1/models/${encodeURIComponent(model)}`, {
+      const res = await fetch(OPENAI_MODELS_ENDPOINT, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(12_000),
+      });
+      const latencyMs = Date.now() - started;
+      if (!res.ok) {
+        const errBody = await res.text();
+        const classified = classifyHttpFailure(res.status, errBody);
+        return {
+          provider: 'openai',
+          configured: true,
+          ok: false,
+          models: [],
+          defaultModel,
+          endpoint: OPENAI_MODELS_ENDPOINT,
+          latencyMs,
+          errorCategory: classified.errorCategory,
+          message: sanitizeProviderError(errBody, `OpenAI returned HTTP ${res.status}.`),
+          checkedAt,
+        };
+      }
+      const body = (await res.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
+      const allIds = Array.isArray(body.data)
+        ? body.data.map((m) => String(m?.id || '').trim()).filter(Boolean)
+        : [];
+      const models = filterOpenAiTextModels(allIds);
+      return {
+        provider: 'openai',
+        configured: true,
+        ok: true,
+        models,
+        defaultModel,
+        endpoint: OPENAI_MODELS_ENDPOINT,
+        latencyMs,
+        errorCategory: 'none',
+        message: `Retrieved ${models.length} text-capable OpenAI models (${latencyMs}ms).`,
+        checkedAt,
+      };
+    } catch (err) {
+      return {
+        provider: 'openai',
+        configured: true,
+        ok: false,
+        models: [],
+        defaultModel,
+        endpoint: OPENAI_MODELS_ENDPOINT,
+        latencyMs: Date.now() - started,
+        errorCategory: 'network_error',
+        message: sanitizeProviderError(
+          err instanceof Error ? err.message : '',
+          'Unable to reach OpenAI API.'
+        ),
+        checkedAt,
+      };
+    }
+  }
+
+  async testConnection(modelOverride?: string): Promise<AiProviderTestResult> {
+    const model = (modelOverride || this.getDefaultModel()).trim();
+    const checkedAt = new Date().toISOString();
+    const apiKey = getOpenAiApiKey();
+    if (!apiKey) {
+      return {
+        provider: 'openai',
+        model,
+        status: 'disconnected',
+        latencyMs: 0,
+        endpoint: OPENAI_RESPONSES_ENDPOINT,
+        errorCategory: 'missing_key',
+        modelAvailable: false,
+        availableModels: [],
+        message: 'OPENAI_API_KEY is not configured in server environment variables.',
+        checkedAt,
+      };
+    }
+
+    const started = Date.now();
+    try {
+      const res = await fetch(OPENAI_MODELS_ENDPOINT, {
         method: 'GET',
         headers: {
-          Authorization: `Bearer ${serverConfig.openaiApiKey}`,
+          Authorization: `Bearer ${apiKey}`,
         },
         signal: AbortSignal.timeout(12_000),
       });
       const latencyMs = Date.now() - started;
-      if (res.ok) {
+      if (!res.ok) {
+        const errBody = await res.text();
+        const classified = classifyHttpFailure(res.status, errBody);
+        const detail = sanitizeProviderError(errBody, `OpenAI returned HTTP ${res.status}.`);
         return {
           provider: 'openai',
           model,
-          status: 'connected',
+          status: classified.status,
           latencyMs,
-          message: `OpenAI API verified model "${model}" (${latencyMs}ms).`,
+          endpoint: OPENAI_RESPONSES_ENDPOINT,
+          errorCategory: classified.errorCategory,
+          modelAvailable: false,
+          availableModels: [],
+          message: `${labelForErrorCategory(classified.errorCategory)}: ${detail}`,
           checkedAt,
         };
       }
-      const errBody = await res.text();
+
+      const body = (await res.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
+      const allIds = Array.isArray(body.data)
+        ? body.data.map((m) => String(m?.id || '').trim()).filter(Boolean)
+        : [];
+      const availableModels = filterOpenAiTextModels(allIds);
+      const hasModel = allIds.includes(model);
+
+      if (!hasModel) {
+        const suggestions = availableModels.slice(0, 5).join(', ');
+        return {
+          provider: 'openai',
+          model,
+          status: 'api_error',
+          latencyMs,
+          endpoint: OPENAI_RESPONSES_ENDPOINT,
+          errorCategory: 'model_unavailable',
+          modelAvailable: false,
+          availableModels,
+          message: `OpenAI key authenticated (${latencyMs}ms), but model "${model}" is not available on this account.${
+            suggestions ? ` Available examples: ${suggestions}.` : ''
+          }`,
+          checkedAt,
+        };
+      }
+
       return {
         provider: 'openai',
         model,
-        status: classifyHttpStatus(res.status, errBody),
+        status: 'connected',
         latencyMs,
-        message: sanitizeProviderError(errBody, `OpenAI returned HTTP ${res.status}.`),
+        endpoint: OPENAI_RESPONSES_ENDPOINT,
+        errorCategory: 'none',
+        modelAvailable: true,
+        availableModels,
+        message: `OpenAI Responses API connected and verified model "${model}" (${latencyMs}ms).`,
         checkedAt,
       };
     } catch (err) {
@@ -289,23 +521,31 @@ export class OpenAiEmailProvider implements AiEmailProvider {
         model,
         status: 'unavailable',
         latencyMs: Date.now() - started,
-        message: err instanceof Error ? err.message.slice(0, 220) : 'Unable to reach OpenAI API.',
+        endpoint: OPENAI_RESPONSES_ENDPOINT,
+        errorCategory: 'network_error',
+        modelAvailable: false,
+        availableModels: [],
+        message: sanitizeProviderError(
+          err instanceof Error ? err.message : '',
+          'Unable to reach OpenAI API.'
+        ),
         checkedAt,
       };
     }
   }
 
   async generateEmail(input: AiGenerateEmailInput): Promise<AiGeneratedEmailOutput> {
-    if (!serverConfig.openaiApiKey) {
+    const apiKey = getOpenAiApiKey();
+    if (!apiKey) {
       throw new Error('OpenAI API key (OPENAI_API_KEY) is not configured on the server.');
     }
     const model = (input.model || this.getDefaultModel()).trim();
     const started = Date.now();
 
-    const res = await fetch('https://api.openai.com/v1/responses', {
+    const res = await fetch(OPENAI_RESPONSES_ENDPOINT, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${serverConfig.openaiApiKey}`,
+        Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -327,9 +567,17 @@ export class OpenAiEmailProvider implements AiEmailProvider {
 
     const rawText = await res.text();
     if (!res.ok) {
-      const status = classifyHttpStatus(res.status, rawText);
-      const err = new Error(sanitizeProviderError(rawText, `OpenAI Responses API failed (${res.status}).`));
-      (err as Error & { connectionStatus?: ConnectionHealthStatus }).connectionStatus = status;
+      const classified = classifyHttpFailure(res.status, rawText);
+      const err = new Error(
+        `${labelForErrorCategory(classified.errorCategory)}: ${sanitizeProviderError(
+          rawText,
+          `OpenAI Responses API failed (${res.status}).`
+        )}`
+      );
+      (err as Error & { connectionStatus?: ConnectionHealthStatus; errorCategory?: AiErrorCategory }).connectionStatus =
+        classified.status;
+      (err as Error & { connectionStatus?: ConnectionHealthStatus; errorCategory?: AiErrorCategory }).errorCategory =
+        classified.errorCategory;
       throw err;
     }
 
@@ -358,24 +606,31 @@ export class OpenAiEmailProvider implements AiEmailProvider {
 export class GrokEmailProvider implements AiEmailProvider {
   readonly id: AiEngineId = 'grok';
   readonly label = 'Grok (xAI API)';
+  readonly endpoint = XAI_CHAT_ENDPOINT;
+  readonly modelsEndpoint = XAI_MODELS_ENDPOINT;
 
   isConfigured(): boolean {
-    return Boolean(serverConfig.xaiApiKey);
+    return Boolean(getXaiApiKey());
   }
 
   getDefaultModel(): string {
-    return serverConfig.xaiModel || 'grok-3-mini';
+    return getXaiConfiguredModel();
   }
 
-  async testConnection(modelOverride?: string): Promise<AiProviderTestResult> {
-    const model = (modelOverride || this.getDefaultModel()).trim();
+  async listModels(): Promise<AiProviderModelsResult> {
     const checkedAt = new Date().toISOString();
-    if (!serverConfig.xaiApiKey) {
+    const defaultModel = this.getDefaultModel();
+    const apiKey = getXaiApiKey();
+    if (!apiKey) {
       return {
         provider: 'grok',
-        model,
-        status: 'disconnected',
+        configured: false,
+        ok: false,
+        models: [],
+        defaultModel,
+        endpoint: XAI_MODELS_ENDPOINT,
         latencyMs: 0,
+        errorCategory: 'missing_key',
         message: 'XAI_API_KEY is not configured in server environment variables.',
         checkedAt,
       };
@@ -383,35 +638,146 @@ export class GrokEmailProvider implements AiEmailProvider {
 
     const started = Date.now();
     try {
-      const res = await fetch(`https://api.x.ai/v1/models`, {
+      const res = await fetch(XAI_MODELS_ENDPOINT, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(12_000),
+      });
+      const latencyMs = Date.now() - started;
+      if (!res.ok) {
+        const errBody = await res.text();
+        const classified = classifyHttpFailure(res.status, errBody);
+        return {
+          provider: 'grok',
+          configured: true,
+          ok: false,
+          models: [],
+          defaultModel,
+          endpoint: XAI_MODELS_ENDPOINT,
+          latencyMs,
+          errorCategory: classified.errorCategory,
+          message: sanitizeProviderError(errBody, `xAI API returned HTTP ${res.status}.`),
+          checkedAt,
+        };
+      }
+      const body = (await res.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
+      const allIds = Array.isArray(body.data)
+        ? body.data.map((m) => String(m?.id || '').trim()).filter(Boolean)
+        : [];
+      const models = filterGrokTextModels(allIds);
+      return {
+        provider: 'grok',
+        configured: true,
+        ok: true,
+        models,
+        defaultModel,
+        endpoint: XAI_MODELS_ENDPOINT,
+        latencyMs,
+        errorCategory: 'none',
+        message: `Retrieved ${models.length} text-capable xAI Grok models (${latencyMs}ms).`,
+        checkedAt,
+      };
+    } catch (err) {
+      return {
+        provider: 'grok',
+        configured: true,
+        ok: false,
+        models: [],
+        defaultModel,
+        endpoint: XAI_MODELS_ENDPOINT,
+        latencyMs: Date.now() - started,
+        errorCategory: 'network_error',
+        message: sanitizeProviderError(
+          err instanceof Error ? err.message : '',
+          'Unable to reach xAI Grok API.'
+        ),
+        checkedAt,
+      };
+    }
+  }
+
+  async testConnection(modelOverride?: string): Promise<AiProviderTestResult> {
+    const model = (modelOverride || this.getDefaultModel()).trim();
+    const checkedAt = new Date().toISOString();
+    const apiKey = getXaiApiKey();
+    if (!apiKey) {
+      return {
+        provider: 'grok',
+        model,
+        status: 'disconnected',
+        latencyMs: 0,
+        endpoint: XAI_CHAT_ENDPOINT,
+        errorCategory: 'missing_key',
+        modelAvailable: false,
+        availableModels: [],
+        message: 'XAI_API_KEY is not configured in server environment variables.',
+        checkedAt,
+      };
+    }
+
+    const started = Date.now();
+    try {
+      const res = await fetch(XAI_MODELS_ENDPOINT, {
         method: 'GET',
         headers: {
-          Authorization: `Bearer ${serverConfig.xaiApiKey}`,
+          Authorization: `Bearer ${apiKey}`,
         },
         signal: AbortSignal.timeout(12_000),
       });
       const latencyMs = Date.now() - started;
-      if (res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
-        const hasModel = Array.isArray(body.data) && body.data.some((m) => m.id === model);
+      if (!res.ok) {
+        const errBody = await res.text();
+        const classified = classifyHttpFailure(res.status, errBody);
+        const detail = sanitizeProviderError(errBody, `xAI API returned HTTP ${res.status}.`);
         return {
           provider: 'grok',
           model,
-          status: 'connected',
+          status: classified.status,
           latencyMs,
-          message: hasModel
-            ? `xAI API verified model "${model}" (${latencyMs}ms).`
-            : `xAI API authenticated (${latencyMs}ms); model "${model}" will be checked on first draft.`,
+          endpoint: XAI_CHAT_ENDPOINT,
+          errorCategory: classified.errorCategory,
+          modelAvailable: false,
+          availableModels: [],
+          message: `${labelForErrorCategory(classified.errorCategory)}: ${detail}`,
           checkedAt,
         };
       }
-      const errBody = await res.text();
+
+      const body = (await res.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
+      const allIds = Array.isArray(body.data)
+        ? body.data.map((m) => String(m?.id || '').trim()).filter(Boolean)
+        : [];
+      const availableModels = filterGrokTextModels(allIds);
+      const hasModel = allIds.includes(model);
+
+      if (!hasModel) {
+        const suggestions = availableModels.slice(0, 5).join(', ');
+        return {
+          provider: 'grok',
+          model,
+          status: 'api_error',
+          latencyMs,
+          endpoint: XAI_CHAT_ENDPOINT,
+          errorCategory: 'model_unavailable',
+          modelAvailable: false,
+          availableModels,
+          message: `xAI key authenticated (${latencyMs}ms), but model "${model}" is not available on this account.${
+            suggestions ? ` Available examples: ${suggestions}.` : ''
+          }`,
+          checkedAt,
+        };
+      }
+
       return {
         provider: 'grok',
         model,
-        status: classifyHttpStatus(res.status, errBody),
+        status: 'connected',
         latencyMs,
-        message: sanitizeProviderError(errBody, `xAI API returned HTTP ${res.status}.`),
+        endpoint: XAI_CHAT_ENDPOINT,
+        errorCategory: 'none',
+        modelAvailable: true,
+        availableModels,
+        message: `xAI Grok API connected and verified model "${model}" (${latencyMs}ms).`,
         checkedAt,
       };
     } catch (err) {
@@ -420,23 +786,31 @@ export class GrokEmailProvider implements AiEmailProvider {
         model,
         status: 'unavailable',
         latencyMs: Date.now() - started,
-        message: err instanceof Error ? err.message.slice(0, 220) : 'Unable to reach xAI Grok API.',
+        endpoint: XAI_CHAT_ENDPOINT,
+        errorCategory: 'network_error',
+        modelAvailable: false,
+        availableModels: [],
+        message: sanitizeProviderError(
+          err instanceof Error ? err.message : '',
+          'Unable to reach xAI Grok API.'
+        ),
         checkedAt,
       };
     }
   }
 
   async generateEmail(input: AiGenerateEmailInput): Promise<AiGeneratedEmailOutput> {
-    if (!serverConfig.xaiApiKey) {
+    const apiKey = getXaiApiKey();
+    if (!apiKey) {
       throw new Error('xAI API key (XAI_API_KEY) is not configured on the server.');
     }
     const model = (input.model || this.getDefaultModel()).trim();
     const started = Date.now();
 
-    const res = await fetch('https://api.x.ai/v1/chat/completions', {
+    const res = await fetch(XAI_CHAT_ENDPOINT, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${serverConfig.xaiApiKey}`,
+        Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -461,16 +835,28 @@ export class GrokEmailProvider implements AiEmailProvider {
 
     const rawText = await res.text();
     if (!res.ok) {
-      const status = classifyHttpStatus(res.status, rawText);
-      const err = new Error(sanitizeProviderError(rawText, `xAI Grok API failed (${res.status}).`));
-      (err as Error & { connectionStatus?: ConnectionHealthStatus }).connectionStatus = status;
+      const classified = classifyHttpFailure(res.status, rawText);
+      const err = new Error(
+        `${labelForErrorCategory(classified.errorCategory)}: ${sanitizeProviderError(
+          rawText,
+          `xAI Grok API failed (${res.status}).`
+        )}`
+      );
+      (err as Error & { connectionStatus?: ConnectionHealthStatus; errorCategory?: AiErrorCategory }).connectionStatus =
+        classified.status;
+      (err as Error & { connectionStatus?: ConnectionHealthStatus; errorCategory?: AiErrorCategory }).errorCategory =
+        classified.errorCategory;
       throw err;
     }
 
     const data = JSON.parse(rawText) as Record<string, unknown>;
     const choices = Array.isArray(data.choices) ? data.choices : [];
-    const firstChoice = choices[0] && typeof choices[0] === 'object' ? (choices[0] as Record<string, unknown>) : {};
-    const message = firstChoice.message && typeof firstChoice.message === 'object' ? (firstChoice.message as Record<string, unknown>) : {};
+    const firstChoice =
+      choices[0] && typeof choices[0] === 'object' ? (choices[0] as Record<string, unknown>) : {};
+    const message =
+      firstChoice.message && typeof firstChoice.message === 'object'
+        ? (firstChoice.message as Record<string, unknown>)
+        : {};
     const contentText = typeof message.content === 'string' ? message.content : '';
     const structured = parseStructuredOutput(contentText, input.subjectHint || 'SWAS TASKS Notification');
 
@@ -490,6 +876,27 @@ export class GrokEmailProvider implements AiEmailProvider {
       latencyMs: Date.now() - started,
       rawRequestId: typeof data.id === 'string' ? data.id : undefined,
     };
+  }
+}
+
+function labelForErrorCategory(category: AiErrorCategory): string {
+  switch (category) {
+    case 'missing_key':
+      return 'Missing API Key';
+    case 'auth_failed':
+      return 'Authentication Failed';
+    case 'insufficient_credits':
+      return 'Insufficient Credits / Quota';
+    case 'rate_limited':
+      return 'Rate Limit Reached';
+    case 'model_unavailable':
+      return 'Model Unavailable';
+    case 'network_error':
+      return 'Network Error';
+    case 'api_error':
+      return 'API Error';
+    default:
+      return 'OK';
   }
 }
 
@@ -513,5 +920,38 @@ export function getAiEnvStatusSummary(): {
     openaiDefaultModel: providers.openai.getDefaultModel(),
     xaiConfigured: providers.grok.isConfigured(),
     xaiDefaultModel: providers.grok.getDefaultModel(),
+  };
+}
+
+export function getAiProviderDiagnostics(): Record<AiEngineId, AiProviderDiagnostic> {
+  const openaiConfigured = providers.openai.isConfigured();
+  const xaiConfigured = providers.grok.isConfigured();
+  return {
+    openai: {
+      provider: 'openai',
+      label: providers.openai.label,
+      envVar: 'OPENAI_API_KEY',
+      modelEnvVar: 'OPENAI_MODEL',
+      configured: openaiConfigured,
+      endpoint: OPENAI_RESPONSES_ENDPOINT,
+      modelsEndpoint: OPENAI_MODELS_ENDPOINT,
+      defaultModel: providers.openai.getDefaultModel(),
+      missingVars: openaiConfigured ? [] : ['OPENAI_API_KEY'],
+      vercelSetupHint:
+        'Add OPENAI_API_KEY (and optionally OPENAI_MODEL=gpt-6.3-astra) in Vercel Project Settings → Environment Variables, then redeploy.',
+    },
+    grok: {
+      provider: 'grok',
+      label: providers.grok.label,
+      envVar: 'XAI_API_KEY',
+      modelEnvVar: 'XAI_MODEL',
+      configured: xaiConfigured,
+      endpoint: XAI_CHAT_ENDPOINT,
+      modelsEndpoint: XAI_MODELS_ENDPOINT,
+      defaultModel: providers.grok.getDefaultModel(),
+      missingVars: xaiConfigured ? [] : ['XAI_API_KEY'],
+      vercelSetupHint:
+        'Add XAI_API_KEY (and optionally XAI_MODEL) in Vercel Project Settings → Environment Variables, then redeploy.',
+    },
   };
 }

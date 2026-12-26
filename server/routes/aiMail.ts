@@ -3,7 +3,13 @@ import { z } from 'zod';
 import { firestoreGetDoc, firestoreListCollection, firestorePatchFields, firestoreSetDoc } from '../firestoreRest.ts';
 import { requireAdminAuth, requireSuperAdmin, type AuthenticatedRequest } from '../middleware/auth.ts';
 import { OFFICIAL_PLATFORM_URL } from '../../src/config/platformIdentity.ts';
-import { getAiEmailProvider, getAiEnvStatusSummary, type AiEmailTone, type AiEngineId } from '../services/aiMailProviders.ts';
+import {
+  getAiEmailProvider,
+  getAiEnvStatusSummary,
+  getAiProviderDiagnostics,
+  type AiEmailTone,
+  type AiEngineId,
+} from '../services/aiMailProviders.ts';
 import {
   OAUTH_NONCE_COOKIE_NAME,
   clearEncryptedGmailBlob,
@@ -161,6 +167,38 @@ aiMailRouter.get(
         summarizeAiMailReports(req.admin!.idToken),
       ]);
       const env = getAiEnvStatusSummary();
+      const diagnostics = getAiProviderDiagnostics();
+      // Never report a stale "connected" status if the server env var is currently missing
+      const normalizedOpenAiHealth = env.openaiConfigured
+        ? config.providerHealth.openai
+        : {
+            ...config.providerHealth.openai,
+            status: 'disconnected' as const,
+            errorCategory: 'missing_key',
+            modelAvailable: false,
+            availableModels: [],
+            latencyMs: null,
+            lastError: 'OPENAI_API_KEY is not configured in server environment variables.',
+          };
+      const normalizedGrokHealth = env.xaiConfigured
+        ? config.providerHealth.grok
+        : {
+            ...config.providerHealth.grok,
+            status: 'disconnected' as const,
+            errorCategory: 'missing_key',
+            modelAvailable: false,
+            availableModels: [],
+            latencyMs: null,
+            lastError: 'XAI_API_KEY is not configured in server environment variables.',
+          };
+      const normalizedConfig = {
+        ...config,
+        providerHealth: {
+          ...config.providerHealth,
+          openai: normalizedOpenAiHealth,
+          grok: normalizedGrokHealth,
+        },
+      };
       const mergedGmail = {
         ...gmailSnapshot,
         lastSuccessfulSendAt: config.providerHealth.gmail.lastSuccessfulSendAt || null,
@@ -171,7 +209,7 @@ aiMailRouter.get(
             : gmailSnapshot.status,
       };
       res.json({
-        config,
+        config: normalizedConfig,
         envChecklist: {
           OPENAI_API_KEY: env.openaiConfigured,
           OPENAI_MODEL: Boolean(config.openaiModel),
@@ -182,6 +220,7 @@ aiMailRouter.get(
           GOOGLE_REDIRECT_URI: Boolean(resolveAiMailRedirectUri()),
           GMAIL_REFRESH_TOKEN_ENCRYPTION_KEY: isEncryptionKeyConfigured(),
         },
+        providerDiagnostics: diagnostics,
         gmail: mergedGmail,
         reports,
         lockedCategories: Array.from(LOCKED_SENSITIVE_CATEGORIES),
@@ -222,6 +261,52 @@ aiMailRouter.patch(
           };
         }
       }
+      const nextProviderHealth = { ...current.providerHealth };
+      const autoChecked: Partial<Record<AiEngineId, { status: string; message: string; latencyMs: number }>> = {};
+      const openaiModelChanged = Boolean(parsed.data.openaiModel && parsed.data.openaiModel !== current.openaiModel);
+      const xaiModelChanged = Boolean(parsed.data.xaiModel && parsed.data.xaiModel !== current.xaiModel);
+
+      const nextOpenAiModel = parsed.data.openaiModel || current.openaiModel;
+      const nextXaiModel = parsed.data.xaiModel || current.xaiModel;
+
+      // Automatically refresh connection & model availability when configuration changes
+      if (openaiModelChanged) {
+        const resOpenAi = await getAiEmailProvider('openai').testConnection(nextOpenAiModel);
+        nextProviderHealth.openai = {
+          status: resOpenAi.status,
+          lastCheckedAt: resOpenAi.checkedAt,
+          lastError: resOpenAi.status === 'connected' ? null : resOpenAi.message,
+          latencyMs: resOpenAi.latencyMs,
+          errorCategory: resOpenAi.errorCategory,
+          modelAvailable: resOpenAi.modelAvailable,
+          checkedModel: resOpenAi.model,
+          availableModels: resOpenAi.availableModels || [],
+        };
+        autoChecked.openai = {
+          status: resOpenAi.status,
+          message: resOpenAi.message,
+          latencyMs: resOpenAi.latencyMs,
+        };
+      }
+      if (xaiModelChanged) {
+        const resGrok = await getAiEmailProvider('grok').testConnection(nextXaiModel);
+        nextProviderHealth.grok = {
+          status: resGrok.status,
+          lastCheckedAt: resGrok.checkedAt,
+          lastError: resGrok.status === 'connected' ? null : resGrok.message,
+          latencyMs: resGrok.latencyMs,
+          errorCategory: resGrok.errorCategory,
+          modelAvailable: resGrok.modelAvailable,
+          checkedModel: resGrok.model,
+          availableModels: resGrok.availableModels || [],
+        };
+        autoChecked.grok = {
+          status: resGrok.status,
+          message: resGrok.message,
+          latencyMs: resGrok.latencyMs,
+        };
+      }
+
       const nextConfig = {
         ...current,
         ...(parsed.data.engineMode ? { engineMode: parsed.data.engineMode } : {}),
@@ -231,6 +316,7 @@ aiMailRouter.patch(
         ...(parsed.data.maxEmailsPerMinute ? { maxEmailsPerMinute: parsed.data.maxEmailsPerMinute } : {}),
         ...(parsed.data.maxRetries ? { maxRetries: parsed.data.maxRetries } : {}),
         categoryRules: nextRules,
+        providerHealth: nextProviderHealth,
         updatedAt: new Date().toISOString(),
         updatedByUid: req.admin!.uid,
         updatedByEmail: req.admin!.email,
@@ -246,9 +332,30 @@ aiMailRouter.patch(
         metadata: { engineMode: nextConfig.engineMode, openaiModel: nextConfig.openaiModel, xaiModel: nextConfig.xaiModel },
         idToken: req.admin!.idToken,
       });
-      res.json({ config: nextConfig });
+      res.json({ config: nextConfig, autoChecked });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to save AI Mail config.' });
+    }
+  }
+);
+
+// 2b. List Live Available Models from OpenAI or xAI Grok (Super Admin only)
+aiMailRouter.get(
+  '/ai-mail/providers/:engine/models',
+  requireAdminAuth,
+  requireSuperAdmin,
+  async (_req: AuthenticatedRequest, res: Response) => {
+    const engineRaw = String(_req.params.engine || '');
+    if (engineRaw !== 'openai' && engineRaw !== 'grok') {
+      res.status(400).json({ error: 'Engine must be "openai" or "grok".' });
+      return;
+    }
+    const engine = engineRaw as AiEngineId;
+    try {
+      const result = await getAiEmailProvider(engine).listModels();
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to retrieve provider models.' });
     }
   }
 );
@@ -283,6 +390,10 @@ aiMailRouter.post(
             lastCheckedAt: result.checkedAt,
             lastError: result.status === 'connected' ? null : result.message,
             latencyMs: result.latencyMs,
+            errorCategory: result.errorCategory,
+            modelAvailable: result.modelAvailable,
+            checkedModel: result.model,
+            availableModels: result.availableModels || [],
           },
         },
         updatedAt: result.checkedAt,

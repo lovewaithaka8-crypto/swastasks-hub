@@ -87,6 +87,23 @@ interface ProviderHealth {
   lastCheckedAt: string | null;
   lastError: string | null;
   latencyMs: number | null;
+  errorCategory?: string;
+  modelAvailable?: boolean;
+  checkedModel?: string;
+  availableModels?: string[];
+}
+
+interface ProviderDiagnostic {
+  provider: AiEngineId;
+  label: string;
+  envVar: string;
+  modelEnvVar: string;
+  configured: boolean;
+  endpoint: string;
+  modelsEndpoint: string;
+  defaultModel: string;
+  missingVars: string[];
+  vercelSetupHint: string;
 }
 
 interface AiMailConfig {
@@ -115,6 +132,7 @@ interface AiMailConfig {
 interface OverviewResponse {
   config: AiMailConfig;
   envChecklist: Record<string, boolean>;
+  providerDiagnostics?: Record<AiEngineId, ProviderDiagnostic>;
   gmail: {
     status: ConnectionStatus;
     connectedEmail: string | null;
@@ -242,7 +260,21 @@ const CATEGORY_ICON_MAP: Record<string, React.ComponentType<{ className?: string
   BarChart3,
 };
 
-function StatusBadge({ status }: { status: ConnectionStatus | string }) {
+function formatErrorCategoryLabel(category?: string): string | null {
+  if (!category || category === 'none') return null;
+  const map: Record<string, string> = {
+    missing_key: 'Missing API Key',
+    auth_failed: 'Auth Failed',
+    insufficient_credits: 'Insufficient Credits',
+    rate_limited: 'Rate Limited',
+    model_unavailable: 'Model Unavailable',
+    network_error: 'Network Error',
+    api_error: 'API Error',
+  };
+  return map[category] || category;
+}
+
+function StatusBadge({ status, errorCategory }: { status: ConnectionStatus | string; errorCategory?: string }) {
   const map: Record<string, { label: string; cls: string }> = {
     connected: { label: 'Connected', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
     disconnected: { label: 'Disconnected', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
@@ -252,6 +284,7 @@ function StatusBadge({ status }: { status: ConnectionStatus | string }) {
     unavailable: { label: 'Temporarily Unavailable', cls: 'bg-purple-50 text-purple-700 border-purple-200' },
   };
   const info = map[status] || map.disconnected;
+  const catLabel = status !== 'connected' ? formatErrorCategoryLabel(errorCategory) : null;
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${info.cls}`}>
       <span
@@ -265,7 +298,7 @@ function StatusBadge({ status }: { status: ConnectionStatus | string }) {
             : 'bg-slate-400'
         }`}
       />
-      {info.label}
+      {catLabel ? `${info.label} · ${catLabel}` : info.label}
     </span>
   );
 }
@@ -311,8 +344,12 @@ export function SwasAiMailView() {
 
   // Editable config draft
   const [engineMode, setEngineMode] = useState<AiEngineMode>('openai');
-  const [openaiModel, setOpenaiModel] = useState('gpt-4.1-mini');
+  const [openaiModel, setOpenaiModel] = useState('gpt-6.3-astra');
   const [xaiModel, setXaiModel] = useState('grok-3-mini');
+  const [availableModels, setAvailableModels] = useState<Record<AiEngineId, string[]>>({
+    openai: [],
+    grok: [],
+  });
   const [senderName, setSenderName] = useState('SWAS TASKS | Automated Notifications');
   const [maxEmailsPerMinute, setMaxEmailsPerMinute] = useState(20);
   const [maxRetries, setMaxRetries] = useState(4);
@@ -324,7 +361,7 @@ export function SwasAiMailView() {
   const [compCategory, setCompCategory] = useState('accounts_security');
   const [compTone, setCompTone] = useState<string>('Professional');
   const [compEngine, setCompEngine] = useState<AiEngineId>('openai');
-  const [compCompareBoth, setCompCompareBoth] = useState(true);
+  const [compCompareBoth, setCompCompareBoth] = useState(false);
   const [compSubjectHint, setCompSubjectHint] = useState('');
   const [compIntent, setCompIntent] = useState('');
   const [compCtaLabel, setCompCtaLabel] = useState('');
@@ -385,6 +422,13 @@ export function SwasAiMailView() {
       setEngineMode(ov.config.engineMode);
       setOpenaiModel(ov.config.openaiModel);
       setXaiModel(ov.config.xaiModel);
+      if (ov.config.engineMode === 'openai' || ov.config.engineMode === 'grok') {
+        setCompEngine(ov.config.engineMode);
+      }
+      setAvailableModels({
+        openai: ov.config.providerHealth.openai.availableModels || [],
+        grok: ov.config.providerHealth.grok.availableModels || [],
+      });
       setSenderName(ov.config.senderName);
       setMaxEmailsPerMinute(ov.config.maxEmailsPerMinute);
       setMaxRetries(ov.config.maxRetries);
@@ -453,7 +497,9 @@ export function SwasAiMailView() {
   const handleSaveGlobalConfig = async () => {
     setBusy('save_config');
     try {
-      await apiFetch('/api/v1/ai-mail/config', {
+      const res = await apiFetch<{
+        autoChecked?: Partial<Record<AiEngineId, { status: string; message: string; latencyMs: number }>>;
+      }>('/api/v1/ai-mail/config', {
         method: 'PATCH',
         body: JSON.stringify({
           engineMode,
@@ -466,10 +512,35 @@ export function SwasAiMailView() {
         }),
       });
       setCategoryEdits({});
-      showMsg('ok', 'SWAS AI MAIL configuration saved.');
+      const checks = Object.entries(res.autoChecked || {});
+      if (checks.length > 0) {
+        const allOk = checks.every(([, c]) => c?.status === 'connected');
+        const summary = checks.map(([eng, c]) => `${eng.toUpperCase()}: ${c?.message}`).join(' | ');
+        showMsg(allOk ? 'ok' : 'warn', `Configuration saved. ${summary}`);
+      } else {
+        showMsg('ok', 'SWAS AI MAIL configuration saved.');
+      }
       await loadAll();
     } catch (err) {
       showMsg('err', err instanceof Error ? err.message : 'Failed to save configuration.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleRefreshModels = async (engine: AiEngineId) => {
+    setBusy(`models_${engine}`);
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        configured: boolean;
+        models: string[];
+        message: string;
+      }>(`/api/v1/ai-mail/providers/${engine}/models`);
+      setAvailableModels((prev) => ({ ...prev, [engine]: res.models || [] }));
+      showMsg(res.ok ? 'ok' : 'warn', res.message);
+    } catch (err) {
+      showMsg('err', err instanceof Error ? err.message : `Failed to load ${engine} models.`);
     } finally {
       setBusy(null);
     }
@@ -479,10 +550,12 @@ export function SwasAiMailView() {
     setBusy(`test_${engine}`);
     try {
       const model = engine === 'openai' ? openaiModel : xaiModel;
-      const res = await apiFetch<{ result: { status: ConnectionStatus; message: string } }>(
-        `/api/v1/ai-mail/providers/${engine}/test`,
-        { method: 'POST', body: JSON.stringify({ model }) }
-      );
+      const res = await apiFetch<{
+        result: { status: ConnectionStatus; message: string; availableModels?: string[] };
+      }>(`/api/v1/ai-mail/providers/${engine}/test`, { method: 'POST', body: JSON.stringify({ model }) });
+      if (Array.isArray(res.result.availableModels) && res.result.availableModels.length > 0) {
+        setAvailableModels((prev) => ({ ...prev, [engine]: res.result.availableModels! }));
+      }
       showMsg(res.result.status === 'connected' ? 'ok' : 'warn', res.result.message);
       await loadAll();
     } catch (err) {
@@ -818,21 +891,21 @@ export function SwasAiMailView() {
                 {
                   id: 'openai' as const,
                   title: 'ChatGPT Mode (OpenAI)',
-                  desc: 'All AI-generated emails default to your configured OpenAI Responses API model.',
+                  desc: 'Strictly uses your OpenAI Responses API model for all 16 email categories.',
                   icon: Bot,
                   accent: 'border-emerald-300 bg-emerald-50/70',
                 },
                 {
                   id: 'grok' as const,
                   title: 'Grok Mode (xAI)',
-                  desc: 'All AI-generated emails default to your configured xAI Grok API model.',
+                  desc: 'Strictly uses your xAI Grok API model for all 16 email categories.',
                   icon: Sparkles,
                   accent: 'border-purple-300 bg-purple-50/70',
                 },
                 {
                   id: 'manual' as const,
                   title: 'Manual Per-Category',
-                  desc: 'Super Admin explicitly assigns ChatGPT or Grok individually for each of the 16 categories.',
+                  desc: 'Honors the saved ChatGPT or Grok assignment individually for each of the 16 categories.',
                   icon: ShieldCheck,
                   accent: 'border-sky-300 bg-sky-50/70',
                 },
@@ -871,42 +944,109 @@ export function SwasAiMailView() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h4 className="text-sm font-semibold text-[#172B46]">ChatGPT Configuration (OpenAI Responses API)</h4>
-                  <p className="mt-0.5 text-xs text-slate-500">Key stored server-side via <code className="font-mono">OPENAI_API_KEY</code></p>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Endpoint: <code className="font-mono">api.openai.com/v1/responses</code> · Server env:{' '}
+                    <code className="font-mono">OPENAI_API_KEY</code>
+                  </p>
                 </div>
-                <StatusBadge status={overview.config.providerHealth.openai.status} />
+                <StatusBadge
+                  status={overview.config.providerHealth.openai.status}
+                  errorCategory={overview.config.providerHealth.openai.errorCategory}
+                />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="text-xs font-medium text-slate-700">
-                  OpenAI Model
-                  <input
-                    type="text"
-                    value={openaiModel}
-                    onChange={(e) => setOpenaiModel(e.target.value)}
-                    placeholder="gpt-4.1-mini"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#172B46] focus:border-[#1265C8] focus:outline-none"
-                  />
-                </label>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-600">
-                  <p>Key present: <strong>{overview.envChecklist.OPENAI_API_KEY ? 'Yes (server)' : 'No'}</strong></p>
-                  <p className="mt-0.5">
-                    Latency: <strong>{overview.config.providerHealth.openai.latencyMs != null ? `${overview.config.providerHealth.openai.latencyMs} ms` : '—'}</strong>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-700">
+                    OpenAI Model
+                    <input
+                      type="text"
+                      list="openai-models-list"
+                      value={openaiModel}
+                      onChange={(e) => setOpenaiModel(e.target.value)}
+                      placeholder="gpt-6.3-astra"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#172B46] focus:border-[#1265C8] focus:outline-none"
+                    />
+                    <datalist id="openai-models-list">
+                      {availableModels.openai.map((m) => (
+                        <option key={m} value={m} />
+                      ))}
+                    </datalist>
+                  </label>
+                  {availableModels.openai.length > 0 ? (
+                    <select
+                      aria-label="Select available OpenAI model"
+                      value={availableModels.openai.includes(openaiModel) ? openaiModel : ''}
+                      onChange={(e) => {
+                        if (e.target.value) setOpenaiModel(e.target.value);
+                      }}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-[#172B46]"
+                    >
+                      <option value="">Choose from {availableModels.openai.length} verified account models…</option>
+                      {availableModels.openai.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-600 space-y-0.5">
+                  <p>
+                    Key present:{' '}
+                    <strong>{overview.envChecklist.OPENAI_API_KEY ? 'Yes (server-only)' : 'Missing'}</strong>
+                  </p>
+                  <p>
+                    Latency:{' '}
+                    <strong>
+                      {overview.config.providerHealth.openai.latencyMs != null
+                        ? `${overview.config.providerHealth.openai.latencyMs} ms`
+                        : '—'}
+                    </strong>
+                  </p>
+                  <p>
+                    Model check:{' '}
+                    <strong>
+                      {overview.config.providerHealth.openai.modelAvailable === true
+                        ? 'Available'
+                        : overview.config.providerHealth.openai.modelAvailable === false &&
+                          overview.config.providerHealth.openai.errorCategory === 'model_unavailable'
+                        ? 'Unavailable on account'
+                        : 'Not verified'}
+                    </strong>
                   </p>
                 </div>
               </div>
+              {!overview.envChecklist.OPENAI_API_KEY ? (
+                <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                  {overview.providerDiagnostics?.openai?.vercelSetupHint ||
+                    'Add OPENAI_API_KEY (and optionally OPENAI_MODEL=gpt-6.3-astra) in Vercel Project Settings → Environment Variables, then redeploy.'}
+                </p>
+              ) : null}
               {overview.config.providerHealth.openai.lastError ? (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   {overview.config.providerHealth.openai.lastError}
                 </p>
               ) : null}
-              <button
-                type="button"
-                onClick={() => void handleTestProvider('openai')}
-                disabled={busy === 'test_openai'}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#102B50] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#173d70] disabled:opacity-60 cursor-pointer"
-              >
-                <Bot className="h-3.5 w-3.5" />
-                {busy === 'test_openai' ? 'Testing OpenAI…' : 'Test OpenAI Connection'}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleTestProvider('openai')}
+                  disabled={busy === 'test_openai'}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#102B50] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#173d70] disabled:opacity-60 cursor-pointer"
+                >
+                  <Bot className="h-3.5 w-3.5" />
+                  {busy === 'test_openai' ? 'Testing OpenAI…' : 'Test OpenAI Connection'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRefreshModels('openai')}
+                  disabled={busy === 'models_openai'}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#172B46] hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${busy === 'models_openai' ? 'animate-spin' : ''}`} />
+                  Refresh Models
+                </button>
+              </div>
             </div>
 
             {/* Grok Card */}
@@ -914,42 +1054,109 @@ export function SwasAiMailView() {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h4 className="text-sm font-semibold text-[#172B46]">Grok Configuration (xAI API)</h4>
-                  <p className="mt-0.5 text-xs text-slate-500">Key stored server-side via <code className="font-mono">XAI_API_KEY</code></p>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Endpoint: <code className="font-mono">api.x.ai/v1/chat/completions</code> · Server env:{' '}
+                    <code className="font-mono">XAI_API_KEY</code>
+                  </p>
                 </div>
-                <StatusBadge status={overview.config.providerHealth.grok.status} />
+                <StatusBadge
+                  status={overview.config.providerHealth.grok.status}
+                  errorCategory={overview.config.providerHealth.grok.errorCategory}
+                />
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="text-xs font-medium text-slate-700">
-                  xAI Grok Model
-                  <input
-                    type="text"
-                    value={xaiModel}
-                    onChange={(e) => setXaiModel(e.target.value)}
-                    placeholder="grok-3-mini"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#172B46] focus:border-[#1265C8] focus:outline-none"
-                  />
-                </label>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-600">
-                  <p>Key present: <strong>{overview.envChecklist.XAI_API_KEY ? 'Yes (server)' : 'No'}</strong></p>
-                  <p className="mt-0.5">
-                    Latency: <strong>{overview.config.providerHealth.grok.latencyMs != null ? `${overview.config.providerHealth.grok.latencyMs} ms` : '—'}</strong>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-700">
+                    xAI Grok Model
+                    <input
+                      type="text"
+                      list="grok-models-list"
+                      value={xaiModel}
+                      onChange={(e) => setXaiModel(e.target.value)}
+                      placeholder="grok-3-mini"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-[#172B46] focus:border-[#1265C8] focus:outline-none"
+                    />
+                    <datalist id="grok-models-list">
+                      {availableModels.grok.map((m) => (
+                        <option key={m} value={m} />
+                      ))}
+                    </datalist>
+                  </label>
+                  {availableModels.grok.length > 0 ? (
+                    <select
+                      aria-label="Select available Grok model"
+                      value={availableModels.grok.includes(xaiModel) ? xaiModel : ''}
+                      onChange={(e) => {
+                        if (e.target.value) setXaiModel(e.target.value);
+                      }}
+                      className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-[#172B46]"
+                    >
+                      <option value="">Choose from {availableModels.grok.length} verified account models…</option>
+                      {availableModels.grok.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-600 space-y-0.5">
+                  <p>
+                    Key present:{' '}
+                    <strong>{overview.envChecklist.XAI_API_KEY ? 'Yes (server-only)' : 'Missing'}</strong>
+                  </p>
+                  <p>
+                    Latency:{' '}
+                    <strong>
+                      {overview.config.providerHealth.grok.latencyMs != null
+                        ? `${overview.config.providerHealth.grok.latencyMs} ms`
+                        : '—'}
+                    </strong>
+                  </p>
+                  <p>
+                    Model check:{' '}
+                    <strong>
+                      {overview.config.providerHealth.grok.modelAvailable === true
+                        ? 'Available'
+                        : overview.config.providerHealth.grok.modelAvailable === false &&
+                          overview.config.providerHealth.grok.errorCategory === 'model_unavailable'
+                        ? 'Unavailable on account'
+                        : 'Not verified'}
+                    </strong>
                   </p>
                 </div>
               </div>
+              {!overview.envChecklist.XAI_API_KEY ? (
+                <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                  {overview.providerDiagnostics?.grok?.vercelSetupHint ||
+                    'Add XAI_API_KEY (and optionally XAI_MODEL) in Vercel Project Settings → Environment Variables, then redeploy.'}
+                </p>
+              ) : null}
               {overview.config.providerHealth.grok.lastError ? (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
                   {overview.config.providerHealth.grok.lastError}
                 </p>
               ) : null}
-              <button
-                type="button"
-                onClick={() => void handleTestProvider('grok')}
-                disabled={busy === 'test_grok'}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#102B50] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#173d70] disabled:opacity-60 cursor-pointer"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {busy === 'test_grok' ? 'Testing Grok…' : 'Test Grok Connection'}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleTestProvider('grok')}
+                  disabled={busy === 'test_grok'}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#102B50] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#173d70] disabled:opacity-60 cursor-pointer"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {busy === 'test_grok' ? 'Testing Grok…' : 'Test Grok Connection'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRefreshModels('grok')}
+                  disabled={busy === 'models_grok'}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-[#172B46] hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${busy === 'models_grok' ? 'animate-spin' : ''}`} />
+                  Refresh Models
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1101,7 +1308,7 @@ export function SwasAiMailView() {
             <div>
               <h3 className="text-base font-semibold text-[#172B46]">16 Named-Icon Email Categories & Sending Rules</h3>
               <p className="text-xs text-slate-500">
-                Configure engine selection (inherit / ChatGPT / Grok), automation status, tone, template binding, and recipient rules per category.
+                Per-category engine selections apply when Global Mode is <strong>Manual Per-Category</strong> (saved choices are preserved while in ChatGPT Mode or Grok Mode).
               </p>
             </div>
             <button

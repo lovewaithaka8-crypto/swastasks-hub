@@ -597,6 +597,12 @@ export interface UserAccount {
   referredByCode?: string;
   referredByUid?: string;
   referredAt?: string;
+  activationStatus?: 'pending' | 'active';
+  activationFee?: number;
+  activationCurrency?: string;
+  workplaceAccess?: boolean;
+  activationPaymentReference?: string | null;
+  activatedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -651,6 +657,12 @@ export interface ClientAccount {
   referredByCode?: string;
   referredByUid?: string;
   referredAt?: string;
+  activationStatus?: 'pending' | 'active';
+  activationFee?: number;
+  activationCurrency?: string;
+  workplaceAccess?: boolean;
+  activationPaymentReference?: string | null;
+  activatedAt?: string | null;
   createdAt: string;
   updatedAt: string;
 }

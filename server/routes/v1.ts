@@ -104,6 +104,7 @@ import { creditApprovedTaskToWallet } from '../services/taskAutoCredit.ts';
 import { clientFinanceRouter } from './clientFinance.ts';
 import { marketplaceRouter } from './marketplace.ts';
 import { aiMailRouter } from './aiMail.ts';
+import { paystackRouter } from './paystack.ts';
 import {
   MarketplaceConflictError,
   PUBLIC_LISTABLE_TASK_STATUSES,
@@ -211,6 +212,7 @@ v1Router.use(marketplaceRouter);
 v1Router.use(supportRouter);
 v1Router.use(gmailSyncRouter);
 v1Router.use(aiMailRouter);
+v1Router.use(paystackRouter);
 
 function extractGmailAccessToken(req: AuthenticatedRequest): string | undefined {
   const raw = req.headers['x-gmail-access-token'];
@@ -12265,6 +12267,11 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
       accountStatus: 'PENDING_REVIEW',
       verificationStatus,
       emailVerified: Boolean(decoded.email_verified),
+      activationStatus: 'pending',
+      activationFee: 50,
+      activationCurrency: 'KES',
+      workplaceAccess: false,
+      activationPaymentReference: null,
       registrationDate: now,
       rating: 0,
       completedTasks: 0,
@@ -12316,6 +12323,11 @@ v1Router.post('/public/register', authAttemptRateLimiter, async (req, res: Respo
           accountStatus: 'PENDING_REVIEW',
           verificationStatus,
           emailVerified: Boolean(decoded.email_verified),
+          activationStatus: 'pending',
+          activationFee: 50,
+          activationCurrency: 'KES',
+          workplaceAccess: false,
+          activationPaymentReference: null,
           lastLoginAt: now,
           registrationDate: now,
           totalProjects: 0,

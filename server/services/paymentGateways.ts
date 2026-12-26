@@ -148,20 +148,29 @@ export function verifyWebhookSignature(params: {
 }): { valid: boolean; reason: string } {
   const { provider, rawBody, headers } = params;
   if (provider === 'paystack') {
-    const sigHeader = String(headers['x-paystack-signature'] || '');
-    if (!serverConfig.paystackSecretKey) {
-      return { valid: false, reason: 'Paystack secret key is not configured on server.' };
+    const signingSecret = (
+      serverConfig.paystackWebhookSecret ||
+      serverConfig.paystackSecretKey ||
+      ''
+    ).trim();
+    const sigHeader = String(headers['x-paystack-signature'] || '').trim().toLowerCase();
+    if (!signingSecret) {
+      return {
+        valid: false,
+        reason: 'Paystack signing secret (PAYSTACK_WEBHOOK_SECRET or PAYSTACK_SECRET_KEY) is not configured on server.',
+      };
     }
     if (!sigHeader) {
       return { valid: false, reason: 'Missing x-paystack-signature header.' };
     }
     const expected = crypto
-      .createHmac('sha512', serverConfig.paystackSecretKey)
-      .update(rawBody)
-      .digest('hex');
+      .createHmac('sha512', signingSecret)
+      .update(rawBody, 'utf8')
+      .digest('hex')
+      .toLowerCase();
     const valid =
       expected.length === sigHeader.length &&
-      crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(sigHeader));
+      crypto.timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(sigHeader, 'utf8'));
     return { valid, reason: valid ? 'Paystack HMAC verified.' : 'Invalid Paystack signature.' };
   }
 
@@ -837,6 +846,90 @@ export async function initiateGatewayPayout(params: {
 
     if (gatewayId === 'paystack') {
       const recipientEndpoint = 'https://api.paystack.co/transferrecipient';
+      const instIdLower = String(destination.institutionId || '').toLowerCase();
+      const bankNameLower = String(destination.bankName || '').toLowerCase();
+      const rawBankCode = String(destination.bankCode || '').trim();
+      const isKenya = String(destination.countryCode || '').toUpperCase() === 'KE';
+      const looksLikeMobileMoney =
+        instIdLower.includes('mpesa') ||
+        instIdLower.includes('m_pesa') ||
+        instIdLower.includes('m-pesa') ||
+        instIdLower.includes('mobile_money') ||
+        instIdLower.includes('airtel') ||
+        instIdLower.includes('telkom') ||
+        bankNameLower.includes('m-pesa') ||
+        bankNameLower.includes('mpesa') ||
+        rawBankCode.toUpperCase() === 'MPESA';
+
+      const recipientType = isKenya
+        ? looksLikeMobileMoney
+          ? 'mobile_money'
+          : 'kepss'
+        : looksLikeMobileMoney
+          ? 'mobile_money'
+          : 'nuban';
+
+      let resolvedBankCode = rawBankCode;
+      if (isKenya && !resolvedBankCode) {
+        if (recipientType === 'mobile_money') {
+          // Verify available Kenyan mobile money codes live from Paystack API
+          const bankQueryRes = await safeFetchJson(
+            'https://api.paystack.co/bank?country=kenya&type=mobile_money',
+            {
+              method: 'GET',
+              headers: {
+                Authorization: `Bearer ${serverConfig.paystackSecretKey}`,
+                Accept: 'application/json',
+              },
+            }
+          );
+          const list = Array.isArray(bankQueryRes.data.data)
+            ? (bankQueryRes.data.data as Array<Record<string, unknown>>)
+            : [];
+          const wantAirtel = instIdLower.includes('airtel') || bankNameLower.includes('airtel');
+          const matched = list.find((b) => {
+            const name = String(b.name || '').toLowerCase();
+            const code = String(b.code || '').toLowerCase();
+            return wantAirtel
+              ? name.includes('airtel') || code.includes('airtel')
+              : name.includes('mpesa') || name.includes('m-pesa') || code === 'mpesa';
+          });
+          if (matched && typeof matched.code === 'string' && matched.code.trim()) {
+            resolvedBankCode = matched.code.trim();
+          }
+        }
+      }
+
+      if (!resolvedBankCode) {
+        return {
+          accepted: false,
+          providerReference: '',
+          responseCode: 'PAYSTACK_BANK_CODE_REQUIRED',
+          message:
+            recipientType === 'mobile_money'
+              ? 'Paystack did not return a verified mobile money institution code for this payout channel.'
+              : 'A verified Paystack Kenyan bank code (kepss) is required. Retrieve supported banks via GET /api/v1/payments/paystack/banks.',
+          trace: {
+            gatewayId,
+            environment,
+            operation: 'initiate_payout',
+            httpMethod: 'POST',
+            endpoint: recipientEndpoint,
+            httpStatus: 400,
+            success: false,
+            errorCode: 'PAYSTACK_BANK_CODE_REQUIRED',
+            errorMessage: 'Missing verified Paystack bank_code for transfer recipient.',
+            requestSummary: { withdrawalId, currency, country: destination.countryCode, recipientType },
+            responseSummary: { verifiedBankCodeFound: false },
+          },
+        };
+      }
+
+      const normalizedAccountNumber =
+        recipientType === 'mobile_money'
+          ? destination.identifier.replace(/\s+/g, '').replace(/^\+/, '')
+          : destination.identifier.replace(/\s+/g, '');
+
       const recipientRes = await safeFetchJson(recipientEndpoint, {
         method: 'POST',
         headers: {
@@ -844,10 +937,10 @@ export async function initiateGatewayPayout(params: {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          type: destination.countryCode === 'KE' ? 'mobile_money' : 'nuban',
+          type: recipientType,
           name: destination.accountHolderName,
-          account_number: destination.identifier,
-          bank_code: destination.bankCode || 'MPESA',
+          account_number: normalizedAccountNumber,
+          bank_code: resolvedBankCode,
           currency,
         }),
       });
@@ -868,7 +961,7 @@ export async function initiateGatewayPayout(params: {
             success: false,
             errorCode: 'PAYSTACK_RECIPIENT_FAILED',
             errorMessage: String(recipientRes.data.message || recipientRes.rawText.slice(0, 200)),
-            requestSummary: { withdrawalId, currency, country: destination.countryCode },
+            requestSummary: { withdrawalId, currency, country: destination.countryCode, recipientType, bankCode: resolvedBankCode },
             responseSummary: { status: recipientRes.data.status },
           },
         };
@@ -886,7 +979,7 @@ export async function initiateGatewayPayout(params: {
           amount: Math.round(amount * 100),
           recipient: recipientCode,
           reference: transactionId,
-          reason: `SWAS TASKS Client Payout ${withdrawalId}`,
+          reason: `TaskPay Payout ${withdrawalId}`,
           currency,
         }),
       });
@@ -897,7 +990,12 @@ export async function initiateGatewayPayout(params: {
         accepted,
         providerReference: ref,
         responseCode: String(transferData.status || `HTTP_${transferRes.status}`),
-        message: String(transferRes.data.message || (accepted ? 'Paystack transfer initiated.' : 'Paystack transfer rejected.')),
+        message: String(
+          transferRes.data.message ||
+            (accepted
+              ? 'Paystack transfer initiated (awaiting webhook / verification settlement).'
+              : 'Paystack transfer rejected.')
+        ),
         trace: {
           gatewayId,
           environment,
@@ -909,7 +1007,7 @@ export async function initiateGatewayPayout(params: {
           providerReference: ref,
           errorCode: accepted ? undefined : `HTTP_${transferRes.status}`,
           errorMessage: accepted ? undefined : String(transferRes.data.message || ''),
-          requestSummary: { withdrawalId, amount, currency },
+          requestSummary: { withdrawalId, amount, currency, recipientType, bankCode: resolvedBankCode },
           responseSummary: { transferStatus: transferData.status, transferCode: ref },
         },
       };

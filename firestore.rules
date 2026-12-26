@@ -551,6 +551,31 @@ service cloud.firestore {
         && (!('referredAt' in existing()) || incoming().referredAt == existing().referredAt);
     }
 
+    function activationPendingOk() {
+      return (!('workplaceAccess' in incoming()) || incoming().workplaceAccess == false)
+        && (!('activationStatus' in incoming()) || incoming().activationStatus == 'pending');
+    }
+
+    function verifCreateOk() {
+      return incoming().verificationStatus in ['unverified', 'pending']
+        || (isEmailVerified() && incoming().verificationStatus == 'verified');
+    }
+
+    function verifSelfUpdateOk() {
+      return incoming().verificationStatus == existing().verificationStatus
+        || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified');
+    }
+
+    function isFinanceReader() {
+      return isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'));
+    }
+
+    function isFinanceGatewayAdmin() {
+      return isBootstrappedSuperAdmin()
+        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control') && hasAnyActionData(adminData(), ['finance.manage_gateways', 'manage']));
+    }
+
     function isValidUserAccount(data) {
       return data.keys().hasAll(['uid', 'email', 'fullName', 'accountType', 'status', 'verificationStatus', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
@@ -561,7 +586,9 @@ service cloud.firestore {
           'rating', 'completedTasks', 'registrationDate', 'reviewedAt', 'reviewedByUid', 'reviewedByEmail',
           'reviewReason', 'infoRequestMessage', 'infoResponseMessage', 'infoRespondedAt',
           'rejectionReason', 'approvedAt', 'approvedByUid', 'referralCode', 'referredByCode',
-          'referredByUid', 'referredAt', 'lastLoginAt', 'createdAt', 'updatedAt'
+          'referredByUid', 'referredAt', 'lastLoginAt',
+          'activationStatus', 'activationFee', 'activationCurrency', 'workplaceAccess',
+          'activationPaymentReference', 'activatedAt', 'createdAt', 'updatedAt'
         ])
         && isStrId(data.uid)
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
@@ -591,7 +618,9 @@ service cloud.firestore {
           'infoRespondedAt', 'rejectionReason', 'approvedAt', 'approvedByUid', 'referralCode',
           'referredByCode', 'referredByUid', 'referredAt', 'emailVerified', 'emailVerifiedSyncedAt',
           'authDisabled', 'lastLoginAt', 'lastVerificationSentAt', 'lastVerificationStatus',
-          'lastVerificationProvider', 'lastVerificationMessageId', 'internalNotes', 'createdAt', 'updatedAt'
+          'lastVerificationProvider', 'lastVerificationMessageId', 'internalNotes',
+          'activationStatus', 'activationFee', 'activationCurrency', 'workplaceAccess',
+          'activationPaymentReference', 'activatedAt', 'createdAt', 'updatedAt'
         ])
         && isStrId(data.clientId)
         && isStrId(data.ownerUid)
@@ -1747,10 +1776,8 @@ service cloud.firestore {
           && incoming().status == 'pending'
           && incoming().accountStatus == 'PENDING_REVIEW'
           && (!('emailVerified' in incoming()) || incoming().emailVerified == (request.auth.token.email_verified == true))
-          && (
-            incoming().verificationStatus in ['unverified', 'pending']
-            || (isEmailVerified() && incoming().verificationStatus == 'verified')
-          )
+          && verifCreateOk()
+          && activationPendingOk()
         )
         || (
           resource != null
@@ -1774,10 +1801,7 @@ service cloud.firestore {
               ])
               && emailVerifiedOk()
               && referralsUnchanged()
-              && (
-                incoming().verificationStatus == existing().verificationStatus
-                || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')
-              )
+              && verifSelfUpdateOk()
             )
           )
         )
@@ -1822,10 +1846,8 @@ service cloud.firestore {
           && incoming().ownerUid == request.auth.uid
           && incoming().status == 'pending'
           && (!('accountStatus' in incoming()) || incoming().accountStatus == 'PENDING_REVIEW')
-          && (
-            incoming().verificationStatus in ['unverified', 'pending']
-            || (isEmailVerified() && incoming().verificationStatus == 'verified')
-          )
+          && verifCreateOk()
+          && activationPendingOk()
         )
         || (
           resource != null
@@ -1844,10 +1866,7 @@ service cloud.firestore {
               && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'phone', 'phoneNumber', 'countryCode', 'country', 'region', 'town', 'businessDescription', 'emailVerified', 'emailVerifiedSyncedAt', 'verificationStatus', 'referralCode', 'referredByCode', 'referredByUid', 'referredAt', 'updatedAt'])
               && emailVerifiedOk()
               && referralsUnchanged()
-              && (
-                incoming().verificationStatus == existing().verificationStatus
-                || (isEmailVerified() && existing().verificationStatus == 'pending' && incoming().verificationStatus == 'verified')
-              )
+              && verifSelfUpdateOk()
             )
           )
         )
@@ -2304,10 +2323,7 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow create, update: if isValidId(gatewayId) && isValidPaymentGateway(incoming())
         && incoming().gatewayId == gatewayId
-        && (
-          isBootstrappedSuperAdmin()
-          || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control') && hasAnyActionData(adminData(), ['finance.manage_gateways', 'manage']))
-        );
+        && isFinanceGatewayAdmin();
       allow delete: if false;
     }
 
@@ -2315,10 +2331,7 @@ service cloud.firestore {
       allow read: if isSignedIn();
       allow create, update: if isValidId(institutionId) && isValidPayoutInstitution(incoming())
         && incoming().institutionId == institutionId
-        && (
-          isBootstrappedSuperAdmin()
-          || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control') && hasAnyActionData(adminData(), ['finance.manage_gateways', 'manage']))
-        );
+        && isFinanceGatewayAdmin();
       allow delete: if false;
     }
 
@@ -2327,17 +2340,12 @@ service cloud.firestore {
       allow list: if false;
       allow create, update: if isValidId(institutionId) && isValidInstitutionLogo(incoming())
         && incoming().institutionId == institutionId
-        && (
-          isBootstrappedSuperAdmin()
-          || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control') && hasAnyActionData(adminData(), ['finance.manage_gateways', 'manage']))
-        );
+        && isFinanceGatewayAdmin();
       allow delete: if false;
     }
 
     match /client_payout_methods/{methodId} {
-      allow read: if (isSignedIn() && existing().clientUid == request.auth.uid)
-        || isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'));
+      allow read: if (isSignedIn() && existing().clientUid == request.auth.uid) || isFinanceReader();
       allow create, update: if isValidId(methodId) && isValidClientPayoutMethod(incoming()) && (
         (
           resource == null
@@ -2359,9 +2367,7 @@ service cloud.firestore {
     }
 
     match /client_withdrawal_requests/{withdrawalId} {
-      allow read: if (isSignedIn() && existing().clientUid == request.auth.uid)
-        || isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'));
+      allow read: if (isSignedIn() && existing().clientUid == request.auth.uid) || isFinanceReader();
       allow create, update: if isValidId(withdrawalId) && isValidClientWithdrawal(incoming()) && (
         (
           resource == null
@@ -2397,9 +2403,7 @@ service cloud.firestore {
     }
 
     match /payment_transactions/{transactionId} {
-      allow read: if (isSignedIn() && existing().clientUid == request.auth.uid)
-        || isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'));
+      allow read: if (isSignedIn() && existing().clientUid == request.auth.uid) || isFinanceReader();
       allow create, update: if isValidId(transactionId) && isValidPaymentTransaction(incoming())
         && incoming().transactionId == transactionId
         && (
@@ -2410,15 +2414,12 @@ service cloud.firestore {
     }
 
     match /financial_ledger/{entryId} {
-      allow read: if (isSignedIn() && existing().ownerUid == request.auth.uid)
-        || isBootstrappedSuperAdmin()
-        || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'));
+      allow read: if (isSignedIn() && existing().ownerUid == request.auth.uid) || isFinanceReader();
       allow create: if isValidId(entryId) && isValidFinancialLedger(incoming())
         && incoming().entryId == entryId
         && (
           (isActivePublicUser() && incoming().ownerUid == request.auth.uid && incoming().entryType in ['withdrawal_reservation', 'withdrawal_release'])
-          || isBootstrappedSuperAdmin()
-          || (hasAdminDoc() && hasDeptData(adminData(), 'finance_control'))
+          || isFinanceReader()
         );
       allow update, delete: if false;
     }
@@ -2430,6 +2431,21 @@ service cloud.firestore {
         && incoming().auditId == auditId
         && ((isSignedIn() && incoming().actorUid == request.auth.uid) || isAnyAdmin());
       allow update, delete: if false;
+    }
+
+    match /activation_payments/{reference} {
+      allow read: if (isSignedIn() && existing().firebaseUid == request.auth.uid) || isFinanceReader();
+      allow create, update, delete: if false;
+    }
+
+    match /task_funding_payments/{reference} {
+      allow read: if (isSignedIn() && existing().clientUid == request.auth.uid) || isFinanceReader();
+      allow create, update, delete: if false;
+    }
+
+    match /payment_webhook_events/{eventId} {
+      allow read: if isFinanceReader();
+      allow create, update, delete: if false;
     }
 
     match /gateway_logs/{logId} {

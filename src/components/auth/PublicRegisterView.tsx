@@ -464,8 +464,19 @@ export function PublicRegisterView({
         return;
       }
       const safeNext = extractNextPathFromSearch();
-      setSuccessMsg('Account created successfully. Redirecting to your workspace...');
-      onRegistered(safeNext || resolved?.redirectTo || res.redirectTo);
+      const needsActivation =
+        res.profile?.activationStatus === 'pending' ||
+        res.profile?.workplaceAccess === false ||
+        (resolved?.profile &&
+          ('activationStatus' in resolved.profile || 'workplaceAccess' in resolved.profile) &&
+          ((resolved.profile as { activationStatus?: string }).activationStatus === 'pending' ||
+            (resolved.profile as { workplaceAccess?: boolean }).workplaceAccess === false));
+      setSuccessMsg(
+        needsActivation
+          ? 'Account created successfully. Redirecting to workplace activation...'
+          : 'Account created successfully. Redirecting to your workspace...'
+      );
+      onRegistered(needsActivation ? '/activate-workplace' : safeNext || resolved?.redirectTo || res.redirectTo);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to complete registration.';
       setError(msg);

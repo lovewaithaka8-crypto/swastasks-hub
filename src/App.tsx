@@ -53,6 +53,11 @@ const UniversalDeepLinkPage = lazyWithRetry(() =>
     default: m.UniversalDeepLinkPage,
   }))
 );
+const ActivationPages = lazyWithRetry(() =>
+  import('./components/payments/ActivationPages').then((m) => ({
+    default: m.ActivationPages,
+  }))
+);
 
 const VALID_ADMIN_DEPTS: DepartmentId[] = [
   'overview',
@@ -328,6 +333,15 @@ function UnifiedRouter() {
   const canAccessClientWorkspace = resolvedRole === 'client' || isHybridAccount;
   const canAccessWorkerWorkspace = resolvedRole === 'worker' || isHybridAccount;
 
+  // Only lock accounts explicitly marked pending activation; existing active users & staff remain unrestricted.
+  const needsWorkplaceActivation = Boolean(
+    firebaseUser &&
+      userProfile &&
+      resolvedRole !== 'super_admin' &&
+      resolvedRole !== 'staff' &&
+      (userProfile.activationStatus === 'pending' || userProfile.workplaceAccess === false)
+  );
+
   const isRoleActive = Boolean(
     firebaseUser &&
       ((adminProfile && (resolvedRole === 'super_admin' || resolvedRole === 'staff')) ||
@@ -367,6 +381,10 @@ function UnifiedRouter() {
 
   useEffect(() => {
     if (loading || !isRoleActive || !activeDashboardForRole) return;
+    if (needsWorkplaceActivation && (normalizedPath.startsWith('/client') || normalizedPath.startsWith('/worker'))) {
+      navigatePath('/activate-workplace');
+      return;
+    }
     if (normalizedPath.startsWith('/client') && !canAccessClientWorkspace) {
       navigatePath(activeDashboardForRole);
     } else if (normalizedPath.startsWith('/worker') && !canAccessWorkerWorkspace) {
@@ -382,6 +400,7 @@ function UnifiedRouter() {
     loading,
     isRoleActive,
     activeDashboardForRole,
+    needsWorkplaceActivation,
     normalizedPath,
     resolvedRole,
     canAccessClientWorkspace,
@@ -420,6 +439,35 @@ function UnifiedRouter() {
     return (
       <Suspense fallback={<PageSuspenseFallback label="Verifying security request..." />}>
         <FirebaseActionHandlerView onNavigate={navigatePath} />
+      </Suspense>
+    );
+  }
+
+  // 1c. SWAS TASKS Paystack Workplace Activation, Task Funding Callback & Payment Status Pages
+  if (
+    normalizedPath === '/activate-workplace' ||
+    normalizedPath === '/payment/callback' ||
+    normalizedPath === '/payment-processing' ||
+    normalizedPath === '/payment-success' ||
+    normalizedPath === '/payment-failed' ||
+    normalizedPath === '/payment-pending'
+  ) {
+    if (loading) {
+      return <PageSuspenseFallback label="Checking workplace activation..." />;
+    }
+    const view =
+      normalizedPath === '/payment-processing' || normalizedPath === '/payment/callback'
+        ? 'processing'
+        : normalizedPath === '/payment-success'
+          ? 'success'
+          : normalizedPath === '/payment-failed'
+            ? 'failed'
+            : normalizedPath === '/payment-pending'
+              ? 'pending'
+              : 'activate';
+    return (
+      <Suspense fallback={<PageSuspenseFallback label="Loading payment portal..." />}>
+        <ActivationPages view={view} search={locationSearch} onNavigate={navigatePath} />
       </Suspense>
     );
   }
@@ -471,6 +519,13 @@ function UnifiedRouter() {
         </Suspense>
       );
     }
+    if (needsWorkplaceActivation) {
+      return (
+        <Suspense fallback={<PageSuspenseFallback label="Loading workplace activation..." />}>
+          <ActivationPages view="activate" search={locationSearch} onNavigate={navigatePath} />
+        </Suspense>
+      );
+    }
     return (
       <Suspense fallback={<PageSuspenseFallback label="Loading Client Workspace..." />}>
         <ClientDashboard
@@ -494,6 +549,13 @@ function UnifiedRouter() {
             onNavigate={navigatePath}
             onAuthResolved={(redirectTo) => navigatePath(redirectTo)}
           />
+        </Suspense>
+      );
+    }
+    if (needsWorkplaceActivation) {
+      return (
+        <Suspense fallback={<PageSuspenseFallback label="Loading workplace activation..." />}>
+          <ActivationPages view="activate" search={locationSearch} onNavigate={navigatePath} />
         </Suspense>
       );
     }

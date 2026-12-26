@@ -21,6 +21,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import {
   addClientPayoutMethod,
+  apiFetch,
   cancelClientWithdrawalRequest,
   createClientWithdrawalRequest,
   deleteClientPayoutMethodApi,
@@ -160,6 +161,7 @@ export const ClientPayoutHub: React.FC<ClientPayoutHubProps> = ({
   const [newDestIdentifier, setNewDestIdentifier] = useState('');
   const [newDestBankName, setNewDestBankName] = useState('');
   const [newDestBankCode, setNewDestBankCode] = useState('');
+  const [livePaystackBanks, setLivePaystackBanks] = useState<Array<{ name: string; code: string }>>([]);
   const [newDestBranchCode, setNewDestBranchCode] = useState('');
   const [saveNewDestAsDefault, setSaveNewDestAsDefault] = useState(true);
   const [grossAmountInput, setGrossAmountInput] = useState('');
@@ -636,7 +638,34 @@ export const ClientPayoutHub: React.FC<ClientPayoutHubProps> = ({
   const withdrawals = data?.withdrawals || [];
   const ledger = data?.ledger || [];
   const receipts = data?.receipts || [];
-  const suggestedBanks = getSuggestedCountryBanks(countryCode);
+  useEffect(() => {
+    if (countryCode !== 'KE') {
+      setLivePaystackBanks([]);
+      return;
+    }
+    let cancelled = false;
+    apiFetch<{ institutions?: Array<{ name: string; code: string }> }>(
+      '/api/v1/payments/paystack/banks?country=kenya&type=bank'
+    )
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.institutions) && res.institutions.length > 0) {
+          setLivePaystackBanks(
+            res.institutions.map((i) => ({ name: i.name, code: i.code }))
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setLivePaystackBanks([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [countryCode]);
+
+  const suggestedBanks =
+    countryCode === 'KE' && livePaystackBanks.length > 0
+      ? livePaystackBanks
+      : getSuggestedCountryBanks(countryCode);
 
   const countryOptions = useMemo(() => {
     const base = data?.countries || [
