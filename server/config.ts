@@ -70,11 +70,47 @@ const fallbackHmacSecret = crypto.randomBytes(32).toString('hex');
 const fallbackInviteSecret = crypto.randomBytes(32).toString('hex');
 const fallbackEncryptionSecret = crypto.randomBytes(32).toString('hex');
 
+function stripOuterEnvQuotes(raw: string | undefined): string {
+  const trimmed = String(raw || '').trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+export function getPaystackSecretKey(): string {
+  return stripOuterEnvQuotes(process.env.PAYSTACK_SECRET_KEY);
+}
+
+export function getPaystackPublicKey(): string {
+  return stripOuterEnvQuotes(
+    process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY ||
+      process.env.VITE_PAYSTACK_PUBLIC_KEY ||
+      process.env.PAYSTACK_PUBLIC_KEY
+  );
+}
+
+export function getPaystackWebhookSecret(): string {
+  return stripOuterEnvQuotes(process.env.PAYSTACK_WEBHOOK_SECRET) || getPaystackSecretKey();
+}
+
+export function getPaystackCallbackUrl(): string {
+  return stripOuterEnvQuotes(process.env.PAYSTACK_CALLBACK_URL);
+}
+
+export function getAppBaseUrlEnv(): string {
+  return stripOuterEnvQuotes(process.env.APP_BASE_URL);
+}
+
 export const serverConfig = {
   port: Number(process.env.PORT || 3000),
   nodeEnv: process.env.NODE_ENV || 'development',
   appUrl: process.env.APP_URL || 'http://localhost:3000',
-  appBaseUrl: (process.env.APP_BASE_URL || '').trim(),
+  appBaseUrl: getAppBaseUrlEnv(),
   publicWebsiteUrl: process.env.PUBLIC_WEBSITE_URL || '',
   allowedOriginsRaw: process.env.ALLOWED_ORIGINS || '',
   apiKeyHmacSecret: process.env.API_KEY_HMAC_SECRET || fallbackHmacSecret,
@@ -163,16 +199,11 @@ export const serverConfig = {
   mtnMomoSubscriptionKey: process.env.MTN_MOMO_SUBSCRIPTION_KEY || '',
   mtnMomoApiUser: process.env.MTN_MOMO_API_USER || '',
   mtnMomoApiKey: process.env.MTN_MOMO_API_KEY || '',
-  paystackSecretKey: (process.env.PAYSTACK_SECRET_KEY || '').trim(),
-  paystackPublicKey: (
-    process.env.PAYSTACK_PUBLIC_KEY ||
-    process.env.VITE_PAYSTACK_PUBLIC_KEY ||
-    process.env.NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY ||
-    ''
-  ).trim(),
-  paystackWebhookSecret: (process.env.PAYSTACK_WEBHOOK_SECRET || '').trim(),
-  paystackCallbackUrl: (process.env.PAYSTACK_CALLBACK_URL || '').trim(),
-  paystackActivationPageUrl: (process.env.PAYSTACK_ACTIVATION_PAGE_URL || '').trim(),
+  paystackSecretKey: getPaystackSecretKey(),
+  paystackPublicKey: getPaystackPublicKey(),
+  paystackWebhookSecret: stripOuterEnvQuotes(process.env.PAYSTACK_WEBHOOK_SECRET),
+  paystackCallbackUrl: getPaystackCallbackUrl(),
+  paystackActivationPageUrl: stripOuterEnvQuotes(process.env.PAYSTACK_ACTIVATION_PAGE_URL),
   mixxYasApiKey: process.env.MIXX_YAS_API_KEY || '',
   mixxYasMerchantId: process.env.MIXX_YAS_MERCHANT_ID || '',
   mixxYasBaseUrl: process.env.MIXX_YAS_BASE_URL || '',
@@ -218,7 +249,8 @@ export function getGatewayEnvCapabilities(): Record<string, GatewayCredentialCap
     !serverConfig.mtnMomoApiKey ? 'MTN_MOMO_API_KEY' : '',
   ].filter(Boolean);
 
-  const paystackMissing = [!serverConfig.paystackSecretKey ? 'PAYSTACK_SECRET_KEY' : ''].filter(Boolean);
+  const livePaystackSecret = getPaystackSecretKey();
+  const paystackMissing = [!livePaystackSecret ? 'PAYSTACK_SECRET_KEY' : ''].filter(Boolean);
 
   const mixxMissing = [
     !serverConfig.mixxYasApiKey ? 'MIXX_YAS_API_KEY' : '',
@@ -252,7 +284,7 @@ export function getGatewayEnvCapabilities(): Record<string, GatewayCredentialCap
     paystack: {
       gatewayId: 'paystack',
       configured: paystackMissing.length === 0,
-      environment: serverConfig.paystackSecretKey.startsWith('sk_live_') ? 'production' : 'sandbox',
+      environment: livePaystackSecret.startsWith('sk_live_') ? 'production' : 'sandbox',
       missingEnvKeys: paystackMissing,
     },
     mixx_by_yas: {

@@ -27,10 +27,18 @@ interface ActivationConfig {
   currency: string;
   provider: string;
   configured: boolean;
+  keyFormatValid?: boolean;
   environment: 'live' | 'test' | 'unconfigured';
+  publicKeyConfigured?: boolean;
+  webhookSecretConfigured?: boolean;
+  callbackUrl?: string;
+  webhookUrl?: string;
   callbackConfigured: boolean;
   hostedPageConfigured: boolean;
   adminPersistenceConfigured: boolean;
+  adminCredentialMode?: string;
+  adminError?: string | null;
+  missingEnvVars?: string[];
 }
 
 interface ActivationPaymentSummary {
@@ -580,10 +588,24 @@ export function ActivationPages({
                 <p className="font-semibold">Live Paystack Checkout Pending Server Configuration</p>
                 {!statusData?.paystack?.configured ? (
                   <p>• Server environment variable <code>PAYSTACK_SECRET_KEY</code> is not configured yet.</p>
+                ) : statusData?.paystack?.keyFormatValid === false ? (
+                  <p>• <code>PAYSTACK_SECRET_KEY</code> is set, but does not start with <code>sk_test_</code> or <code>sk_live_</code>.</p>
                 ) : null}
                 {!statusData?.paystack?.adminPersistenceConfigured ? (
-                  <p>• Firebase Admin Firestore credentials (<code>FIREBASE_PROJECT_ID</code>, <code>FIREBASE_CLIENT_EMAIL</code>, <code>FIREBASE_PRIVATE_KEY</code>) are required to securely record verified activation payments.</p>
+                  <p>
+                    • Firebase Admin Firestore credentials (<code>FIREBASE_PROJECT_ID</code>, <code>FIREBASE_CLIENT_EMAIL</code>, <code>FIREBASE_PRIVATE_KEY</code>) are required to securely record verified activation payments.
+                    {statusData?.paystack?.adminError ? ` (${statusData.paystack.adminError})` : ''}
+                  </p>
                 ) : null}
+                {statusData?.paystack?.missingEnvVars && statusData.paystack.missingEnvVars.length > 0 ? (
+                  <p className="pt-1 text-[11px]">
+                    Missing in runtime: <code>{statusData.paystack.missingEnvVars.join(', ')}</code>
+                  </p>
+                ) : null}
+              </div>
+            ) : statusData?.paystack?.environment === 'test' ? (
+              <div className="rounded-xl bg-blue-50 border border-blue-200 px-3.5 py-2 text-xs text-[#1265C8] font-medium">
+                Paystack Test Mode active — test payments verify server-side before unlocking access.
               </div>
             ) : null}
 

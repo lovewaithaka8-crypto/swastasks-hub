@@ -1,7 +1,15 @@
 import crypto from 'node:crypto';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
-import { firebaseConfig, serverConfig } from '../config.ts';
-import { getAdminApp, hasAdminIamCredentials } from '../firebaseAuth.ts';
+import {
+  firebaseConfig,
+  getAppBaseUrlEnv,
+  getPaystackCallbackUrl,
+  getPaystackPublicKey,
+  getPaystackSecretKey,
+  getPaystackWebhookSecret,
+  serverConfig,
+} from '../config.ts';
+import { getAdminApp, getAdminAuthStatus, hasAdminIamCredentials } from '../firebaseAuth.ts';
 import {
   firestoreGetDoc,
   firestoreListCollection,
@@ -103,7 +111,7 @@ function tryGetAdminFirestore() {
 }
 
 function requirePaystackSecretKey(): string {
-  const key = serverConfig.paystackSecretKey.trim();
+  const key = getPaystackSecretKey();
   if (!key) {
     throw new PaystackServiceError(
       503,
@@ -116,38 +124,112 @@ function requirePaystackSecretKey(): string {
 
 export function resolveAppBaseUrl(requestOrigin?: string): string {
   const configured = (
-    serverConfig.appBaseUrl ||
+    getAppBaseUrlEnv() ||
     serverConfig.publicWebsiteUrl ||
     (serverConfig.appUrl && serverConfig.appUrl !== 'MY_APP_URL' ? serverConfig.appUrl : '')
   ).trim();
-  const base = (configured || requestOrigin || 'http://localhost:3000').replace(/\/+$/, '');
+  const base = (configured || requestOrigin || 'https://swastasks-hub.vercel.app').replace(/\/+$/, '');
   return base;
 }
 
 export function getPaystackPublicConfig() {
-  const secretConfigured = Boolean(serverConfig.paystackSecretKey.trim());
+  const secret = getPaystackSecretKey();
+  const secretConfigured = Boolean(secret);
+  const keyFormatValid = !secret || /^sk_(test|live)_/.test(secret);
   const environment: 'live' | 'test' | 'unconfigured' = !secretConfigured
     ? 'unconfigured'
-    : serverConfig.paystackSecretKey.startsWith('sk_live_')
+    : secret.startsWith('sk_live_')
       ? 'live'
       : 'test';
+  const publicKeyConfigured = Boolean(getPaystackPublicKey());
+  const adminStatus = getAdminAuthStatus();
+  const hasJsonSa = Boolean(
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim() ||
+      process.env.FIREBASE_SERVICE_ACCOUNT_KEY?.trim() ||
+      process.env.FIREBASE_SERVICE_ACCOUNT?.trim()
+  );
+
+  const missingEnvVars: string[] = [];
+  if (!secretConfigured) missingEnvVars.push('PAYSTACK_SECRET_KEY');
+  if (!publicKeyConfigured) missingEnvVars.push('NEXT_PUBLIC_PAYSTACK_PUBLIC_KEY');
+  if (!adminStatus.configured && !hasJsonSa) {
+    if (!process.env.FIREBASE_PROJECT_ID?.trim()) missingEnvVars.push('FIREBASE_PROJECT_ID');
+    if (!process.env.FIREBASE_CLIENT_EMAIL?.trim()) missingEnvVars.push('FIREBASE_CLIENT_EMAIL');
+    if (!process.env.FIREBASE_PRIVATE_KEY?.trim()) missingEnvVars.push('FIREBASE_PRIVATE_KEY');
+  }
+
   const baseUrl = resolveAppBaseUrl();
+  const callbackOverride = getPaystackCallbackUrl();
   return {
     feeKes: ACTIVATION_FEE_KES,
     amountMinor: ACTIVATION_FEE_MINOR,
     currency: ACTIVATION_CURRENCY,
     provider: 'paystack' as const,
     configured: secretConfigured,
+    keyFormatValid,
     environment,
-    publicKeyConfigured: Boolean(serverConfig.paystackPublicKey.trim()),
-    webhookSecretConfigured: Boolean(
-      serverConfig.paystackWebhookSecret.trim() || serverConfig.paystackSecretKey.trim()
-    ),
-    callbackUrl: serverConfig.paystackCallbackUrl.trim() || `${baseUrl}/payment/callback`,
+    publicKeyConfigured,
+    webhookSecretConfigured: Boolean(getPaystackWebhookSecret()),
+    appBaseUrlConfigured: Boolean(getAppBaseUrlEnv()),
+    callbackUrl: callbackOverride || `${baseUrl}/payment/callback`,
     webhookUrl: `${baseUrl}/api/webhooks/paystack`,
-    callbackConfigured: Boolean(serverConfig.paystackCallbackUrl.trim() || serverConfig.appBaseUrl.trim()),
+    callbackConfigured: Boolean(callbackOverride || getAppBaseUrlEnv()),
     hostedPageConfigured: Boolean(serverConfig.paystackActivationPageUrl.trim()),
-    adminPersistenceConfigured: hasAdminIamCredentials(),
+    adminPersistenceConfigured: adminStatus.configured,
+    adminCredentialMode: adminStatus.mode,
+    adminError: adminStatus.error || null,
+    firebaseProjectId: adminStatus.projectId,
+    firestoreDatabaseId: getDatabaseId(),
+    missingEnvVars,
+  };
+}
+
+export async function getPaystackServerDiagnostics() {
+  const pub = getPaystackPublicConfig();
+  let firestoreConnected = false;
+  let firestoreError: string | null = null;
+  if (pub.adminPersistenceConfigured) {
+    const db = tryGetAdminFirestore();
+    if (!db) {
+      firestoreError = 'Unable to acquire Firebase Admin Firestore client.';
+    } else {
+      try {
+        await db.collection('activation_payments').limit(1).get();
+        firestoreConnected = true;
+      } catch (err) {
+        firestoreError =
+          err instanceof Error ? err.message.slice(0, 300) : 'Firestore connectivity check failed.';
+      }
+    }
+  } else {
+    firestoreError =
+      pub.adminError ||
+      'Firebase Admin credentials are not configured on this server runtime.';
+  }
+
+  const initReady = pub.configured && pub.keyFormatValid && pub.adminPersistenceConfigured && firestoreConnected;
+  return {
+    paystackSecretConfigured: pub.configured,
+    paystackSecretFormatValid: pub.keyFormatValid,
+    paystackEnvironment: pub.environment,
+    paystackPublicKeyConfigured: pub.publicKeyConfigured,
+    webhookSecretConfigured: pub.webhookSecretConfigured,
+    appBaseUrlConfigured: pub.appBaseUrlConfigured,
+    firebaseAdminInitialized: pub.adminPersistenceConfigured,
+    firebaseAdminMode: pub.adminCredentialMode,
+    firebaseAdminError: pub.adminError,
+    firebaseProjectId: pub.firebaseProjectId,
+    firestoreDatabaseId: pub.firestoreDatabaseId,
+    firestoreConnected,
+    firestoreError,
+    paymentInitializationReady: initReady,
+    transactionVerificationReady: initReady,
+    webhookVerificationReady: pub.webhookSecretConfigured,
+    callbackRoute: pub.callbackUrl,
+    webhookRoute: pub.webhookUrl,
+    workplaceActivationReady: initReady,
+    missingEnvVars: pub.missingEnvVars,
+    checkedAt: new Date().toISOString(),
   };
 }
 
@@ -158,11 +240,9 @@ export function buildActivationReference(uid: string): string {
 }
 
 export function resolveActivationCallbackUrl(requestOrigin?: string): string {
-  if (serverConfig.paystackCallbackUrl.trim()) {
-    return serverConfig.paystackCallbackUrl.trim();
-  }
-  const base = resolveAppBaseUrl(requestOrigin);
-  return `${base}/payment/callback`;
+  const override = getPaystackCallbackUrl();
+  if (override) return override;
+  return `${resolveAppBaseUrl(requestOrigin)}/payment/callback`;
 }
 
 async function paystackFetchJson(

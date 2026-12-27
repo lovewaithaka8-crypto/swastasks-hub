@@ -12,6 +12,7 @@ import {
   getAdminActivationPaymentsOverview,
   getPaystackAvailableBalance,
   getPaystackPublicConfig,
+  getPaystackServerDiagnostics,
   getUserActivationStatus,
   initializeActivationTransaction,
   initializeTaskFundingTransaction,
@@ -316,6 +317,23 @@ paystackRouter.post('/webhooks/paystack', async (req, res: Response) => {
     });
   }
 });
+
+// Super Admin / Finance Control read-only Paystack + Firebase Admin diagnostics (zero secret values exposed)
+paystackRouter.get(
+  '/admin/paystack/diagnostics',
+  requireAdminAuth,
+  requireFinancePermission('finance.view'),
+  async (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      const diagnostics = await getPaystackServerDiagnostics();
+      res.json(diagnostics);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to run Paystack diagnostics.',
+      });
+    }
+  }
+);
 
 // Super Admin / Finance Control live Paystack available balance (never mocked)
 paystackRouter.get(
