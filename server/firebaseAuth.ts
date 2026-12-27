@@ -8,7 +8,8 @@ import {
   type App,
   type ServiceAccount,
 } from 'firebase-admin/app';
-import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { getAuth, type Auth, type DecodedIdToken } from 'firebase-admin/auth';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { firebaseConfig } from './config.ts';
 
 export type AdminCredentialMode =
@@ -22,7 +23,22 @@ export interface AdminAuthStatus {
   configured: boolean;
   mode: AdminCredentialMode;
   projectId: string;
+  databaseId: string;
+  missingEnvVars: string[];
   error?: string;
+}
+
+export class FirebaseAdminConfigError extends Error {
+  status: number;
+  code: string;
+  missingEnvVars: string[];
+
+  constructor(code: string, message: string, missingEnvVars: string[] = [], status = 503) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.missingEnvVars = missingEnvVars;
+  }
 }
 
 let cachedStatus: AdminAuthStatus | null = null;
@@ -57,6 +73,16 @@ function isValidPemPrivateKey(key: string): boolean {
     key.includes('PRIVATE KEY-----') &&
     key.includes('-----END')
   );
+}
+
+function isValidServiceAccountEmail(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
+function resolveDatabaseId(): string {
+  return firebaseConfig.firestoreDatabaseId && firebaseConfig.firestoreDatabaseId !== '(default)'
+    ? firebaseConfig.firestoreDatabaseId
+    : '(default)';
 }
 
 function parseServiceAccountJson(raw: string): ServiceAccount | null {
@@ -150,14 +176,117 @@ function safeInitDefaultApp(options: Parameters<typeof initializeApp>[0]): App {
   }
 }
 
+function getMissingDiscreteEnvVars(): string[] {
+  const missing: string[] = [];
+  if (!process.env.FIREBASE_PROJECT_ID?.trim()) missing.push('FIREBASE_PROJECT_ID');
+  if (!process.env.FIREBASE_CLIENT_EMAIL?.trim()) missing.push('FIREBASE_CLIENT_EMAIL');
+  if (!process.env.FIREBASE_PRIVATE_KEY?.trim()) missing.push('FIREBASE_PRIVATE_KEY');
+  return missing;
+}
+
 export function getAdminApp(): App {
   if (getApps().length > 0) {
     return getApp();
   }
 
   const fallbackProjectId = resolveProjectId();
+  const databaseId = resolveDatabaseId();
 
-  // 1. Check inline/base64 service account JSON env vars
+  // 1. Primary Vercel/server configuration: FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY
+  const rawProjectId = process.env.FIREBASE_PROJECT_ID;
+  const rawEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  const rawKey = process.env.FIREBASE_PRIVATE_KEY;
+  if (rawEmail?.trim() || rawKey?.trim()) {
+    const projectId = rawProjectId ? stripOuterQuotes(rawProjectId) : fallbackProjectId;
+    const clientEmail = rawEmail ? stripOuterQuotes(rawEmail) : '';
+    const privateKey = rawKey ? normalizePrivateKey(rawKey) : '';
+    const missing = getMissingDiscreteEnvVars();
+
+    if (!clientEmail || !privateKey) {
+      const reason = `Incomplete Firebase Admin credentials. Missing: ${missing.join(', ')}.`;
+      logOnce(`${reason} Falling back to projectId-only token verification.`);
+      cachedStatus = {
+        configured: false,
+        mode: 'invalid_credential',
+        projectId,
+        databaseId,
+        missingEnvVars: missing,
+        error: reason,
+      };
+      return safeInitDefaultApp({ projectId });
+    }
+
+    if (!isValidServiceAccountEmail(clientEmail)) {
+      const reason = 'FIREBASE_CLIENT_EMAIL is not a valid service account email address.';
+      logOnce(`${reason} Falling back to projectId-only token verification.`);
+      cachedStatus = {
+        configured: false,
+        mode: 'invalid_credential',
+        projectId,
+        databaseId,
+        missingEnvVars: missing,
+        error: reason,
+      };
+      return safeInitDefaultApp({ projectId });
+    }
+
+    if (!isValidPemPrivateKey(privateKey)) {
+      const reason =
+        'FIREBASE_PRIVATE_KEY is malformed (missing PEM BEGIN/END private key headers after newline normalization).';
+      logOnce(`${reason} Falling back to projectId-only token verification.`);
+      cachedStatus = {
+        configured: false,
+        mode: 'invalid_credential',
+        projectId,
+        databaseId,
+        missingEnvVars: missing,
+        error: reason,
+      };
+      return safeInitDefaultApp({ projectId });
+    }
+
+    if (projectId !== firebaseConfig.projectId) {
+      logOnce(
+        `FIREBASE_PROJECT_ID (${projectId}) differs from configured project (${firebaseConfig.projectId}). Using FIREBASE_PROJECT_ID.`
+      );
+    }
+
+    try {
+      const app = safeInitDefaultApp({
+        credential: cert({
+          projectId,
+          clientEmail,
+          privateKey,
+        }),
+        projectId,
+      });
+      cachedStatus = {
+        configured: true,
+        mode: 'service_account_env',
+        projectId,
+        databaseId,
+        missingEnvVars: missing,
+      };
+      return app;
+    } catch (err) {
+      const reason =
+        err instanceof Error
+          ? err.message
+          : 'Invalid FIREBASE_PROJECT_ID / FIREBASE_CLIENT_EMAIL / FIREBASE_PRIVATE_KEY credentials.';
+      logOnce(`Failed to initialize Firebase Admin cert(): ${reason} Falling back to projectId-only token verification.`);
+      cachedStatus = {
+        configured: false,
+        mode: 'invalid_credential',
+        projectId,
+        databaseId,
+        missingEnvVars: missing,
+        error: reason,
+      };
+      return safeInitDefaultApp({ projectId });
+    }
+  }
+
+  // 2. Fallback: inline or base64-encoded service account JSON env vars (no local file required)
   const saJsonCandidates = [
     process.env.FIREBASE_SERVICE_ACCOUNT_KEY,
     process.env.FIREBASE_SERVICE_ACCOUNT_JSON,
@@ -179,6 +308,8 @@ export function getAdminApp(): App {
         configured: true,
         mode: 'service_account_json',
         projectId,
+        databaseId,
+        missingEnvVars: [],
       };
       return app;
     } catch (err) {
@@ -188,76 +319,15 @@ export function getAdminApp(): App {
         configured: false,
         mode: 'invalid_credential',
         projectId: fallbackProjectId,
+        databaseId,
+        missingEnvVars: getMissingDiscreteEnvVars(),
         error: reason,
       };
       return safeInitDefaultApp({ projectId: fallbackProjectId });
     }
   }
 
-  // 2. Check discrete FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY env vars
-  const rawEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  const rawKey = process.env.FIREBASE_PRIVATE_KEY;
-  if (rawEmail?.trim() || rawKey?.trim()) {
-    const clientEmail = rawEmail ? stripOuterQuotes(rawEmail) : '';
-    const privateKey = rawKey ? normalizePrivateKey(rawKey) : '';
-
-    if (!clientEmail || !privateKey) {
-      const reason = !clientEmail
-        ? 'FIREBASE_PRIVATE_KEY is set, but FIREBASE_CLIENT_EMAIL is missing.'
-        : 'FIREBASE_CLIENT_EMAIL is set, but FIREBASE_PRIVATE_KEY is missing.';
-      logOnce(`${reason} Falling back to projectId-only token verification.`);
-      cachedStatus = {
-        configured: false,
-        mode: 'invalid_credential',
-        projectId: fallbackProjectId,
-        error: reason,
-      };
-      return safeInitDefaultApp({ projectId: fallbackProjectId });
-    }
-
-    if (!isValidPemPrivateKey(privateKey)) {
-      const reason =
-        'FIREBASE_PRIVATE_KEY is malformed (missing PEM BEGIN/END private key headers after newline normalization).';
-      logOnce(`${reason} Falling back to projectId-only token verification.`);
-      cachedStatus = {
-        configured: false,
-        mode: 'invalid_credential',
-        projectId: fallbackProjectId,
-        error: reason,
-      };
-      return safeInitDefaultApp({ projectId: fallbackProjectId });
-    }
-
-    try {
-      const app = safeInitDefaultApp({
-        credential: cert({
-          projectId: fallbackProjectId,
-          clientEmail,
-          privateKey,
-        }),
-        projectId: fallbackProjectId,
-      });
-      cachedStatus = {
-        configured: true,
-        mode: 'service_account_env',
-        projectId: fallbackProjectId,
-      };
-      return app;
-    } catch (err) {
-      const reason =
-        err instanceof Error ? err.message : 'Invalid FIREBASE_CLIENT_EMAIL / FIREBASE_PRIVATE_KEY credentials.';
-      logOnce(`Failed to initialize Firebase Admin cert(): ${reason} Falling back to projectId-only token verification.`);
-      cachedStatus = {
-        configured: false,
-        mode: 'invalid_credential',
-        projectId: fallbackProjectId,
-        error: reason,
-      };
-      return safeInitDefaultApp({ projectId: fallbackProjectId });
-    }
-  }
-
-  // 3. Check GOOGLE_APPLICATION_CREDENTIALS (inline JSON or readable file path)
+  // 3. Fallback: GOOGLE_APPLICATION_CREDENTIALS (inline JSON or readable file path)
   const rawGac = process.env.GOOGLE_APPLICATION_CREDENTIALS;
   if (rawGac?.trim()) {
     const cleanedGac = stripOuterQuotes(rawGac);
@@ -274,6 +344,8 @@ export function getAdminApp(): App {
           configured: true,
           mode: 'service_account_json',
           projectId,
+          databaseId,
+          missingEnvVars: [],
         };
         return app;
       } catch (err) {
@@ -283,6 +355,8 @@ export function getAdminApp(): App {
           configured: false,
           mode: 'invalid_credential',
           projectId: fallbackProjectId,
+          databaseId,
+          missingEnvVars: getMissingDiscreteEnvVars(),
           error: reason,
         };
         return safeInitDefaultApp({ projectId: fallbackProjectId });
@@ -299,6 +373,8 @@ export function getAdminApp(): App {
           configured: true,
           mode: 'adc_file',
           projectId: fallbackProjectId,
+          databaseId,
+          missingEnvVars: [],
         };
         return app;
       } catch (err) {
@@ -308,6 +384,8 @@ export function getAdminApp(): App {
           configured: false,
           mode: 'invalid_credential',
           projectId: fallbackProjectId,
+          databaseId,
+          missingEnvVars: getMissingDiscreteEnvVars(),
           error: reason,
         };
         return safeInitDefaultApp({ projectId: fallbackProjectId });
@@ -319,6 +397,8 @@ export function getAdminApp(): App {
         configured: false,
         mode: 'invalid_credential',
         projectId: fallbackProjectId,
+        databaseId,
+        missingEnvVars: getMissingDiscreteEnvVars(),
         error: reason,
       };
       return safeInitDefaultApp({ projectId: fallbackProjectId });
@@ -326,10 +406,14 @@ export function getAdminApp(): App {
   }
 
   // 4. Safe token-verification-only mode (no IAM/service account required for verifyIdToken)
+  const missing = getMissingDiscreteEnvVars();
   cachedStatus = {
     configured: false,
     mode: 'project_id_only',
     projectId: fallbackProjectId,
+    databaseId,
+    missingEnvVars: missing,
+    error: `Firebase Admin credentials are not configured on this server runtime. Set ${missing.join(', ')} in server environment variables.`,
   };
   return safeInitDefaultApp({
     projectId: fallbackProjectId,
@@ -340,11 +424,15 @@ export function getAdminAuthStatus(): AdminAuthStatus {
   if (!cachedStatus) {
     getAdminApp();
   }
+  const missing = getMissingDiscreteEnvVars();
   return (
     cachedStatus || {
       configured: false,
       mode: 'project_id_only',
       projectId: resolveProjectId(),
+      databaseId: resolveDatabaseId(),
+      missingEnvVars: missing,
+      error: `Firebase Admin credentials are not configured. Set ${missing.join(', ')}.`,
     }
   );
 }
@@ -353,7 +441,40 @@ export function hasAdminIamCredentials(): boolean {
   return getAdminAuthStatus().configured;
 }
 
+export function getAdminFirestore(): Firestore {
+  const status = getAdminAuthStatus();
+  if (!status.configured) {
+    throw new FirebaseAdminConfigError(
+      status.mode === 'invalid_credential'
+        ? 'FIREBASE_ADMIN_INVALID_CREDENTIALS'
+        : 'FIREBASE_ADMIN_NOT_CONFIGURED',
+      status.error ||
+        'Firebase Admin Firestore credentials are not configured. Set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY.',
+      status.missingEnvVars
+    );
+  }
+  const app = getAdminApp();
+  const databaseId = resolveDatabaseId();
+  return databaseId !== '(default)' ? getFirestore(app, databaseId) : getFirestore(app);
+}
+
+export function getAdminAuth(): Auth {
+  const status = getAdminAuthStatus();
+  if (!status.configured) {
+    throw new FirebaseAdminConfigError(
+      status.mode === 'invalid_credential'
+        ? 'FIREBASE_ADMIN_INVALID_CREDENTIALS'
+        : 'FIREBASE_ADMIN_NOT_CONFIGURED',
+      status.error ||
+        'Firebase Admin Auth credentials are not configured. Set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, and FIREBASE_PRIVATE_KEY.',
+      status.missingEnvVars
+    );
+  }
+  return getAuth(getAdminApp());
+}
+
 export async function verifyFirebaseIdToken(idToken: string): Promise<DecodedIdToken> {
   const app = getAdminApp();
   return getAuth(app).verifyIdToken(idToken);
 }
+

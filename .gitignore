@@ -7,3 +7,6 @@ coverage/
 .env*
 !.env.example
 .vercel/
+serviceAccountKey.json
+*service-account*.json
+*-firebase-adminsdk-*.json
